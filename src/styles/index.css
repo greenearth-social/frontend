@@ -12,8 +12,7 @@
 
 :root {
   /* Primitive palette (prototype v2)
-     "derived" = not in the prototype, derived from the palette.
-     navy-650, blue-600 and blue-200 are unused for now (#139 uses them). */
+     "derived" = not in the prototype, derived from the palette. */
   --color-navy-950: #0e1320; /* derived */
   --color-navy-900: #121826;
   --color-navy-850: #1c2538;
@@ -101,26 +100,28 @@
   --color-background-nav: var(--bluesky-nav-bg);
   --color-background-header: color-mix(in srgb, var(--bluesky-bg) 85%, transparent);
   --color-background-scrim: rgb(0 0 0 / 0.5);
-  --color-background-action: var(--bluesky-brand);
-  --color-background-action-hover: var(--bluesky-brand-hover);
+  --color-background-action: var(--color-blue-600);
+  --color-background-action-hover: var(--color-blue-500);
+  --color-background-selected: var(--color-blue-500);
+  --color-background-track: var(--color-navy-650);
   /* Legacy value kept so #133 causes no visual change. Temporary: merge into --color-background-surface later. */
   --color-background-surface-legacy: #16181c;
   /* border */
   --color-border-default: var(--bluesky-border);
-  --color-border-action: var(--bluesky-brand);
-  --color-border-focus: var(--bluesky-brand);
+  --color-border-action: var(--color-blue-200);
+  --color-border-focus: var(--color-blue-200);
   /* text */
   --color-text-default: var(--bluesky-text);
   --color-text-muted: var(--bluesky-text-secondary);
   /* Legacy value kept so #133 causes no visual change. Temporary: merge into --color-text-muted later. */
   --color-text-muted-legacy: #8b98a5;
   --color-text-on-action: #fff;
-  --color-text-link: var(--bluesky-brand);
-  --color-text-info: var(--bluesky-brand);
+  --color-text-link: var(--color-blue-200);
+  --color-text-info: var(--color-blue-200);
   --color-text-danger: var(--bluesky-danger);
   --color-text-success: var(--bluesky-repost);
   /* icon */
-  --color-icon-action: var(--bluesky-brand);
+  --color-icon-action: var(--color-blue-200);
 
   /* Shadows (copied from the most-used box-shadow values in src/) */
   --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.2);
