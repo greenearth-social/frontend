@@ -19,7 +19,7 @@ export class FeedbackPage extends LitElement {
       top: 0;
       z-index: 30;
       border-bottom: 1px solid var(--bluesky-border);
-      background: rgba(21, 32, 43, 0.85);
+      background: var(--color-background-header);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
     }

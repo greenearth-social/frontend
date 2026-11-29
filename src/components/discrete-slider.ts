@@ -63,7 +63,7 @@ export class DiscreteSlider extends LitElement {
       height: 3px;
       border-radius: 9999px;
       background: var(--bluesky-brand);
-      box-shadow: 0 0 6px rgba(16, 131, 254, 0.55);
+      box-shadow: 0 0 6px color-mix(in srgb, var(--color-background-action-hover) 55%, transparent);
       pointer-events: none;
       z-index: 1;
     }
@@ -93,7 +93,7 @@ export class DiscreteSlider extends LitElement {
       object-fit: contain;
     }
     .step-icon-image {
-      filter: grayscale(100%) drop-shadow(0 0 0.45px #71767b);
+      filter: grayscale(100%) drop-shadow(0 0 0.45px var(--color-text-muted));
     }
     .step-icon-svg {
       fill: var(--bluesky-text-secondary);

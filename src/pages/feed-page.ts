@@ -104,7 +104,7 @@ export class FeedPage extends MobxLitElement {
       position: sticky;
       top: 0;
       z-index: 30;
-      background: rgba(21, 32, 43, 0.85);
+      background: var(--color-background-header);
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
     }
@@ -363,7 +363,7 @@ export class FeedPage extends MobxLitElement {
             width: 100%;
             max-width: 320px;
             box-sizing: border-box;
-            color: #ffb4ab;
+            color: var(--color-text-danger);
             text-align: left;
           }
           @media (max-height: 560px), (max-width: 360px) {

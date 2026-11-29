@@ -145,7 +145,7 @@ export class AppShell extends MobxLitElement {
         background-color 0.15s;
     }
     .feed-group.active-feed {
-      border-color: color-mix(in srgb, var(--bluesky-brand) 38%, #a8d3ff);
+      border-color: var(--color-border-action);
       background: color-mix(in srgb, var(--bluesky-brand) 5%, var(--bluesky-nav-bg));
     }
     .algo-row {
@@ -163,8 +163,8 @@ export class AppShell extends MobxLitElement {
       background: var(--bluesky-bg-hover);
     }
     .algo-row.active {
-      background: color-mix(in srgb, var(--bluesky-brand) 62%, #a8d3ff);
-      color: #fff;
+      background: var(--color-background-action);
+      color: var(--color-text-on-action);
     }
     .algo-row.active .algo-label {
       font-weight: 800;
@@ -316,13 +316,12 @@ export class AppShell extends MobxLitElement {
       background: var(--bluesky-bg-hover);
     }
     .nav-link.active {
-      background: #166534;
-      color: #f0fdf4;
+      background: var(--color-background-action);
+      color: var(--color-text-on-action);
       font-weight: 700;
     }
     .nav-link.active:hover {
-      background: #15803d;
-      color: #fff;
+      color: var(--color-text-on-action);
     }
     .nav-link wa-icon {
       font-size: 1.125rem;
@@ -351,7 +350,7 @@ export class AppShell extends MobxLitElement {
     .algo-btn:focus-visible,
     .algo-toggle:focus-visible,
     .nav-link:focus-visible {
-      outline: 2px solid #fff;
+      outline: 2px solid var(--color-text-on-action);
       outline-offset: 2px;
     }
 
@@ -456,7 +455,7 @@ export class AppShell extends MobxLitElement {
       padding: 0.25rem;
       min-width: 120px;
       z-index: 100;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+      box-shadow: var(--shadow-md);
     }
     .logout-menu.compact {
       right: 50%;
@@ -479,7 +478,7 @@ export class AppShell extends MobxLitElement {
       transition: background 0.15s;
     }
     .logout-btn:hover {
-      background: rgba(244, 33, 46, 0.1);
+      background: color-mix(in srgb, var(--color-text-danger) 10%, transparent);
     }
     .logout-btn wa-icon {
       font-size: 1rem;
@@ -594,7 +593,7 @@ export class AppShell extends MobxLitElement {
       position: fixed;
       inset: 0;
       z-index: 70;
-      background: rgba(0, 0, 0, 0.5);
+      background: var(--color-background-scrim);
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.2s;
