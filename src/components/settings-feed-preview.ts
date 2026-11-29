@@ -155,7 +155,7 @@ export class SettingsFeedPreview extends LitElement {
       justify-content: center;
       gap: 0.75rem;
       padding: 0.25rem 0.75rem 1rem;
-      color: var(--color-text-muted-legacy);
+      color: var(--color-text-muted);
       font-size: 0.75rem;
       font-variant-numeric: tabular-nums;
     }
@@ -168,7 +168,7 @@ export class SettingsFeedPreview extends LitElement {
       padding: 0;
       border: 1px solid var(--color-border-default);
       border-radius: 999px;
-      background: color-mix(in srgb, var(--color-background-surface-legacy) 88%, transparent);
+      background: color-mix(in srgb, var(--color-background-surface) 88%, transparent);
       color: var(--color-text-default);
       cursor: pointer;
     }
@@ -200,7 +200,7 @@ export class SettingsFeedPreview extends LitElement {
       padding: 0.75rem;
       border: 2px solid var(--source-border);
       border-radius: 0.875rem;
-      background: var(--color-background-surface-legacy);
+      background: var(--color-background-surface);
       color: inherit;
       opacity: 1;
       text-decoration: none;
@@ -214,7 +214,7 @@ export class SettingsFeedPreview extends LitElement {
 
     a.card:hover,
     a.card:focus-visible {
-      background: color-mix(in srgb, var(--color-background-surface-legacy) 92%, white);
+      background: color-mix(in srgb, var(--color-background-surface) 92%, white);
       outline: 2px solid var(--color-border-focus);
       outline-offset: 1px;
     }
@@ -242,7 +242,7 @@ export class SettingsFeedPreview extends LitElement {
     }
 
     .card.partial .author {
-      color: var(--color-text-muted-legacy);
+      color: var(--color-text-muted);
     }
 
     .content-row {
@@ -285,7 +285,7 @@ export class SettingsFeedPreview extends LitElement {
       flex: none;
       align-items: center;
       gap: 0.125rem;
-      color: var(--color-text-muted-legacy);
+      color: var(--color-text-muted);
       font-size: 0.6875rem;
       font-variant-numeric: tabular-nums;
       font-weight: 650;
@@ -310,7 +310,7 @@ export class SettingsFeedPreview extends LitElement {
     }
 
     .movement.unchanged {
-      color: var(--color-text-muted-legacy);
+      color: var(--color-text-muted);
     }
 
     .snippet {

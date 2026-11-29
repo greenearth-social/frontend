@@ -104,8 +104,6 @@
   --color-background-action-hover: var(--color-blue-500);
   --color-background-selected: var(--color-blue-500);
   --color-background-track: var(--color-navy-650);
-  /* Legacy value kept so #133 causes no visual change. Temporary: merge into --color-background-surface later. */
-  --color-background-surface-legacy: #16181c;
   /* border */
   --color-border-default: var(--bluesky-border);
   --color-border-action: var(--color-blue-200);
@@ -113,8 +111,6 @@
   /* text */
   --color-text-default: var(--bluesky-text);
   --color-text-muted: var(--bluesky-text-secondary);
-  /* Legacy value kept so #133 causes no visual change. Temporary: merge into --color-text-muted later. */
-  --color-text-muted-legacy: #8b98a5;
   --color-text-on-action: #fff;
   --color-text-link: var(--color-blue-200);
   --color-text-info: var(--color-blue-200);
