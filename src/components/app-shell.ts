@@ -146,7 +146,7 @@ export class AppShell extends MobxLitElement {
     }
     .feed-group.active-feed {
       border-color: var(--color-border-action);
-      background: color-mix(in srgb, var(--bluesky-brand) 5%, var(--bluesky-nav-bg));
+      background: color-mix(in srgb, var(--color-background-selected) 5%, var(--color-background-nav));
     }
     .algo-row {
       display: flex;

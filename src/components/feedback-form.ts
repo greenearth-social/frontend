@@ -61,7 +61,7 @@ export class FeedbackForm extends LitElement {
     }
     textarea:focus {
       border-color: var(--bluesky-brand);
-      box-shadow: 0 0 0 2px rgba(16, 131, 254, 0.2);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-border-focus) 20%, transparent);
     }
     .form-footer {
       display: flex;
@@ -80,7 +80,7 @@ export class FeedbackForm extends LitElement {
       border: 0;
       border-radius: 9999px;
       background: var(--bluesky-brand);
-      color: white;
+      color: var(--color-text-on-action);
       cursor: pointer;
       font: inherit;
       font-size: 0.875rem;

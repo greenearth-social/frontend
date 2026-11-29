@@ -146,7 +146,7 @@ export class IconRangeSlider extends LitElement {
       background: var(--bluesky-bg-card);
       box-shadow:
         0 3px 10px rgba(0, 0, 0, 0.35),
-        0 0 0 2px rgba(16, 131, 254, 0.25);
+        0 0 0 2px color-mix(in srgb, var(--color-background-action-hover) 25%, transparent);
       transform: translate(-50%, -50%);
       pointer-events: none;
     }

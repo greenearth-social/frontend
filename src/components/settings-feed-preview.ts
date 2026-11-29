@@ -214,7 +214,7 @@ export class SettingsFeedPreview extends LitElement {
 
     a.card:hover,
     a.card:focus-visible {
-      background: color-mix(in srgb, var(--color-background-surface) 92%, white);
+      background: var(--color-background-surface-hover);
       outline: 2px solid var(--color-border-focus);
       outline-offset: 1px;
     }

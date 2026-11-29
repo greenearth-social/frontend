@@ -76,7 +76,7 @@ export class FeedItemCard extends MobxLitElement {
       display: flex;
       align-items: center;
       justify-content: center;
-      color: white;
+      color: var(--color-text-on-action);
       font-weight: 700;
       font-size: 1rem;
       flex-shrink: 0;
@@ -117,8 +117,8 @@ export class FeedItemCard extends MobxLitElement {
       flex-shrink: 0;
     }
     .bluesky-btn:hover {
-      background: rgba(16, 131, 254, 0.12);
-      color: var(--bluesky-brand-hover);
+      background: color-mix(in srgb, var(--color-background-action-hover) 12%, transparent);
+      color: var(--color-text-link);
     }
     .bluesky-btn wa-icon {
       font-size: 0.875rem;

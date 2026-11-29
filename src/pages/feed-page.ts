@@ -142,7 +142,7 @@ export class FeedPage extends MobxLitElement {
     .source-breakdown-button:hover,
     .source-breakdown-button:focus-visible {
       border-color: var(--bluesky-brand);
-      background: rgba(16, 131, 254, 0.12);
+      background: color-mix(in srgb, var(--color-background-action-hover) 12%, transparent);
       outline: none;
     }
     .source-breakdown-button:disabled {
@@ -308,7 +308,7 @@ export class FeedPage extends MobxLitElement {
             max-width: 320px;
             padding: 0.875rem 1.5rem;
             background: var(--bluesky-brand);
-            color: white;
+            color: var(--color-text-on-action);
             border: none;
             border-radius: 9999px;
             font-size: 1rem;
