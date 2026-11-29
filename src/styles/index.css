@@ -112,6 +112,7 @@
   --color-text-default: var(--bluesky-text);
   --color-text-muted: var(--bluesky-text-secondary);
   --color-text-on-action: #fff;
+  --color-text-on-data: #fff;
   --color-text-link: var(--color-blue-200);
   --color-text-info: var(--color-blue-200);
   --color-text-danger: var(--bluesky-danger);

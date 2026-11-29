@@ -53,7 +53,7 @@ export const settingsPageStyles = css`
     padding: 0.6rem 1.25rem;
     border-color: var(--color-border-action);
     background: var(--color-background-action);
-    color: #fff;
+    color: var(--color-text-on-action);
     font-size: 0.875rem;
     white-space: nowrap;
     box-shadow: 0 4px 14px color-mix(in srgb, var(--color-background-action) 30%, transparent);
@@ -97,7 +97,7 @@ export const settingsPageStyles = css`
     padding-inline: 1rem;
     border-color: var(--color-border-action);
     background: var(--color-background-action);
-    color: #fff;
+    color: var(--color-text-on-action);
     font-size: 0.8125rem;
     box-shadow: 0 3px 12px color-mix(in srgb, var(--color-background-action) 28%, transparent);
   }
@@ -186,7 +186,7 @@ export const settingsPageStyles = css`
     padding-left: 1rem;
     border-color: color-mix(in srgb, var(--color-border-action) 82%, white);
     background: color-mix(in srgb, var(--color-background-action) 88%, black);
-    color: #fff;
+    color: var(--color-text-on-action);
     box-shadow: 0 4px 14px color-mix(in srgb, var(--color-background-action) 30%, transparent);
     cursor: progress;
     opacity: 1;
@@ -485,7 +485,7 @@ export const settingsPageStyles = css`
 
   .section-title {
     margin: 0 0 0.5rem;
-    color: #93b4f5;
+    color: var(--color-text-info);
     font-size: 0.9375rem;
     font-weight: 700;
     letter-spacing: 0.02em;
@@ -513,7 +513,7 @@ export const settingsPageStyles = css`
     padding: 0;
     border: 0;
     background: transparent;
-    color: #93b4f5;
+    color: var(--color-icon-action);
     cursor: pointer;
   }
 
@@ -547,7 +547,7 @@ export const settingsPageStyles = css`
     padding: 0.5rem;
     border-radius: 12px;
     box-sizing: border-box;
-    color: #fff;
+    color: var(--color-text-on-data);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
     transition:
       transform 150ms ease,
@@ -605,7 +605,7 @@ export const settingsPageStyles = css`
 
   .purpose-balance-value {
     min-height: 1.2rem;
-    color: #fff;
+    color: var(--color-text-on-data);
     font-size: 0.9375rem;
     font-weight: 800;
     font-variant-numeric: tabular-nums;
@@ -780,7 +780,7 @@ export const settingsPageStyles = css`
     border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 0.75rem;
     background: rgba(9, 30, 66, 0.22);
-    color: #fff;
+    color: var(--color-text-on-data);
   }
 
   .active-prompt-content {
@@ -874,11 +874,11 @@ export const settingsPageStyles = css`
   .prompt-remove-btn:hover:not(:disabled) .prompt-remove-label {
     border-color: rgba(255, 255, 255, 0.75);
     background: rgba(255, 255, 255, 0.16);
-    color: #fff;
+    color: var(--color-text-on-data);
   }
 
   .prompt-expand-btn:hover {
-    color: #fff;
+    color: var(--color-text-on-data);
     text-decoration: underline;
   }
 
@@ -943,7 +943,7 @@ export const settingsPageStyles = css`
     border: 0;
     outline: none;
     background: transparent;
-    color: #fff;
+    color: var(--color-text-on-data);
     font: inherit;
     font-size: 1rem;
     line-height: 1.4;
@@ -965,7 +965,7 @@ export const settingsPageStyles = css`
     border: 0;
     border-radius: 999px;
     background: transparent;
-    color: #fff;
+    color: var(--color-text-on-data);
     font: inherit;
     font-size: 0.8125rem;
     font-weight: 600;
@@ -1168,7 +1168,7 @@ export const settingsPageStyles = css`
     border: 0;
     border-radius: 9999px;
     background: linear-gradient(145deg, #22c55e, #16a34a);
-    color: #fff;
+    color: var(--color-text-on-data);
     font-size: 0.75rem;
     font-style: italic;
     font-weight: 600;
