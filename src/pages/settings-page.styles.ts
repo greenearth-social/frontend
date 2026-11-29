@@ -29,7 +29,7 @@ export const settingsPageStyles = css`
     padding: 0.65rem 1rem;
     border-bottom: 1px solid var(--color-border-default);
     box-sizing: border-box;
-    background: rgba(21, 32, 43, 0.94);
+    background: var(--color-background-page);
   }
 
   .update-preview-btn,
@@ -331,7 +331,7 @@ export const settingsPageStyles = css`
     top: 0;
     z-index: 30;
     border-bottom: 1px solid var(--color-border-default);
-    background: rgba(21, 32, 43, 0.85);
+    background: var(--color-background-header);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
   }
@@ -1263,7 +1263,7 @@ export const settingsPageStyles = css`
     border-radius: 16px;
     box-sizing: border-box;
     overflow-y: auto;
-    background: linear-gradient(135deg, rgba(30, 39, 50, 0.98), rgba(21, 32, 43, 0.99));
+    background: var(--color-background-dialog);
     box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
   }
 

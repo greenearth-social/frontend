@@ -99,6 +99,7 @@
   --color-background-surface-hover: var(--bluesky-bg-hover);
   --color-background-nav: var(--bluesky-nav-bg);
   --color-background-header: color-mix(in srgb, var(--bluesky-bg) 85%, transparent);
+  --color-background-dialog: var(--color-background-surface);
   --color-background-scrim: rgb(0 0 0 / 0.5);
   --color-background-action: var(--color-blue-600);
   --color-background-action-hover: var(--color-blue-500);
