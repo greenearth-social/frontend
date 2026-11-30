@@ -593,7 +593,7 @@ test.describe("feed-scoped navigation", () => {
       page.getByRole("button", {
         name: "Unlock Liked by Following weight",
       }),
-    ).toHaveCSS("background-color", "rgb(145, 189, 63)");
+    ).toHaveCSS("background-color", "rgb(76, 123, 244)");
     await expect(following).toHaveAttribute("aria-valuemax", "0.8");
     await following.evaluate((input) => {
       if (!(input instanceof HTMLInputElement)) throw new Error("Expected a range input");

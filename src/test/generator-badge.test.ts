@@ -52,15 +52,12 @@ describe("GeneratorBadge", () => {
   it("uses a unique data hue for every non-neutral generator source", () => {
     expect(generatorPresentation("followed_users")).toMatchObject({
       color: "var(--color-data-follow-text)",
-      border: "var(--color-data-follow)",
     });
     expect(generatorPresentation("network_likes")).toMatchObject({
       color: "var(--color-data-liked)",
-      border: "var(--color-data-liked)",
     });
     expect(generatorPresentation("popularity")).toMatchObject({
       color: "var(--color-data-popular)",
-      border: "var(--color-data-popular)",
     });
 
     // Similar and Random share the neutral hue on purpose

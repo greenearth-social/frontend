@@ -47,6 +47,12 @@
   --color-purple-300: #b58cf5; /* data: liked, constructive */
   --color-amber-400: #f2a65a; /* data: interests, engaging */
   --color-coral-400: #f27e5a; /* data: prompt */
+  --color-gray-500: #8d97ad; /* disabled text */
+  --color-brown-700: #6b3e33; /* LLM card border */
+  --color-plum-900: #2a2230; /* LLM card gradient start */
+  --color-plum-950: #231e2b; /* suggestion box */
+  --color-plum-700: #4a3e4e; /* suggestion box border */
+  --color-peach-200: #f2c7b8; /* suggestion box text */
 
   /* Feed preview box (Bluesky look, on purpose) */
   --color-bluesky-bg: #161e27;
@@ -137,11 +143,15 @@
   --color-background-action-hover: var(--color-blue-500);
   --color-background-selected: var(--color-blue-500);
   --color-background-track: var(--color-navy-650);
+  --color-background-llm-start: var(--color-plum-900); /* LLM card gradient: start, ends at surface */
+  --color-background-suggestion: var(--color-plum-950);
   /* border */
   --color-border-default: var(--bluesky-border);
   --color-border-action: var(--color-blue-200);
   --color-border-focus: var(--color-blue-200);
   --color-border-media: #3b5568; /* media chip */
+  --color-border-llm: var(--color-brown-700);
+  --color-border-suggestion: var(--color-plum-700);
   /* text */
   --color-text-default: var(--bluesky-text);
   --color-text-muted: var(--bluesky-text-secondary);
@@ -150,6 +160,8 @@
   --color-text-on-data: var(--color-text-on-accent);
   --color-text-on-toast: var(--color-navy-890);
   --color-text-media: #9cc6e8; /* media chip */
+  --color-text-disabled: var(--color-gray-500);
+  --color-text-suggestion: var(--color-peach-200);
   --color-text-link: var(--color-blue-200);
   --color-text-info: var(--color-blue-200);
   --color-text-danger: var(--bluesky-danger);
@@ -157,7 +169,6 @@
   /* icon */
   --color-icon-action: var(--color-blue-200);
   /* data hues: one per generator source, plus the two ranker bars */
-  --color-data-follow: var(--color-blue-500);
   --color-data-follow-text: var(--color-blue-200); /* Following badge text: #4c7bf4 is too dark on the chip */
   --color-data-liked: var(--color-purple-300);
   --color-data-interests: var(--color-amber-400);

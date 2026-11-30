@@ -139,7 +139,7 @@ export class SettingsFeedPreview extends LitElement {
       min-height: 15rem;
       place-items: center;
       padding: 2rem;
-      color: var(--color-text-muted);
+      color: var(--color-bluesky-text-secondary);
       text-align: center;
     }
 
@@ -155,7 +155,7 @@ export class SettingsFeedPreview extends LitElement {
       justify-content: center;
       gap: 0.75rem;
       padding: 0.25rem 0.75rem 1rem;
-      color: var(--color-text-muted);
+      color: var(--color-bluesky-text-secondary);
       font-size: 0.75rem;
       font-variant-numeric: tabular-nums;
     }
@@ -166,19 +166,22 @@ export class SettingsFeedPreview extends LitElement {
       min-height: 2.75rem;
       place-items: center;
       padding: 0;
-      border: 1px solid var(--color-border-default);
+      border: 1px solid var(--color-bluesky-pill-border);
       border-radius: 999px;
-      background: color-mix(in srgb, var(--color-background-surface) 88%, transparent);
-      color: var(--color-text-default);
+      background: var(--color-bluesky-pill);
+      color: var(--color-bluesky-text);
       font-family: inherit;
       cursor: pointer;
     }
 
     .page-button:hover:not(:disabled),
     .page-button:focus-visible {
-      border-color: var(--color-border-focus);
-      background: color-mix(in srgb, var(--color-border-focus) 12%, transparent);
-      outline: none;
+      background: var(--color-background-post-hover);
+    }
+
+    .page-button:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
 
     .page-button:disabled {
@@ -199,10 +202,10 @@ export class SettingsFeedPreview extends LitElement {
       min-height: 4.375rem;
       max-height: 8rem;
       padding: 0.75rem;
-      border: 2px solid var(--source-border);
+      border: 1px solid var(--color-bluesky-line);
       border-radius: 0.875rem;
-      background: var(--color-background-surface);
-      color: inherit;
+      background: transparent;
+      color: var(--color-bluesky-text);
       font-family: var(--font-bluesky);
       opacity: 1;
       text-decoration: none;
@@ -216,9 +219,12 @@ export class SettingsFeedPreview extends LitElement {
 
     a.card:hover,
     a.card:focus-visible {
-      background: var(--color-background-surface-hover);
-      outline: 2px solid var(--color-border-focus);
-      outline-offset: 1px;
+      background: var(--color-background-post-hover);
+    }
+
+    a.card:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
 
     .metadata {
@@ -232,7 +238,7 @@ export class SettingsFeedPreview extends LitElement {
     .author {
       overflow: hidden;
       flex: 1;
-      color: var(--source-color);
+      color: var(--color-bluesky-text);
       font-size: 0.875rem;
       font-weight: 700;
       text-overflow: ellipsis;
@@ -268,10 +274,10 @@ export class SettingsFeedPreview extends LitElement {
       overflow: hidden;
       min-width: 0;
       padding: 0.125rem 0.45rem;
-      border: 1px solid var(--source-border);
+      border: 1px solid var(--color-bluesky-pill-border);
       border-radius: 999px;
-      background: color-mix(in srgb, var(--source-color) 12%, transparent);
-      color: var(--source-color);
+      background: var(--color-bluesky-pill);
+      color: var(--color-bluesky-text);
       font-size: 0.625rem;
       font-weight: 700;
       text-overflow: ellipsis;
@@ -300,7 +306,7 @@ export class SettingsFeedPreview extends LitElement {
     }
 
     .movement.up {
-      color: var(--color-text-info);
+      color: var(--color-text-success);
     }
 
     .movement.down {
@@ -308,7 +314,7 @@ export class SettingsFeedPreview extends LitElement {
     }
 
     .movement.new {
-      color: var(--color-text-success);
+      color: var(--color-text-link);
     }
 
     .movement.unchanged {
@@ -320,7 +326,7 @@ export class SettingsFeedPreview extends LitElement {
       overflow: hidden;
       max-height: 2.5rem;
       margin-top: 0.45rem;
-      color: var(--color-text-default);
+      color: var(--color-bluesky-text);
       font-size: 0.8125rem;
       line-height: 1.25rem;
       opacity: 1;
@@ -669,7 +675,7 @@ export class SettingsFeedPreview extends LitElement {
       }
     `;
     const className = `card ${item.isPartial ? "partial" : ""} ${this.removedUris.has(item.atUri) ? "removed" : ""} ${this.newUris.has(item.atUri) ? "new" : ""}`;
-    const style = `--source-border:${source.border};--source-color:${source.color};--removal-delay:${String(removalDelay)}ms;--reveal-delay:${String(revealDelay)}ms`;
+    const style = `--removal-delay:${String(removalDelay)}ms;--reveal-delay:${String(revealDelay)}ms`;
     return postUrl
       ? html`<a
           class=${className}
