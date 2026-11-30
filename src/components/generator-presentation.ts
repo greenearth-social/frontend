@@ -1,21 +1,18 @@
 export interface GeneratorPresentation {
-  background: string;
   color: string;
   border: string;
   label: string;
 }
 
 const NEUTRAL: GeneratorPresentation = {
-  background: "rgba(113, 118, 123, 0.15)",
-  color: "#71767b",
-  border: "rgba(113, 118, 123, 0.7)",
+  color: "var(--color-data-neutral)",
+  border: "var(--color-data-neutral)",
   label: "Other",
 };
 
 const AUTHOR_TOPIC: GeneratorPresentation = {
-  background: "rgba(56, 189, 248, 0.12)",
-  color: "#38bdf8",
-  border: "rgba(56, 189, 248, 0.8)",
+  color: "var(--color-data-interests)",
+  border: "var(--color-data-interests)",
   label: "Author/Topic",
 };
 
@@ -25,33 +22,28 @@ export const GENERATOR_PRESENTATIONS = {
   two_tower: AUTHOR_TOPIC,
   two_tower_empty_history: AUTHOR_TOPIC,
   followed_users: {
-    background: "rgba(244, 114, 182, 0.12)",
-    color: "#f472b6",
-    border: "rgba(244, 114, 182, 0.8)",
+    color: "var(--color-data-follow-text)",
+    border: "var(--color-data-follow)",
     label: "Following",
   },
   popularity: {
-    background: "rgba(52, 211, 153, 0.12)",
-    color: "#34d399",
-    border: "rgba(52, 211, 153, 0.8)",
+    color: "var(--color-data-popular)",
+    border: "var(--color-data-popular)",
     label: "Popular",
   },
   post_similarity: {
-    background: "rgba(192, 132, 252, 0.12)",
-    color: "#c084fc",
-    border: "rgba(192, 132, 252, 0.8)",
+    color: "var(--color-data-neutral)",
+    border: "var(--color-data-neutral)",
     label: "Similar",
   },
   network_likes: {
-    background: "rgba(251, 191, 36, 0.12)",
-    color: "#fbbf24",
-    border: "rgba(251, 191, 36, 0.8)",
+    color: "var(--color-data-liked)",
+    border: "var(--color-data-liked)",
     label: "Followed Likes",
   },
   llm_query_vector: {
-    background: "rgba(255, 171, 145, 0.12)",
-    color: "#ffab91",
-    border: "rgba(255, 171, 145, 0.8)",
+    color: "var(--color-data-prompt)",
+    border: "var(--color-data-prompt)",
     label: "Prompt",
   },
   random_posts: RANDOM,

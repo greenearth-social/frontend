@@ -23,9 +23,8 @@ export class GeneratorBadge extends LitElement {
     return html`
       <span
         style="
-          background: ${style.background};
+          background: var(--color-background-chip);
           color: ${style.color};
-          border: 1px solid ${style.border};
           font-size: 0.6875rem;
           font-weight: 700;
           padding: 0.1875rem 0.5rem;

@@ -6,10 +6,10 @@ import { styleMap } from "lit/directives/style-map.js";
 import "./generator-badge";
 
 const RANKER_COLORS: Record<string, string> = {
-  Engaging: "#fb923c",
-  Constructive: "#a78bfa",
+  Engaging: "var(--color-data-ranker-engaging)",
+  Constructive: "var(--color-data-ranker-constructive)",
 };
-const INACTIVE_RANKER_COLOR = "#71767b";
+const INACTIVE_RANKER_COLOR = "var(--color-data-neutral)";
 
 const ENGAGING_RANKER_NAMES = new Set(["heavy_ranker", "heavy_ranker_empty_history"]);
 
