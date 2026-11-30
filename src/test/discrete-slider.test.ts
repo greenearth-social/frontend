@@ -17,7 +17,9 @@ describe("DiscreteSlider icon states", () => {
     expect(styles).toMatch(/\.step-btn\.active \.step-icon-image\s*\{[^}]*grayscale\(0%\)/s);
     expect(styles).toMatch(/\.thumb\s*\{[^}]*height: 3px/s);
     expect(styles).toMatch(/\.thumb\s*\{[^}]*background: var\(--bluesky-brand\)/s);
-    expect(styles).toMatch(/\.thumb\s*\{[^}]*color-mix\(in srgb, var\(--color-background-action-hover\) 55%, transparent\)/s);
+    expect(styles).not.toMatch(/\.thumb\s*\{[^}]*box-shadow/s);
+    expect(styles).not.toContain("color-mix");
+    expect(styles).not.toContain("drop-shadow");
     expect(styles).toMatch(/@media \(max-width: 600px\)[\s\S]*width: 20px/);
     expect(styles).toMatch(/\.slider-wrapper\s*\{[^}]*overflow: hidden/s);
     expect(styles).not.toContain("overflow-x: auto");

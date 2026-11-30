@@ -63,7 +63,6 @@ export class DiscreteSlider extends LitElement {
       height: 3px;
       border-radius: 9999px;
       background: var(--bluesky-brand);
-      box-shadow: 0 0 6px color-mix(in srgb, var(--color-background-action-hover) 55%, transparent);
       pointer-events: none;
       z-index: 1;
     }
@@ -94,17 +93,17 @@ export class DiscreteSlider extends LitElement {
       object-fit: contain;
     }
     .step-icon-image {
-      filter: grayscale(100%) drop-shadow(0 0 0.45px var(--color-text-muted));
+      filter: grayscale(100%);
     }
     .step-icon-svg {
       fill: var(--bluesky-text-secondary);
     }
     .step-btn:hover .step-icon-svg {
-      fill: #91bd3f;
+      fill: var(--bluesky-brand);
       opacity: 0.85;
     }
     .step-btn:hover .step-icon-image {
-      filter: grayscale(50%) drop-shadow(0 0 0.55px #91bd3f);
+      filter: grayscale(50%);
       opacity: 0.85;
     }
     .step-btn.active .step-icon {
@@ -113,13 +112,13 @@ export class DiscreteSlider extends LitElement {
       opacity: 1;
     }
     .step-btn.active .step-icon-svg {
-      fill: #b4dc54;
+      fill: var(--bluesky-brand);
     }
     .step-btn.active .step-icon-image {
-      filter: grayscale(0%) drop-shadow(0 0 0.65px #b4dc54);
+      filter: grayscale(0%);
     }
     .step-btn.active:hover .step-icon-image {
-      filter: grayscale(0%) drop-shadow(0 0 0.65px #b4dc54);
+      filter: grayscale(0%);
     }
     .step-btn:disabled {
       cursor: default;

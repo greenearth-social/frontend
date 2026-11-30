@@ -141,9 +141,8 @@ export class IconRangeSlider extends LitElement {
       width: var(--icon-thumb-size);
       height: var(--icon-thumb-size);
       box-sizing: border-box;
-      border: 2px solid rgba(255, 255, 255, 0.75);
       border-radius: 9999px;
-      background: var(--bluesky-bg-card);
+      background: var(--color-text-default);
       box-shadow: var(--shadow-thumb);
       transform: translate(-50%, -50%);
       pointer-events: none;
