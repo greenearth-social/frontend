@@ -1508,6 +1508,25 @@ describe("SettingsPage", () => {
     ).toBe("Sources");
   });
 
+  it.each([
+    ["your-feed", ".sources-layout"],
+    ["random", ".fixed-source"],
+  ] as const)(
+    "puts a separator between Time Window and what follows it for %s",
+    async (algorithm, nextSelector) => {
+      const element = document.createElement("settings-page");
+      element.selectedAlgorithm = algorithm;
+      document.body.appendChild(element);
+      await element.updateComplete;
+
+      const separator = element.shadowRoot?.querySelector(".section-candidate hr.section-separator");
+      expect(separator).not.toBeNull();
+      expect(separator?.previousElementSibling?.classList.contains("config-card")).toBe(true);
+      expect(separator?.nextElementSibling?.matches(nextSelector)).toBe(true);
+      expect(element.shadowRoot?.querySelectorAll(".section-separator")).toHaveLength(1);
+    },
+  );
+
   it("keeps Preview available during baseline loading and background refresh", async () => {
     testState.rootStore.settingsPreviewStore.isLoadingBaseline = true;
     testState.rootStore.settingsPreviewStore.isRefreshingBaseline = true;

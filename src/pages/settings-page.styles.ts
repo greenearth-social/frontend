@@ -547,6 +547,13 @@ export const settingsPageStyles = css`
     margin-bottom: 0.5rem;
   }
 
+  .section-separator {
+    height: 0;
+    margin: 0 0 0.5rem;
+    border: 0;
+    border-top: 1px solid var(--color-border-default);
+  }
+
   .purpose-balance-card {
     grid-column: 1 / -1;
     display: grid;
