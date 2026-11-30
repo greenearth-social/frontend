@@ -47,7 +47,7 @@ export class FeedPage extends MobxLitElement {
       overflow: hidden;
       color: var(--bluesky-text-secondary);
       font-size: 0.75rem;
-      font-weight: 600;
+      font-weight: 700;
       transition: height 180ms ease;
     }
     .pull-refresh.tracking {
@@ -150,6 +150,7 @@ export class FeedPage extends MobxLitElement {
       cursor: default;
     }
     .header-title {
+      font-family: var(--font-display);
       font-size: clamp(0.9375rem, 3.5vw, 1.25rem);
       font-weight: 700;
       color: var(--bluesky-text);
@@ -295,13 +296,12 @@ export class FeedPage extends MobxLitElement {
             font-weight: 700;
             color: var(--bluesky-text);
             margin: 0 0 0.1rem 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-family: var(--font-display);
           }
           .logged-out-subtitle {
             font-size: 1rem;
             color: var(--bluesky-text-secondary);
             margin: 0 0 0.875rem 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           }
           .logged-out-btn {
             width: 100%;
@@ -311,11 +311,11 @@ export class FeedPage extends MobxLitElement {
             color: var(--color-text-on-action);
             border: none;
             border-radius: 9999px;
+            font-family: inherit;
             font-size: 1rem;
-            font-weight: 600;
+            font-weight: 700;
             cursor: pointer;
             transition: background 0.15s;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           }
           .logged-out-btn:hover {
             background: var(--bluesky-brand-hover);
@@ -336,7 +336,7 @@ export class FeedPage extends MobxLitElement {
           .handle-label {
             color: var(--bluesky-text);
             font-size: 0.875rem;
-            font-weight: 600;
+            font-weight: 700;
             margin: 0 0 0.375rem;
           }
           .handle-input {
@@ -426,7 +426,7 @@ export class FeedPage extends MobxLitElement {
                 @click=${() => this.onOpenMenu?.()}
                 aria-label="Open navigation"
                 type="button"
-                style="display: none; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 9999px; border: none; background: transparent; color: var(--bluesky-text); cursor: pointer; flex-shrink: 0;"
+                style="display: none; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 9999px; border: none; background: transparent; color: var(--bluesky-text); cursor: pointer; flex-shrink: 0; font-family: inherit;"
               >
                 <svg
                   xmlns="http://www.w3.org/2000/svg"

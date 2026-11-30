@@ -32,6 +32,7 @@ export class FeedbackPage extends LitElement {
     h1 {
       flex: 1;
       margin: 0;
+      font-family: var(--font-display);
       color: var(--bluesky-text);
       font-size: 1.25rem;
       font-weight: 700;
@@ -47,6 +48,7 @@ export class FeedbackPage extends LitElement {
       border-radius: 9999px;
       background: transparent;
       color: var(--bluesky-text);
+      font-family: inherit;
       cursor: pointer;
     }
     .hamburger-btn:hover,

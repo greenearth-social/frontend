@@ -81,7 +81,7 @@ export class FeedView extends MobxLitElement {
       border: 1px solid var(--bluesky-brand);
       color: var(--bluesky-brand);
       font-size: 0.875rem;
-      font-weight: 600;
+      font-weight: 700;
       text-decoration: none;
       transition: background 0.15s;
     }

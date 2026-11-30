@@ -36,6 +36,7 @@ export class PaginationControl extends LitElement {
       border-radius: 0.5rem;
       background: var(--bluesky-bg-card);
       color: var(--bluesky-text);
+      font-family: inherit;
       font-size: 0.875rem;
       font-weight: 500;
       cursor: pointer;
@@ -53,7 +54,7 @@ export class PaginationControl extends LitElement {
       background: var(--bluesky-brand);
       border-color: var(--bluesky-brand);
       color: var(--color-text-on-action);
-      font-weight: 600;
+      font-weight: 700;
     }
     .page-btn.nav-btn {
       font-size: 1.1rem;
@@ -93,6 +94,7 @@ export class PaginationControl extends LitElement {
       border-radius: 0.5rem;
       background: var(--bluesky-bg-card);
       color: var(--bluesky-text);
+      font-family: inherit;
       font-size: 0.9375rem;
       cursor: pointer;
       appearance: none;

@@ -140,6 +140,7 @@ export class FeedTabs extends LitElement {
       -webkit-backdrop-filter: blur(2px);
     }
     .popover-title {
+      font-family: var(--font-display);
       font-size: 0.875rem;
       font-weight: 700;
     }

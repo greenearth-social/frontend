@@ -97,7 +97,7 @@ export class RankScoresChart extends LitElement {
       border-radius: 9999px;
       cursor: pointer;
       font-size: 0.75rem;
-      font-weight: 800;
+      font-weight: 700;
     }
     .source-content {
       display: flex;
@@ -133,7 +133,7 @@ export class RankScoresChart extends LitElement {
     }
     .ranker-label {
       font-size: 0.75rem;
-      font-weight: 600;
+      font-weight: 700;
       color: var(--bluesky-text);
       white-space: nowrap;
     }
@@ -157,7 +157,7 @@ export class RankScoresChart extends LitElement {
     }
     .ranker-value {
       font-size: 0.75rem;
-      font-weight: 600;
+      font-weight: 700;
       color: var(--bluesky-text);
       min-width: 2.75em;
       text-align: right;
@@ -174,7 +174,7 @@ export class RankScoresChart extends LitElement {
     }
     .div-value {
       font-size: 0.75rem;
-      font-weight: 600;
+      font-weight: 700;
       color: var(--bluesky-text);
       white-space: nowrap;
     }
@@ -203,6 +203,7 @@ export class RankScoresChart extends LitElement {
     .info-popup-title,
     .div-popup-title,
     .score-popup-title {
+      font-family: var(--font-display);
       font-weight: 700;
       color: var(--bluesky-text);
     }
@@ -243,7 +244,7 @@ export class RankScoresChart extends LitElement {
       border: 1px solid var(--bluesky-border);
       border-radius: 0.4rem;
       background: rgba(255, 255, 255, 0.03);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-family: var(--font-mono);
       font-size: 0.72rem;
       font-weight: 700;
       text-align: center;
@@ -288,8 +289,9 @@ export class RankScoresChart extends LitElement {
       width: 100%;
     }
     .score-value {
+      font-family: var(--font-display);
       font-size: 1.375rem;
-      font-weight: 800;
+      font-weight: 700;
       color: var(--bluesky-text);
       white-space: nowrap;
     }

@@ -33,7 +33,7 @@ export class DiscreteSlider extends LitElement {
     }
     .label {
       font-size: 0.6875rem;
-      font-weight: 600;
+      font-weight: 700;
       color: var(--bluesky-text-secondary);
       text-transform: uppercase;
       letter-spacing: 0.05em;
@@ -78,6 +78,7 @@ export class DiscreteSlider extends LitElement {
       background: none;
       border: none;
       padding: 0;
+      font-family: inherit;
       cursor: pointer;
       height: 40px;
       min-width: 0;
@@ -132,7 +133,7 @@ export class DiscreteSlider extends LitElement {
       min-height: 0.875rem;
       color: var(--bluesky-text);
       font-size: 0.6875rem;
-      font-weight: 600;
+      font-weight: 700;
       line-height: 1.25;
       text-align: center;
       font-variant-numeric: tabular-nums;

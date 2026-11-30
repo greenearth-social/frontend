@@ -728,7 +728,7 @@ describe("AppShell algorithm selector", () => {
       /\.algo-row\.active\s*\{[^}]*background:\s*var\(--color-background-action\)/s,
     );
     expect(AppShell.styles.toString()).toMatch(
-      /\.algo-row\.active \.algo-label\s*\{[^}]*font-weight:\s*800/s,
+      /\.algo-row\.active \.algo-label\s*\{[^}]*font-weight:\s*700/s,
     );
     expect(AppShell.styles.toString()).toMatch(
       /\.algo-btn\s*\{[^}]*gap:\s*0\.375rem[^}]*padding:\s*0\.625rem 0 0\.625rem 0\.375rem/s,

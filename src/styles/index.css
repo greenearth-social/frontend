@@ -1,3 +1,12 @@
+@import "@fontsource/space-grotesk/600.css";
+@import "@fontsource/space-grotesk/700.css";
+@import "@fontsource/dm-sans/400.css";
+@import "@fontsource/dm-sans/500.css";
+@import "@fontsource/dm-sans/700.css";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
 @import "@awesome.me/webawesome/dist/styles/webawesome.css";
 
 @tailwind base;
@@ -147,8 +156,13 @@
   --focus-ring: 3px solid var(--color-border-focus);
   --focus-ring-offset: 2px;
 
-  /* Fonts: family stacks are added in the fonts commit; only the preview token is defined here */
+  /* Fonts: self-hosted through @fontsource (imported at the top of this file) */
+  --font-body: "DM Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Space Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, Menlo, monospace;
   --font-bluesky: Inter, "Helvetica Neue", Arial, sans-serif;
+  --wa-font-family-body: var(--font-body);
+  --wa-font-family-heading: var(--font-display);
 
   /* Shadows (--shadow-sm and --shadow-md are removed in commit C) */
   --shadow-thumb: 0 1px 4px rgb(0 0 0 / 0.4);
@@ -199,8 +213,7 @@ wa-spinner {
     overscroll-behavior-y: none;
     background-color: var(--bluesky-bg);
     color: var(--bluesky-text);
-    font-family:
-      -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-family: var(--font-body);
   }
 
   a {

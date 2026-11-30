@@ -121,6 +121,7 @@ export class IconRangeSlider extends LitElement {
       height: 44px;
       margin: 0;
       opacity: 0;
+      font-family: inherit;
       cursor: pointer;
       transform: translateY(-50%);
       touch-action: pan-y;

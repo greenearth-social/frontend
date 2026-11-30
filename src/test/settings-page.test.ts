@@ -1492,7 +1492,7 @@ describe("SettingsPage", () => {
       /@media \(max-width: 1023px\)[\s\S]*h1\s*\{[^}]*overflow:\s*visible[^}]*text-overflow:\s*clip/s,
     );
     expect(settingsPageStyles.cssText).toMatch(
-      /\.mobile-preview-status\s*\{[^}]*font-size:\s*1\.125rem[^}]*font-weight:\s*800/s,
+      /\.mobile-preview-status\s*\{[^}]*font-size:\s*1\.125rem[^}]*font-weight:\s*700/s,
     );
     expect(settingsPageStyles.cssText).toMatch(/\.component-title\s*\{[^}]*min-height:\s*32px/s);
   });

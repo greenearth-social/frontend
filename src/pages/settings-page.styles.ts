@@ -142,7 +142,7 @@ export const settingsPageStyles = css`
     justify-self: center;
     color: var(--color-text-default);
     font-size: 1.125rem;
-    font-weight: 800;
+    font-weight: 700;
     line-height: 1.1;
     text-align: center;
     white-space: nowrap;
@@ -216,7 +216,7 @@ export const settingsPageStyles = css`
     color: var(--color-text-default);
     font: inherit;
     font-size: 0.75rem;
-    font-weight: 650;
+    font-weight: 700;
     cursor: pointer;
   }
 
@@ -347,6 +347,7 @@ export const settingsPageStyles = css`
     flex: 1;
     margin: 0;
     color: var(--color-text-default);
+    font-family: var(--font-display);
     font-size: 1.25rem;
     font-weight: 700;
   }
@@ -380,7 +381,7 @@ export const settingsPageStyles = css`
     color: var(--color-text-default);
     font: inherit;
     font-size: 0.8125rem;
-    font-weight: 600;
+    font-weight: 700;
     cursor: pointer;
     transition:
       background-color 150ms ease,
@@ -423,6 +424,7 @@ export const settingsPageStyles = css`
     border-radius: 9999px;
     background: transparent;
     color: var(--color-text-default);
+    font-family: inherit;
     cursor: pointer;
   }
 
@@ -486,6 +488,7 @@ export const settingsPageStyles = css`
   .section-title {
     margin: 0 0 0.5rem;
     color: var(--color-text-info);
+    font-family: var(--font-display);
     font-size: 0.9375rem;
     font-weight: 700;
     letter-spacing: 0.02em;
@@ -514,6 +517,7 @@ export const settingsPageStyles = css`
     border: 0;
     background: transparent;
     color: var(--color-icon-action);
+    font-family: inherit;
     cursor: pointer;
   }
 
@@ -577,7 +581,7 @@ export const settingsPageStyles = css`
     box-sizing: border-box;
     color: var(--color-text-muted);
     font-size: 0.875rem;
-    font-weight: 600;
+    font-weight: 700;
     text-align: center;
   }
 
@@ -606,8 +610,9 @@ export const settingsPageStyles = css`
   .purpose-balance-value {
     min-height: 1.2rem;
     color: var(--color-text-on-data);
+    font-family: var(--font-display);
     font-size: 0.9375rem;
-    font-weight: 800;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
     line-height: 1.2;
     text-align: center;
@@ -656,6 +661,7 @@ export const settingsPageStyles = css`
     background: transparent;
     color: inherit;
     font: inherit;
+    font-family: var(--font-display);
     font-size: 0.8125rem;
     font-weight: 700;
     text-align: center;
@@ -680,7 +686,7 @@ export const settingsPageStyles = css`
     border-radius: 9999px;
     font-size: 0.6875rem;
     font-style: normal;
-    font-weight: 800;
+    font-weight: 700;
     line-height: 1;
     opacity: 0.82;
   }
@@ -810,11 +816,6 @@ export const settingsPageStyles = css`
     overflow-wrap: anywhere;
   }
 
-  .active-prompt-text::before,
-  .active-prompt-text::after {
-    font-family: Georgia, "Times New Roman", serif;
-  }
-
   .active-prompt-text::before {
     content: "“";
   }
@@ -845,7 +846,7 @@ export const settingsPageStyles = css`
     margin-left: 0.75rem;
     padding: 6px 0;
     border-radius: 999px;
-    font-weight: 600;
+    font-weight: 700;
     text-align: center;
     white-space: nowrap;
   }
@@ -968,7 +969,7 @@ export const settingsPageStyles = css`
     color: var(--color-text-on-data);
     font: inherit;
     font-size: 0.8125rem;
-    font-weight: 600;
+    font-weight: 700;
     white-space: nowrap;
     cursor: pointer;
   }
@@ -1093,6 +1094,7 @@ export const settingsPageStyles = css`
     border-radius: 9px;
     background: rgba(37, 99, 235, 0.42);
     color: rgba(255, 255, 255, 0.9);
+    font-family: inherit;
     cursor: pointer;
     transition:
       opacity 150ms ease,
@@ -1169,9 +1171,10 @@ export const settingsPageStyles = css`
     border-radius: 9999px;
     background: linear-gradient(145deg, #22c55e, #16a34a);
     color: var(--color-text-on-data);
+    font-family: inherit;
     font-size: 0.75rem;
     font-style: italic;
-    font-weight: 600;
+    font-weight: 700;
     cursor: pointer;
     box-shadow: 0 3px 12px rgba(34, 197, 94, 0.3);
     transition:
@@ -1220,6 +1223,7 @@ export const settingsPageStyles = css`
   }
 
   .politics-heading {
+    font-family: var(--font-display);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1277,6 +1281,7 @@ export const settingsPageStyles = css`
   .popup-title {
     margin: 0;
     color: var(--color-text-default);
+    font-family: var(--font-display);
     font-size: 1rem;
   }
 
@@ -1290,6 +1295,7 @@ export const settingsPageStyles = css`
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.1);
     color: var(--color-text-default);
+    font-family: inherit;
     cursor: pointer;
   }
 
@@ -1615,7 +1621,7 @@ export const settingsPageStyles = css`
       background: transparent;
       color: var(--color-text-default);
       font-size: 1.125rem;
-      font-weight: 800;
+      font-weight: 700;
       line-height: 1.1;
       box-shadow: none;
       cursor: default;

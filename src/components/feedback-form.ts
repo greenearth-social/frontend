@@ -120,7 +120,7 @@ export class FeedbackForm extends LitElement {
       color: var(--bluesky-text-secondary);
       cursor: pointer;
       font-size: 0.8125rem;
-      font-weight: 600;
+      font-weight: 700;
     }
     pre {
       max-height: 20rem;
@@ -130,7 +130,7 @@ export class FeedbackForm extends LitElement {
       border-radius: 0.5rem;
       background: var(--bluesky-bg);
       color: var(--bluesky-text-secondary);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-family: var(--font-mono);
       font-size: 0.6875rem;
       line-height: 1.45;
       white-space: pre-wrap;

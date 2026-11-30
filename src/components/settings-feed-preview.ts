@@ -170,6 +170,7 @@ export class SettingsFeedPreview extends LitElement {
       border-radius: 999px;
       background: color-mix(in srgb, var(--color-background-surface) 88%, transparent);
       color: var(--color-text-default);
+      font-family: inherit;
       cursor: pointer;
     }
 
@@ -202,6 +203,7 @@ export class SettingsFeedPreview extends LitElement {
       border-radius: 0.875rem;
       background: var(--color-background-surface);
       color: inherit;
+      font-family: var(--font-bluesky);
       opacity: 1;
       text-decoration: none;
       transition: opacity 450ms ease;
@@ -271,7 +273,7 @@ export class SettingsFeedPreview extends LitElement {
       background: color-mix(in srgb, var(--source-color) 12%, transparent);
       color: var(--source-color);
       font-size: 0.625rem;
-      font-weight: 650;
+      font-weight: 700;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
@@ -288,7 +290,7 @@ export class SettingsFeedPreview extends LitElement {
       color: var(--color-text-muted);
       font-size: 0.6875rem;
       font-variant-numeric: tabular-nums;
-      font-weight: 650;
+      font-weight: 700;
     }
 
     .movement wa-icon {

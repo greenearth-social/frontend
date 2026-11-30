@@ -24,7 +24,8 @@ export class RightSidebar extends LitElement {
     }
     .card-header {
       padding: 0.75rem 1rem;
-      font-weight: 800;
+      font-family: var(--font-display);
+      font-weight: 700;
       font-size: 1.125rem;
       border-bottom: 1px solid var(--bluesky-border);
     }
@@ -75,7 +76,7 @@ export class RightSidebar extends LitElement {
       border: 1px solid var(--bluesky-brand);
       color: var(--bluesky-brand);
       font-size: 0.875rem;
-      font-weight: 600;
+      font-weight: 700;
       text-decoration: none;
       transition: background 0.15s;
       align-self: flex-start;

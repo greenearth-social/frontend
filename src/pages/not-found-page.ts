@@ -10,6 +10,7 @@ export class NotFoundPage extends LitElement {
     }
     h1 {
       margin: 0 0 0.5rem;
+      font-family: var(--font-display);
       color: var(--color-text-default);
       font-size: 2.25rem;
       font-weight: 700;

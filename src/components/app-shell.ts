@@ -167,7 +167,7 @@ export class AppShell extends MobxLitElement {
       color: var(--color-text-on-action);
     }
     .algo-row.active .algo-label {
-      font-weight: 800;
+      font-weight: 700;
     }
     .algo-btn {
       display: flex;
@@ -180,6 +180,7 @@ export class AppShell extends MobxLitElement {
       background: transparent;
       color: inherit;
       text-decoration: none;
+      font-family: inherit;
       font-size: 1.0625rem;
       cursor: pointer;
       text-align: left;
@@ -211,6 +212,7 @@ export class AppShell extends MobxLitElement {
       border-radius: 9999px;
       background: transparent;
       color: inherit;
+      font-family: inherit;
       cursor: pointer;
     }
     .algo-toggle:hover {
@@ -271,6 +273,7 @@ export class AppShell extends MobxLitElement {
       background: var(--bluesky-bg-card);
       color: var(--bluesky-text);
       place-items: center;
+      font-family: inherit;
       cursor: pointer;
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
       transform: translateY(-50%);
@@ -390,7 +393,7 @@ export class AppShell extends MobxLitElement {
     }
 
     .user-details-name {
-      font-weight: 600;
+      font-weight: 700;
       font-size: 0.875rem;
       white-space: nowrap;
       overflow: hidden;
@@ -412,7 +415,7 @@ export class AppShell extends MobxLitElement {
 
     .user-details-handle--primary {
       font-size: 0.875rem;
-      font-weight: 600;
+      font-weight: 700;
       display: block;
       width: 100%;
       overflow: hidden;
@@ -431,6 +434,7 @@ export class AppShell extends MobxLitElement {
       border: none;
       background: transparent;
       cursor: pointer;
+      font-family: inherit;
       transition: background 0.15s;
       color: var(--bluesky-text-secondary);
       flex-shrink: 0;
@@ -473,6 +477,7 @@ export class AppShell extends MobxLitElement {
       background: transparent;
       cursor: pointer;
       color: var(--bluesky-danger);
+      font-family: inherit;
       font-size: 0.875rem;
       font-weight: 500;
       transition: background 0.15s;
@@ -564,6 +569,7 @@ export class AppShell extends MobxLitElement {
     /* ── Mobile: hamburger + drawer ── */
     .hamburger-btn {
       display: none;
+      font-family: inherit;
     }
     @media (max-width: 767px) {
       .hamburger-btn {
@@ -651,6 +657,7 @@ export class AppShell extends MobxLitElement {
       background: var(--bluesky-bg-card);
       color: var(--bluesky-text-secondary);
       cursor: pointer;
+      font-family: inherit;
       transition:
         background-color 0.15s,
         border-color 0.15s,

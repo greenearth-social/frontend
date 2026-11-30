@@ -53,7 +53,7 @@ export class LifecycleSlider extends LitElement {
     .label-left,
     .label-right {
       font-size: 0.6875rem;
-      font-weight: 600;
+      font-weight: 700;
       color: var(--bluesky-text-secondary);
       text-transform: uppercase;
       letter-spacing: 0.05em;
@@ -97,6 +97,7 @@ export class LifecycleSlider extends LitElement {
       justify-content: center;
       background: none;
       border: none;
+      font-family: inherit;
       cursor: pointer;
       height: 40px;
       position: relative;
@@ -133,7 +134,7 @@ export class LifecycleSlider extends LitElement {
       min-width: 0;
       color: var(--bluesky-text-secondary);
       font-size: 0.6875rem;
-      font-weight: 600;
+      font-weight: 700;
       line-height: 1.25;
       text-align: center;
       font-variant-numeric: tabular-nums;

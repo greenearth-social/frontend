@@ -30,7 +30,7 @@ export class ContinuousSlider extends LitElement {
     }
     .value-text {
       font-size: 0.875rem;
-      font-weight: 600;
+      font-weight: 700;
       color: var(--bluesky-text);
     }
     .slider-wrapper {
@@ -42,6 +42,7 @@ export class ContinuousSlider extends LitElement {
     input[type="range"] {
       width: 100%;
       height: 8px;
+      font-family: inherit;
       border-radius: 4px;
       background: var(--bluesky-border);
       outline: none;
