@@ -44,7 +44,7 @@ export class RightSidebar extends LitElement {
       border-bottom: none;
     }
     .feed-item:hover {
-      background: var(--bluesky-bg-hover);
+      background: var(--color-background-nav-hover);
     }
     .feed-item.active {
       font-weight: 700;
@@ -82,7 +82,7 @@ export class RightSidebar extends LitElement {
       align-self: flex-start;
     }
     .open-in-bluesky:hover {
-      background: color-mix(in srgb, var(--color-background-action-hover) 10%, transparent);
+      background: var(--color-background-surface-hover);
     }
   `;
 

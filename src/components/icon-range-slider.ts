@@ -39,9 +39,9 @@ export class IconRangeSlider extends LitElement {
       --icon-thumb-overhang: 16px;
       --icon-control-height: 34px;
       --icon-endpoint-inset: 3px;
-      --icon-track-color: rgba(148, 163, 184, 0.3);
+      --icon-track-color: var(--color-background-track);
       --icon-fill-color: var(--bluesky-brand);
-      --icon-tick-color: rgba(255, 255, 255, 0.35);
+      --icon-tick-color: var(--color-text-muted);
       display: block;
       min-width: 0;
     }
@@ -86,7 +86,6 @@ export class IconRangeSlider extends LitElement {
 
     .track {
       background: var(--icon-track-color);
-      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
     }
 
     .fill {
@@ -129,8 +128,8 @@ export class IconRangeSlider extends LitElement {
     }
 
     input[type="range"]:focus-visible + .icon-thumb {
-      outline: 3px solid rgba(145, 189, 63, 0.65);
-      outline-offset: 3px;
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
 
     .icon-thumb {
@@ -145,9 +144,7 @@ export class IconRangeSlider extends LitElement {
       border: 2px solid rgba(255, 255, 255, 0.75);
       border-radius: 9999px;
       background: var(--bluesky-bg-card);
-      box-shadow:
-        0 3px 10px rgba(0, 0, 0, 0.35),
-        0 0 0 2px color-mix(in srgb, var(--color-background-action-hover) 25%, transparent);
+      box-shadow: var(--shadow-thumb);
       transform: translate(-50%, -50%);
       pointer-events: none;
     }

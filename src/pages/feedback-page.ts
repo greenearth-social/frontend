@@ -20,8 +20,6 @@ export class FeedbackPage extends LitElement {
       z-index: 30;
       border-bottom: 1px solid var(--bluesky-border);
       background: var(--color-background-header);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
     }
     .header-row {
       display: flex;
@@ -53,7 +51,11 @@ export class FeedbackPage extends LitElement {
     }
     .hamburger-btn:hover,
     .hamburger-btn:focus-visible {
-      background: var(--bluesky-bg-hover);
+      background: var(--color-background-nav-hover);
+    }
+    .hamburger-btn:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .hamburger-btn svg {
       width: 22px;

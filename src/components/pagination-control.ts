@@ -53,7 +53,7 @@ export class PaginationControl extends LitElement {
     .page-btn.active {
       background: var(--bluesky-brand);
       border-color: var(--bluesky-brand);
-      color: var(--color-text-on-action);
+      color: var(--color-text-on-accent);
       font-weight: 700;
     }
     .page-btn.nav-btn {
@@ -103,8 +103,8 @@ export class PaginationControl extends LitElement {
       background-position: right 0.75rem center;
     }
     .per-page-select select:focus {
-      outline: none;
-      border-color: var(--bluesky-brand);
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
   `;
 

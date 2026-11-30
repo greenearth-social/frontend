@@ -105,8 +105,6 @@ export class FeedPage extends MobxLitElement {
       top: 0;
       z-index: 30;
       background: var(--color-background-header);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
     }
     .header-section {
       border-bottom: 1px solid var(--bluesky-border);
@@ -127,7 +125,7 @@ export class FeedPage extends MobxLitElement {
       border: 1px solid var(--bluesky-border);
       border-radius: 9999px;
       color: var(--bluesky-text);
-      background: rgba(255, 255, 255, 0.04);
+      background: var(--color-background-surface);
       font: inherit;
       font-size: 0.8125rem;
       font-weight: 700;
@@ -142,8 +140,11 @@ export class FeedPage extends MobxLitElement {
     .source-breakdown-button:hover,
     .source-breakdown-button:focus-visible {
       border-color: var(--bluesky-brand);
-      background: color-mix(in srgb, var(--color-background-action-hover) 12%, transparent);
-      outline: none;
+      background: var(--color-background-surface-hover);
+    }
+    .source-breakdown-button:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .source-breakdown-button:disabled {
       opacity: 0.5;
@@ -307,7 +308,7 @@ export class FeedPage extends MobxLitElement {
             width: 100%;
             max-width: 320px;
             padding: 0.875rem 1.5rem;
-            background: var(--bluesky-brand);
+            background: var(--color-background-action);
             color: var(--color-text-on-action);
             border: none;
             border-radius: 9999px;
@@ -315,10 +316,6 @@ export class FeedPage extends MobxLitElement {
             font-size: 1rem;
             font-weight: 700;
             cursor: pointer;
-            transition: background 0.15s;
-          }
-          .logged-out-btn:hover {
-            background: var(--bluesky-brand-hover);
           }
           .logged-out-btn:disabled {
             cursor: wait;
@@ -345,14 +342,14 @@ export class FeedPage extends MobxLitElement {
             border: 1px solid var(--bluesky-border);
             border-radius: 0.75rem;
             padding: 0.75rem 0.875rem;
-            background: rgba(255, 255, 255, 0.06);
+            background: var(--color-background-input);
             color: var(--bluesky-text);
             font: inherit;
             margin-bottom: 0.875rem;
           }
           .handle-input:focus {
-            border-color: var(--bluesky-brand);
-            outline: 2px solid color-mix(in srgb, var(--bluesky-brand) 30%, transparent);
+            outline: var(--focus-ring);
+            outline-offset: var(--focus-ring-offset);
           }
           .sign-in-error {
             margin: 0.375rem 0 0.875rem;

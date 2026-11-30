@@ -45,10 +45,13 @@ export class ContinuousSlider extends LitElement {
       font-family: inherit;
       border-radius: 4px;
       background: var(--bluesky-border);
-      outline: none;
       -webkit-appearance: none;
       appearance: none;
       cursor: pointer;
+    }
+    input[type="range"]:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     input[type="range"]::-webkit-slider-thumb {
       -webkit-appearance: none;
@@ -58,7 +61,7 @@ export class ContinuousSlider extends LitElement {
       border-radius: 50%;
       background: var(--bluesky-brand);
       cursor: pointer;
-      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+      box-shadow: var(--shadow-thumb);
     }
     input[type="range"]::-moz-range-thumb {
       width: 20px;
@@ -67,7 +70,7 @@ export class ContinuousSlider extends LitElement {
       background: var(--bluesky-brand);
       cursor: pointer;
       border: none;
-      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+      box-shadow: var(--shadow-thumb);
     }
   `;
 

@@ -28,8 +28,6 @@ export class FeedTabs extends LitElement {
       align-items: stretch;
       min-height: 2.75rem;
       background: var(--color-background-header);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--bluesky-border);
     }
     .tabs-scroll-area {
@@ -52,8 +50,8 @@ export class FeedTabs extends LitElement {
       width: 1.5rem;
       background: linear-gradient(
         to right,
-        color-mix(in srgb, var(--color-background-page) 95%, transparent) 0%,
-        color-mix(in srgb, var(--color-background-page) 70%, transparent) 50%,
+        color-mix(in srgb, var(--color-navy-925) 95%, transparent) 0%,
+        color-mix(in srgb, var(--color-navy-925) 70%, transparent) 50%,
         transparent 100%
       );
     }
@@ -61,8 +59,8 @@ export class FeedTabs extends LitElement {
       right: 0;
       background: linear-gradient(
         to left,
-        color-mix(in srgb, var(--color-background-page) 95%, transparent) 0%,
-        color-mix(in srgb, var(--color-background-page) 70%, transparent) 50%,
+        color-mix(in srgb, var(--color-navy-925) 95%, transparent) 0%,
+        color-mix(in srgb, var(--color-navy-925) 70%, transparent) 50%,
         transparent 100%
       );
     }
@@ -128,14 +126,14 @@ export class FeedTabs extends LitElement {
       overscroll-behavior: contain;
       padding: 0.9rem;
       border: 1px solid var(--bluesky-border);
-      border-radius: 0.75rem;
+      border-radius: 18px;
       background: var(--color-background-dialog);
-      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+      box-shadow: var(--shadow-dialog);
       color: var(--bluesky-text);
       margin: 0;
     }
     .popover::backdrop {
-      background: rgba(0, 0, 0, 0.58);
+      background: var(--color-background-scrim);
       backdrop-filter: blur(2px);
       -webkit-backdrop-filter: blur(2px);
     }
@@ -173,7 +171,10 @@ export class FeedTabs extends LitElement {
     .popover-close:focus-visible {
       color: var(--bluesky-text);
       background: var(--bluesky-bg-hover);
-      outline: none;
+    }
+    .popover-close:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .popover-subtitle {
       color: var(--bluesky-text-secondary);
@@ -201,11 +202,11 @@ export class FeedTabs extends LitElement {
       border: 1px solid var(--bluesky-border);
       border-radius: 0.5rem;
       scrollbar-width: thin;
-      scrollbar-color: var(--bluesky-text-secondary) transparent;
+      scrollbar-color: var(--color-border-default) transparent;
     }
     .breakdown-table-scroll:focus-visible {
-      outline: 2px solid var(--bluesky-brand);
-      outline-offset: 2px;
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .breakdown-table-scroll::-webkit-scrollbar {
       height: 0.5rem;
@@ -213,7 +214,7 @@ export class FeedTabs extends LitElement {
     .breakdown-table-scroll::-webkit-scrollbar-thumb {
       border: 2px solid transparent;
       border-radius: 9999px;
-      background: var(--bluesky-text-secondary);
+      background: var(--color-border-default);
       background-clip: padding-box;
     }
     .table-scroll-hint {
@@ -241,13 +242,13 @@ export class FeedTabs extends LitElement {
       z-index: 1;
       text-align: left;
       background: var(--color-background-dialog);
-      box-shadow: 0.55rem 0 0.75rem -0.75rem rgba(255, 255, 255, 0.55);
+      border-right: 1px solid var(--color-border-default);
     }
     thead th:first-child {
       z-index: 2;
     }
     .status-problem {
-      color: #fbbf24;
+      color: var(--color-text-danger);
     }
     .reason {
       display: block;

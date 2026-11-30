@@ -86,7 +86,7 @@ export class FeedView extends MobxLitElement {
       transition: background 0.15s;
     }
     .open-in-bluesky:hover {
-      background: color-mix(in srgb, var(--color-background-action-hover) 10%, transparent);
+      background: var(--color-background-surface-hover);
     }
   `;
 

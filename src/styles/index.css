@@ -59,7 +59,6 @@
   --bluesky-text: var(--color-gray-50);
   --bluesky-text-secondary: var(--color-gray-300);
   --bluesky-brand: var(--color-blue-500);
-  --bluesky-brand-hover: var(--color-blue-600); /* background hovers only; text hovers use --color-text-link */
   --bluesky-danger: var(--color-red-400);
   --bluesky-repost: var(--color-green-300);
   --bluesky-nav-bg: var(--color-navy-950);
@@ -138,6 +137,7 @@
   --color-border-default: var(--bluesky-border);
   --color-border-action: var(--color-blue-200);
   --color-border-focus: var(--color-blue-200);
+  --color-border-media: #3b5568; /* media chip */
   /* text */
   --color-text-default: var(--bluesky-text);
   --color-text-muted: var(--bluesky-text-secondary);
@@ -145,6 +145,7 @@
   --color-text-on-accent: var(--color-white);
   --color-text-on-data: var(--color-text-on-accent);
   --color-text-on-toast: var(--color-navy-890);
+  --color-text-media: #9cc6e8; /* media chip */
   --color-text-link: var(--color-blue-200);
   --color-text-info: var(--color-blue-200);
   --color-text-danger: var(--bluesky-danger);
@@ -164,12 +165,10 @@
   --wa-font-family-body: var(--font-body);
   --wa-font-family-heading: var(--font-display);
 
-  /* Shadows (--shadow-sm and --shadow-md are removed in commit C) */
+  /* Shadows */
   --shadow-thumb: 0 1px 4px rgb(0 0 0 / 0.4);
   --shadow-dialog: 0 30px 70px rgb(0 0 0 / 0.5);
   --shadow-menu: 0 20px 50px rgb(0 0 0 / 0.55);
-  --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.2);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.3);
 
   /* ======================== end of design tokens ========================= */
 
@@ -180,7 +179,7 @@
   --wa-color-text-quiet: var(--bluesky-text-secondary);
   --wa-color-text-link: var(--bluesky-brand);
   --wa-color-brand-fill-normal: var(--bluesky-brand);
-  --wa-color-brand-fill-hover: var(--bluesky-brand-hover);
+  --wa-color-brand-fill-hover: var(--color-blue-600);
   --wa-color-danger-fill-normal: var(--bluesky-danger);
   --wa-color-neutral-fill-normal: var(--color-navy-725);
   --wa-color-neutral-fill-hover: var(--color-navy-870);

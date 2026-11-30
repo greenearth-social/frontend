@@ -47,21 +47,17 @@ export class FeedbackForm extends LitElement {
       padding: 0.75rem;
       border: 1px solid var(--bluesky-border);
       border-radius: 0.75rem;
-      outline: none;
       background: var(--bluesky-bg);
       color: var(--bluesky-text);
       font: inherit;
       line-height: 1.5;
-      transition:
-        border-color 0.15s,
-        box-shadow 0.15s;
     }
     textarea::placeholder {
       color: var(--bluesky-text-secondary);
     }
     textarea:focus {
-      border-color: var(--bluesky-brand);
-      box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-border-focus) 20%, transparent);
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .form-footer {
       display: flex;
@@ -79,19 +75,17 @@ export class FeedbackForm extends LitElement {
       padding: 0.625rem 1rem;
       border: 0;
       border-radius: 9999px;
-      background: var(--bluesky-brand);
+      background: var(--color-background-action);
       color: var(--color-text-on-action);
       cursor: pointer;
       font: inherit;
       font-size: 0.875rem;
       font-weight: 700;
-      transition:
-        background 0.15s,
-        opacity 0.15s;
+      transition: opacity 0.15s;
     }
-    button:hover:not(:disabled),
     button:focus-visible:not(:disabled) {
-      background: var(--bluesky-brand-hover);
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     button:disabled {
       cursor: not-allowed;
@@ -106,7 +100,7 @@ export class FeedbackForm extends LitElement {
       color: var(--bluesky-repost);
     }
     .status.test {
-      color: #f2c94c;
+      color: var(--color-text-muted);
     }
     .status.error {
       color: var(--bluesky-danger);

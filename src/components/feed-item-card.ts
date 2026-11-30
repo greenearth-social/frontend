@@ -31,7 +31,7 @@ export class FeedItemCard extends MobxLitElement {
       max-width: 100%;
     }
     .card:hover {
-      background: var(--bluesky-bg-hover);
+      background: var(--color-background-post-hover);
     }
     .author-row {
       display: flex;
@@ -76,7 +76,7 @@ export class FeedItemCard extends MobxLitElement {
       display: flex;
       align-items: center;
       justify-content: center;
-      color: var(--color-text-on-action);
+      color: var(--color-text-on-accent);
       font-weight: 700;
       font-size: 1rem;
       flex-shrink: 0;
@@ -92,9 +92,8 @@ export class FeedItemCard extends MobxLitElement {
       font-size: 0.75rem;
       padding: 0.25rem 0.625rem;
       border-radius: 9999px;
-      background: rgba(255, 255, 255, 0.1);
+      background: var(--color-background-chip);
       color: var(--bluesky-text);
-      border: 1px solid rgba(255, 255, 255, 0.15);
       font-weight: 500;
       white-space: nowrap;
     }
@@ -106,9 +105,9 @@ export class FeedItemCard extends MobxLitElement {
       height: 2rem;
       border-radius: 9999px;
       font-size: 1rem;
-      color: var(--bluesky-brand);
+      color: var(--color-bluesky);
       background: transparent;
-      border: 1.5px solid var(--bluesky-brand);
+      border: 1.5px solid var(--color-bluesky);
       cursor: pointer;
       text-decoration: none;
       transition:
@@ -117,8 +116,7 @@ export class FeedItemCard extends MobxLitElement {
       flex-shrink: 0;
     }
     .bluesky-btn:hover {
-      background: color-mix(in srgb, var(--color-background-action-hover) 12%, transparent);
-      color: var(--color-text-link);
+      background: var(--color-background-surface-hover);
     }
     .bluesky-btn wa-icon {
       font-size: 0.875rem;
@@ -160,11 +158,11 @@ export class FeedItemCard extends MobxLitElement {
       text-decoration: none;
     }
     a.media-tile:hover {
-      background: var(--bluesky-bg-hover);
+      background: var(--color-background-post-hover);
     }
     .media-tile:focus-visible {
-      outline: 2px solid var(--bluesky-brand);
-      outline-offset: 2px;
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .post-image {
       display: block;
