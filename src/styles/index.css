@@ -16,8 +16,10 @@
   --color-navy-925: #0f1420; /* drawer */
   --color-navy-900: #121826;
   --color-navy-890: #141b2d; /* inputs, segmented controls */
-  --color-navy-870: #1a2234; /* hover (prototype value; unused so far) */
+  --color-navy-880: #161d2d; /* settings panel (web) */
+  --color-navy-870: #1a2234; /* nav item hover (web) */
   --color-navy-850: #1c2538;
+  --color-navy-780: #1f2940; /* nav item current, cards inside the settings panel (web) */
   --color-navy-750: #22305a; /* selected (unused so far) */
   --color-navy-725: #2a3550; /* chips, disabled, hover */
   --color-navy-700: #2c3854;
@@ -25,11 +27,21 @@
   --color-gray-300: #aeb8cc;
   --color-gray-50: #f4f2ec;
   --color-gray-25: #f8f7f2; /* primary button text */
+  --color-white: #ffffff; /* text on accent chips and the apply button */
   --color-blue-600: #2f62f5;
   --color-blue-500: #4c7bf4;
   --color-blue-200: #9db8ff;
+  --color-bluesky: #208bfe; /* "Open in Bluesky" round button, butterfly */
   --color-green-300: #7fd3a0;
   --color-red-400: #f26d6d;
+
+  /* Feed preview box (Bluesky look, on purpose) */
+  --color-bluesky-bg: #161e27;
+  --color-bluesky-line: #2e3b4a;
+  --color-bluesky-text: #f1f3f5;
+  --color-bluesky-text-secondary: #8d9eb0;
+  --color-bluesky-pill: #22303f;
+  --color-bluesky-pill-border: #2f3f52;
 
   --bluesky-bg: var(--color-navy-900);
   --bluesky-bg-card: var(--color-navy-850);
@@ -40,7 +52,6 @@
   --bluesky-brand: var(--color-blue-500);
   --bluesky-brand-hover: var(--color-blue-600); /* background hovers only; text hovers use --color-text-link */
   --bluesky-danger: var(--color-red-400);
-  --bluesky-like: #f91880;
   --bluesky-repost: var(--color-green-300);
   --bluesky-nav-bg: var(--color-navy-950);
 
@@ -101,9 +112,15 @@
   --color-background-surface: var(--bluesky-bg-card);
   --color-background-surface-hover: var(--bluesky-bg-hover);
   --color-background-nav: var(--bluesky-nav-bg);
-  --color-background-header: color-mix(in srgb, var(--bluesky-bg) 85%, transparent);
+  --color-background-nav-hover: var(--color-navy-870);
+  --color-background-nav-current: var(--color-navy-780);
+  --color-background-post-hover: rgb(255 255 255 / 0.03);
+  --color-background-header: var(--color-navy-925);
   --color-background-dialog: var(--color-background-surface);
-  --color-background-scrim: rgb(0 0 0 / 0.5);
+  --color-background-scrim: rgb(5 8 14 / 0.6);
+  --color-background-toast: var(--color-gray-50);
+  --color-background-input: var(--color-navy-890);
+  --color-background-chip: var(--color-navy-725);
   --color-background-action: var(--color-blue-600);
   --color-background-action-hover: var(--color-blue-500);
   --color-background-selected: var(--color-blue-500);
@@ -116,7 +133,9 @@
   --color-text-default: var(--bluesky-text);
   --color-text-muted: var(--bluesky-text-secondary);
   --color-text-on-action: var(--color-gray-25);
-  --color-text-on-data: var(--color-text-on-action);
+  --color-text-on-accent: var(--color-white);
+  --color-text-on-data: var(--color-text-on-accent);
+  --color-text-on-toast: var(--color-navy-890);
   --color-text-link: var(--color-blue-200);
   --color-text-info: var(--color-blue-200);
   --color-text-danger: var(--bluesky-danger);
@@ -124,7 +143,17 @@
   /* icon */
   --color-icon-action: var(--color-blue-200);
 
-  /* Shadows (copied from the most-used box-shadow values in src/) */
+  /* Focus: one ring everywhere */
+  --focus-ring: 3px solid var(--color-border-focus);
+  --focus-ring-offset: 2px;
+
+  /* Fonts: family stacks are added in the fonts commit; only the preview token is defined here */
+  --font-bluesky: Inter, "Helvetica Neue", Arial, sans-serif;
+
+  /* Shadows (--shadow-sm and --shadow-md are removed in commit C) */
+  --shadow-thumb: 0 1px 4px rgb(0 0 0 / 0.4);
+  --shadow-dialog: 0 30px 70px rgb(0 0 0 / 0.5);
+  --shadow-menu: 0 20px 50px rgb(0 0 0 / 0.55);
   --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.2);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.3);
 
@@ -139,13 +168,24 @@
   --wa-color-brand-fill-normal: var(--bluesky-brand);
   --wa-color-brand-fill-hover: var(--bluesky-brand-hover);
   --wa-color-danger-fill-normal: var(--bluesky-danger);
-  --wa-color-neutral-fill-normal: #3e4144;
-  --wa-color-neutral-fill-hover: #4e5054;
+  --wa-color-neutral-fill-normal: var(--color-navy-725);
+  --wa-color-neutral-fill-hover: var(--color-navy-870);
   --wa-color-neutral-text-normal: var(--bluesky-text);
-  --wa-color-green-fill-normal: #22c55e;
-  --wa-color-purple-fill-normal: #8b5cf6;
+  --wa-color-neutral-on-normal: var(--bluesky-text);
+  /* Callouts (danger and warning look the same): flat card, line border, red text */
+  --wa-color-danger-fill-quiet: var(--color-background-surface);
+  --wa-color-danger-border-quiet: var(--color-border-default);
+  --wa-color-danger-on-quiet: var(--color-text-danger);
+  --wa-color-warning-fill-quiet: var(--color-background-surface);
+  --wa-color-warning-border-quiet: var(--color-border-default);
+  --wa-color-warning-on-quiet: var(--color-text-danger);
 
   color-scheme: dark;
+}
+
+wa-spinner {
+  --track-color: var(--color-background-track);
+  --indicator-color: var(--color-blue-500);
 }
 
 @layer base {
