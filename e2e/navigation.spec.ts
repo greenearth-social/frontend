@@ -119,7 +119,7 @@ test.describe("feed-scoped navigation", () => {
       "background-color",
       "rgba(0, 0, 0, 0)",
     );
-    await expect(logout).toHaveCSS("color", "rgb(244, 33, 46)");
+    await expect(logout).toHaveCSS("color", "rgb(242, 109, 109)");
     await expect
       .poll(() =>
         logout.locator('wa-icon[name="lock"]').evaluate((icon) => {
