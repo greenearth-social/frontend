@@ -192,7 +192,7 @@ The Bluesky dark theme variables are defined in `src/styles/index.css` and inclu
 | `rank-scores-chart`  | `<rank-scores-chart>`  | Score axis chart showing model scores on -1 to +1                  |
 | `generator-badge`    | `<generator-badge>`    | Colored pill badge for feed generator names + scores               |
 | `pagination-control` | `<pagination-control>` | Page buttons, ellipsis, per-page selector                          |
-| `icon-library`       | `<icon-library>`       | Registers 30+ custom SVG icons with WebAwesome                     |
+| `icon-library`       | `<icon-library>`       | Registers 19 SVG and 3 PNG icons with WebAwesome                   |
 
 ## Firestore Security Rules
 
