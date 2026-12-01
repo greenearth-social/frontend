@@ -545,7 +545,7 @@ test.describe("feed-scoped navigation", () => {
     expect(lockBox).toMatchObject({ width: 38, height: 38 });
     expect((trackBox?.width ?? 0) / (sliderBox?.width ?? 1)).toBeGreaterThan(0.75);
     if (cardBox && sliderBox && trackBox && lockBox) {
-      const narrowThumbRadius = 16;
+      const narrowThumbRadius = 12;
       expect(trackBox.x - narrowThumbRadius).toBeGreaterThanOrEqual(sliderBox.x);
       expect(trackBox.x + trackBox.width + narrowThumbRadius).toBeLessThanOrEqual(
         sliderBox.x + sliderBox.width,
@@ -633,7 +633,7 @@ test.describe("feed-scoped navigation", () => {
         inputHeight: input?.height ?? 0,
       };
     });
-    expect(sliderGeometry).toEqual({ shellHeight: 32, thumbWidth: 28, inputHeight: 44 });
+    expect(sliderGeometry).toEqual({ shellHeight: 32, thumbWidth: 24, inputHeight: 44 });
 
     const purposeBalance = settings.getByRole("slider", {
       name: "Engaging to constructive balance",

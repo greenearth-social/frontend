@@ -1588,12 +1588,6 @@ export const settingsPageStyles = css`
       padding-inline: 0.25rem;
     }
 
-    .source-slider-card icon-range-slider {
-      --icon-thumb-size: 28px;
-      --icon-thumb-overhang: 14px;
-      --icon-control-height: 32px;
-    }
-
     .purpose-balance-card {
       padding-inline: 0.5rem;
     }

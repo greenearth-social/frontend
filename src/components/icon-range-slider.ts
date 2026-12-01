@@ -3,17 +3,6 @@ import { customElement, property } from "lit/decorators.js";
 
 export type IconRangeOrientation = "horizontal" | "vertical";
 
-export function iconIndexForValue(
-  value: number,
-  min: number,
-  max: number,
-  iconCount: number,
-): number {
-  if (iconCount <= 1 || max <= min) return 0;
-  const normalized = Math.max(0, Math.min(1, (value - min) / (max - min)));
-  return Math.min(iconCount - 1, Math.floor(normalized * iconCount));
-}
-
 @customElement("icon-range-slider")
 export class IconRangeSlider extends LitElement {
   @property({ type: Number }) min = 0;
@@ -22,21 +11,20 @@ export class IconRangeSlider extends LitElement {
   @property({ attribute: false }) scaleMax: number | null = null;
   @property({ type: Number }) step = 0.01;
   @property({ type: Number }) value = 0;
-  @property({ type: Array }) icons: string[] = [];
+  @property({ type: Number }) ticks = 0;
   @property({ type: String }) valueText = "";
   @property({ type: String }) ariaLabel = "Setting";
   @property({ type: String }) orientation: IconRangeOrientation = "horizontal";
   @property({ type: Boolean }) disabled = false;
   @property({ type: Boolean }) showValue = true;
-  @property({ type: Number }) thumbIconSize = 30;
   private previewValue: number | null = null;
   private activeTouchPointerId: number | null = null;
   private touchStartValue: number | null = null;
 
   static styles = css`
     :host {
-      --icon-thumb-size: 32px;
-      --icon-thumb-overhang: 16px;
+      --icon-thumb-size: 24px;
+      --icon-thumb-overhang: 12px;
       --icon-control-height: 34px;
       --icon-endpoint-inset: 3px;
       --icon-track-color: var(--color-background-track);
@@ -136,8 +124,6 @@ export class IconRangeSlider extends LitElement {
       position: absolute;
       top: 50%;
       z-index: 1;
-      display: grid;
-      place-items: center;
       width: var(--icon-thumb-size);
       height: var(--icon-thumb-size);
       box-sizing: border-box;
@@ -146,12 +132,6 @@ export class IconRangeSlider extends LitElement {
       box-shadow: var(--shadow-thumb);
       transform: translate(-50%, -50%);
       pointer-events: none;
-    }
-
-    .icon-thumb img {
-      max-width: 24px;
-      max-height: 24px;
-      object-fit: contain;
     }
 
     .disabled {
@@ -228,14 +208,7 @@ export class IconRangeSlider extends LitElement {
 
     @media (max-width: 375px) {
       :host {
-        --icon-thumb-size: 28px;
-        --icon-thumb-overhang: 14px;
         --icon-control-height: 32px;
-      }
-
-      .icon-thumb img {
-        max-width: 22px;
-        max-height: 22px;
       }
     }
 
@@ -252,9 +225,6 @@ export class IconRangeSlider extends LitElement {
 
   render() {
     const percent = this.#percent();
-    const scaleMin = this.scaleMin ?? this.min;
-    const scaleMax = this.scaleMax ?? this.max;
-    const icon = this.icons[iconIndexForValue(this.value, scaleMin, scaleMax, this.icons.length)];
     const vertical = this.orientation === "vertical";
     const positionStyle = vertical ? `top: ${String(percent)}%;` : `left: ${String(percent)}%;`;
     const fillStyle = vertical ? `height: ${String(percent)}%;` : `width: ${String(percent)}%;`;
@@ -269,7 +239,7 @@ export class IconRangeSlider extends LitElement {
           <div class="track"></div>
           <div class="fill" style=${fillStyle}></div>
           <div class="ticks" aria-hidden="true">
-            ${this.icons.map(() => html`<span class="tick"></span>`)}
+            ${Array.from({ length: this.ticks }, () => html`<span class="tick"></span>`)}
           </div>
           <input
             type="range"
@@ -291,19 +261,7 @@ export class IconRangeSlider extends LitElement {
             @pointerup=${this.#handlePointerEnd}
             @pointercancel=${this.#handlePointerEnd}
           />
-          <span class="icon-thumb" style=${positionStyle} aria-hidden="true">
-            ${
-              icon
-                ? html`<img
-                    src=${icon}
-                    alt=""
-                    width=${this.thumbIconSize}
-                    height=${this.thumbIconSize}
-                    style=${`width: ${String(this.thumbIconSize)}px; height: ${String(this.thumbIconSize)}px;`}
-                  />`
-                : ""
-            }
-          </span>
+          <span class="icon-thumb" style=${positionStyle} aria-hidden="true"></span>
         </div>
         ${this.showValue ? html`<div class="value" aria-hidden="true">${displayValue}</div>` : ""}
       </div>
