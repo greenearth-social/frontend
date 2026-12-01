@@ -47,21 +47,17 @@ export class FeedbackForm extends LitElement {
       padding: 0.75rem;
       border: 1px solid var(--bluesky-border);
       border-radius: 0.75rem;
-      outline: none;
       background: var(--bluesky-bg);
       color: var(--bluesky-text);
       font: inherit;
       line-height: 1.5;
-      transition:
-        border-color 0.15s,
-        box-shadow 0.15s;
     }
     textarea::placeholder {
       color: var(--bluesky-text-secondary);
     }
     textarea:focus {
-      border-color: var(--bluesky-brand);
-      box-shadow: 0 0 0 2px rgba(16, 131, 254, 0.2);
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .form-footer {
       display: flex;
@@ -79,19 +75,17 @@ export class FeedbackForm extends LitElement {
       padding: 0.625rem 1rem;
       border: 0;
       border-radius: 9999px;
-      background: var(--bluesky-brand);
-      color: white;
+      background: var(--color-background-action);
+      color: var(--color-text-on-action);
       cursor: pointer;
       font: inherit;
       font-size: 0.875rem;
       font-weight: 700;
-      transition:
-        background 0.15s,
-        opacity 0.15s;
+      transition: opacity 0.15s;
     }
-    button:hover:not(:disabled),
     button:focus-visible:not(:disabled) {
-      background: var(--bluesky-brand-hover);
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     button:disabled {
       cursor: not-allowed;
@@ -106,7 +100,7 @@ export class FeedbackForm extends LitElement {
       color: var(--bluesky-repost);
     }
     .status.test {
-      color: #f2c94c;
+      color: var(--color-text-muted);
     }
     .status.error {
       color: var(--bluesky-danger);
@@ -120,7 +114,7 @@ export class FeedbackForm extends LitElement {
       color: var(--bluesky-text-secondary);
       cursor: pointer;
       font-size: 0.8125rem;
-      font-weight: 600;
+      font-weight: 700;
     }
     pre {
       max-height: 20rem;
@@ -130,7 +124,7 @@ export class FeedbackForm extends LitElement {
       border-radius: 0.5rem;
       background: var(--bluesky-bg);
       color: var(--bluesky-text-secondary);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-family: var(--font-mono);
       font-size: 0.6875rem;
       line-height: 1.45;
       white-space: pre-wrap;

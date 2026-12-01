@@ -139,35 +139,35 @@ export class AppShell extends MobxLitElement {
       padding: 0.25rem;
       border: 1px solid var(--bluesky-border);
       border-radius: 0.875rem;
-      background: color-mix(in srgb, var(--bluesky-bg-hover) 30%, transparent);
+      background: transparent;
       transition:
         border-color 0.15s,
         background-color 0.15s;
     }
     .feed-group.active-feed {
-      border-color: color-mix(in srgb, var(--bluesky-brand) 38%, #a8d3ff);
-      background: color-mix(in srgb, var(--bluesky-brand) 5%, var(--bluesky-nav-bg));
+      border-color: var(--color-border-default);
+      background: transparent;
     }
     .algo-row {
       display: flex;
       align-items: center;
       min-height: 44px;
       border-radius: 0.6875rem;
-      background: var(--bluesky-bg-hover);
+      background: transparent;
       color: var(--bluesky-text);
       transition: background-color 0.15s;
       min-width: 0;
       width: 100%;
     }
     .algo-row:hover {
-      background: var(--bluesky-bg-hover);
+      background: var(--color-background-nav-hover);
     }
     .algo-row.active {
-      background: color-mix(in srgb, var(--bluesky-brand) 62%, #a8d3ff);
-      color: #fff;
+      background: var(--color-background-nav-current);
+      color: var(--color-text-default);
     }
     .algo-row.active .algo-label {
-      font-weight: 800;
+      font-weight: 700;
     }
     .algo-btn {
       display: flex;
@@ -180,6 +180,7 @@ export class AppShell extends MobxLitElement {
       background: transparent;
       color: inherit;
       text-decoration: none;
+      font-family: inherit;
       font-size: 1.0625rem;
       cursor: pointer;
       text-align: left;
@@ -211,10 +212,11 @@ export class AppShell extends MobxLitElement {
       border-radius: 9999px;
       background: transparent;
       color: inherit;
+      font-family: inherit;
       cursor: pointer;
     }
     .algo-toggle:hover {
-      background: rgba(255, 255, 255, 0.12);
+      background: var(--color-background-nav-hover);
     }
     .algo-toggle wa-icon {
       font-size: 1rem;
@@ -271,17 +273,18 @@ export class AppShell extends MobxLitElement {
       background: var(--bluesky-bg-card);
       color: var(--bluesky-text);
       place-items: center;
+      font-family: inherit;
       cursor: pointer;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+      box-shadow: var(--shadow-thumb);
       transform: translateY(-50%);
     }
     .desktop-sidebar-toggle:hover {
-      background: var(--bluesky-bg-hover);
+      background: var(--color-background-nav-hover);
       color: var(--bluesky-text);
     }
     .desktop-sidebar-toggle:focus-visible {
-      outline: 2px solid var(--bluesky-brand);
-      outline-offset: 2px;
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .desktop-sidebar-toggle wa-icon {
       width: 0.875rem;
@@ -313,16 +316,15 @@ export class AppShell extends MobxLitElement {
       transition: background-color 0.15s;
     }
     .nav-link:hover {
-      background: var(--bluesky-bg-hover);
+      background: var(--color-background-nav-hover);
     }
     .nav-link.active {
-      background: #166534;
-      color: #f0fdf4;
+      background: var(--color-background-nav-current);
+      color: var(--color-text-default);
       font-weight: 700;
     }
     .nav-link.active:hover {
-      background: #15803d;
-      color: #fff;
+      color: var(--color-text-default);
     }
     .nav-link wa-icon {
       font-size: 1.125rem;
@@ -351,8 +353,8 @@ export class AppShell extends MobxLitElement {
     .algo-btn:focus-visible,
     .algo-toggle:focus-visible,
     .nav-link:focus-visible {
-      outline: 2px solid #fff;
-      outline-offset: 2px;
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
 
     /* ── User section ─ */
@@ -391,7 +393,7 @@ export class AppShell extends MobxLitElement {
     }
 
     .user-details-name {
-      font-weight: 600;
+      font-weight: 700;
       font-size: 0.875rem;
       white-space: nowrap;
       overflow: hidden;
@@ -413,7 +415,7 @@ export class AppShell extends MobxLitElement {
 
     .user-details-handle--primary {
       font-size: 0.875rem;
-      font-weight: 600;
+      font-weight: 700;
       display: block;
       width: 100%;
       overflow: hidden;
@@ -432,6 +434,7 @@ export class AppShell extends MobxLitElement {
       border: none;
       background: transparent;
       cursor: pointer;
+      font-family: inherit;
       transition: background 0.15s;
       color: var(--bluesky-text-secondary);
       flex-shrink: 0;
@@ -439,24 +442,24 @@ export class AppShell extends MobxLitElement {
       z-index: 10;
     }
     .more-btn:hover {
-      background: var(--bluesky-bg-hover);
+      background: var(--color-background-nav-hover);
       color: var(--bluesky-text);
     }
     .more-btn:active {
-      background: var(--bluesky-bg-hover);
+      background: var(--color-background-nav-hover);
     }
 
     .logout-menu {
       position: absolute;
       bottom: calc(100% + 0.5rem);
       right: 0;
-      background: var(--bluesky-bg-card);
-      border: 1px solid var(--bluesky-border);
-      border-radius: 0.5rem;
+      background: var(--color-navy-925);
+      border: 1px solid var(--color-border-default);
+      border-radius: 16px;
       padding: 0.25rem;
       min-width: 120px;
       z-index: 100;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+      box-shadow: var(--shadow-menu);
     }
     .logout-menu.compact {
       right: 50%;
@@ -474,12 +477,13 @@ export class AppShell extends MobxLitElement {
       background: transparent;
       cursor: pointer;
       color: var(--bluesky-danger);
+      font-family: inherit;
       font-size: 0.875rem;
       font-weight: 500;
       transition: background 0.15s;
     }
     .logout-btn:hover {
-      background: rgba(244, 33, 46, 0.1);
+      background: var(--color-background-surface-hover);
     }
     .logout-btn wa-icon {
       font-size: 1rem;
@@ -565,6 +569,7 @@ export class AppShell extends MobxLitElement {
     /* ── Mobile: hamburger + drawer ── */
     .hamburger-btn {
       display: none;
+      font-family: inherit;
     }
     @media (max-width: 767px) {
       .hamburger-btn {
@@ -582,7 +587,7 @@ export class AppShell extends MobxLitElement {
         flex-shrink: 0;
       }
       .hamburger-btn:hover {
-        background: var(--bluesky-bg-hover);
+        background: var(--color-background-nav-hover);
       }
       .hamburger-btn svg {
         width: 22px;
@@ -594,7 +599,7 @@ export class AppShell extends MobxLitElement {
       position: fixed;
       inset: 0;
       z-index: 70;
-      background: rgba(0, 0, 0, 0.5);
+      background: var(--color-background-scrim);
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.2s;
@@ -613,7 +618,7 @@ export class AppShell extends MobxLitElement {
       width: 280px;
       max-width: calc(100vw - 32px);
       box-sizing: border-box;
-      background: var(--bluesky-nav-bg);
+      background: var(--color-navy-925);
       transform: translateX(-100%);
       transition: transform 0.25s ease;
       display: flex;
@@ -652,19 +657,20 @@ export class AppShell extends MobxLitElement {
       background: var(--bluesky-bg-card);
       color: var(--bluesky-text-secondary);
       cursor: pointer;
+      font-family: inherit;
       transition:
         background-color 0.15s,
         border-color 0.15s,
         color 0.15s;
     }
     .drawer-close:hover {
-      background: var(--bluesky-bg-hover);
+      background: var(--color-background-nav-hover);
       border-color: var(--bluesky-text-secondary);
       color: var(--bluesky-text);
     }
     .drawer-close:focus-visible {
-      outline: 2px solid var(--bluesky-brand);
-      outline-offset: 2px;
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .drawer-close svg {
       width: 18px;

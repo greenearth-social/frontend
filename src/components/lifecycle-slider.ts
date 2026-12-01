@@ -53,7 +53,7 @@ export class LifecycleSlider extends LitElement {
     .label-left,
     .label-right {
       font-size: 0.6875rem;
-      font-weight: 600;
+      font-weight: 700;
       color: var(--bluesky-text-secondary);
       text-transform: uppercase;
       letter-spacing: 0.05em;
@@ -83,7 +83,6 @@ export class LifecycleSlider extends LitElement {
       height: 40px;
       border-radius: 9999px;
       background: var(--bluesky-brand);
-      box-shadow: 0 2px 8px rgba(16, 131, 254, 0.4);
       pointer-events: none;
       z-index: 1;
     }
@@ -97,6 +96,7 @@ export class LifecycleSlider extends LitElement {
       justify-content: center;
       background: none;
       border: none;
+      font-family: inherit;
       cursor: pointer;
       height: 40px;
       position: relative;
@@ -133,7 +133,7 @@ export class LifecycleSlider extends LitElement {
       min-width: 0;
       color: var(--bluesky-text-secondary);
       font-size: 0.6875rem;
-      font-weight: 600;
+      font-weight: 700;
       line-height: 1.25;
       text-align: center;
       font-variant-numeric: tabular-nums;

@@ -6,10 +6,10 @@ import { styleMap } from "lit/directives/style-map.js";
 import "./generator-badge";
 
 const RANKER_COLORS: Record<string, string> = {
-  Engaging: "#fb923c",
-  Constructive: "#a78bfa",
+  Engaging: "var(--color-data-ranker-engaging)",
+  Constructive: "var(--color-data-ranker-constructive)",
 };
-const INACTIVE_RANKER_COLOR = "#71767b";
+const INACTIVE_RANKER_COLOR = "var(--color-data-neutral)";
 
 const ENGAGING_RANKER_NAMES = new Set(["heavy_ranker", "heavy_ranker_empty_history"]);
 
@@ -59,7 +59,11 @@ export class RankScoresChart extends LitElement {
     .col-header-button:hover,
     .col-header-button:focus-visible {
       color: var(--bluesky-brand);
-      outline: none;
+    }
+    .random-source-label:focus-visible,
+    .col-header-button:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .ranking-grid {
       display: grid;
@@ -97,7 +101,7 @@ export class RankScoresChart extends LitElement {
       border-radius: 9999px;
       cursor: pointer;
       font-size: 0.75rem;
-      font-weight: 800;
+      font-weight: 700;
     }
     .source-content {
       display: flex;
@@ -116,8 +120,8 @@ export class RankScoresChart extends LitElement {
       filter: brightness(1.2);
     }
     .explanation-value-button:focus-visible {
-      outline: 2px solid color-mix(in srgb, var(--bluesky-brand) 55%, transparent);
-      outline-offset: 3px;
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .rankers-content {
       display: flex;
@@ -133,7 +137,7 @@ export class RankScoresChart extends LitElement {
     }
     .ranker-label {
       font-size: 0.75rem;
-      font-weight: 600;
+      font-weight: 700;
       color: var(--bluesky-text);
       white-space: nowrap;
     }
@@ -157,7 +161,7 @@ export class RankScoresChart extends LitElement {
     }
     .ranker-value {
       font-size: 0.75rem;
-      font-weight: 600;
+      font-weight: 700;
       color: var(--bluesky-text);
       min-width: 2.75em;
       text-align: right;
@@ -174,7 +178,7 @@ export class RankScoresChart extends LitElement {
     }
     .div-value {
       font-size: 0.75rem;
-      font-weight: 600;
+      font-weight: 700;
       color: var(--bluesky-text);
       white-space: nowrap;
     }
@@ -187,7 +191,7 @@ export class RankScoresChart extends LitElement {
       transform: translate(-50%, -50%);
       background: var(--bluesky-bg-card);
       border: 1px solid var(--bluesky-border);
-      border-radius: 0.5rem;
+      border-radius: 18px;
       padding: 0.75rem;
       font-size: 0.75rem;
       line-height: 1.5;
@@ -198,11 +202,12 @@ export class RankScoresChart extends LitElement {
       overflow-y: auto;
       overscroll-behavior: contain;
       z-index: 101;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+      box-shadow: var(--shadow-dialog);
     }
     .info-popup-title,
     .div-popup-title,
     .score-popup-title {
+      font-family: var(--font-display);
       font-weight: 700;
       color: var(--bluesky-text);
     }
@@ -234,16 +239,18 @@ export class RankScoresChart extends LitElement {
     .popup-close:focus-visible {
       background: var(--bluesky-bg-hover);
       color: var(--bluesky-text);
-      outline: 2px solid color-mix(in srgb, var(--bluesky-brand) 55%, transparent);
-      outline-offset: 1px;
+    }
+    .popup-close:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .score-formula {
       margin: 0.75rem 0;
       padding: 0.65rem;
       border: 1px solid var(--bluesky-border);
       border-radius: 0.4rem;
-      background: rgba(255, 255, 255, 0.03);
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      background: var(--color-background-surface);
+      font-family: var(--font-mono);
       font-size: 0.72rem;
       font-weight: 700;
       text-align: center;
@@ -274,7 +281,7 @@ export class RankScoresChart extends LitElement {
     .backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.3);
+      background: var(--color-background-scrim);
       backdrop-filter: blur(4px);
       z-index: 100;
     }
@@ -288,8 +295,9 @@ export class RankScoresChart extends LitElement {
       width: 100%;
     }
     .score-value {
+      font-family: var(--font-display);
       font-size: 1.375rem;
-      font-weight: 800;
+      font-weight: 700;
       color: var(--bluesky-text);
       white-space: nowrap;
     }
@@ -309,7 +317,7 @@ export class RankScoresChart extends LitElement {
         min-width: 120px;
         height: auto;
         padding: 0.75rem;
-        background: rgba(255, 255, 255, 0.02);
+        background: var(--color-background-input);
         border-radius: 0.5rem;
       }
       .source-content {

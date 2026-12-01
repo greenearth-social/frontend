@@ -47,7 +47,7 @@ export class FeedPage extends MobxLitElement {
       overflow: hidden;
       color: var(--bluesky-text-secondary);
       font-size: 0.75rem;
-      font-weight: 600;
+      font-weight: 700;
       transition: height 180ms ease;
     }
     .pull-refresh.tracking {
@@ -104,9 +104,7 @@ export class FeedPage extends MobxLitElement {
       position: sticky;
       top: 0;
       z-index: 30;
-      background: rgba(21, 32, 43, 0.85);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      background: var(--color-background-header);
     }
     .header-section {
       border-bottom: 1px solid var(--bluesky-border);
@@ -127,7 +125,7 @@ export class FeedPage extends MobxLitElement {
       border: 1px solid var(--bluesky-border);
       border-radius: 9999px;
       color: var(--bluesky-text);
-      background: rgba(255, 255, 255, 0.04);
+      background: var(--color-background-surface);
       font: inherit;
       font-size: 0.8125rem;
       font-weight: 700;
@@ -142,14 +140,18 @@ export class FeedPage extends MobxLitElement {
     .source-breakdown-button:hover,
     .source-breakdown-button:focus-visible {
       border-color: var(--bluesky-brand);
-      background: rgba(16, 131, 254, 0.12);
-      outline: none;
+      background: var(--color-background-surface-hover);
+    }
+    .source-breakdown-button:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .source-breakdown-button:disabled {
       opacity: 0.5;
       cursor: default;
     }
     .header-title {
+      font-family: var(--font-display);
       font-size: clamp(0.9375rem, 3.5vw, 1.25rem);
       font-weight: 700;
       color: var(--bluesky-text);
@@ -295,30 +297,25 @@ export class FeedPage extends MobxLitElement {
             font-weight: 700;
             color: var(--bluesky-text);
             margin: 0 0 0.1rem 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-family: var(--font-display);
           }
           .logged-out-subtitle {
             font-size: 1rem;
             color: var(--bluesky-text-secondary);
             margin: 0 0 0.875rem 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           }
           .logged-out-btn {
             width: 100%;
             max-width: 320px;
             padding: 0.875rem 1.5rem;
-            background: var(--bluesky-brand);
-            color: white;
+            background: var(--color-background-action);
+            color: var(--color-text-on-action);
             border: none;
             border-radius: 9999px;
+            font-family: inherit;
             font-size: 1rem;
-            font-weight: 600;
+            font-weight: 700;
             cursor: pointer;
-            transition: background 0.15s;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-          }
-          .logged-out-btn:hover {
-            background: var(--bluesky-brand-hover);
           }
           .logged-out-btn:disabled {
             cursor: wait;
@@ -336,7 +333,7 @@ export class FeedPage extends MobxLitElement {
           .handle-label {
             color: var(--bluesky-text);
             font-size: 0.875rem;
-            font-weight: 600;
+            font-weight: 700;
             margin: 0 0 0.375rem;
           }
           .handle-input {
@@ -345,14 +342,14 @@ export class FeedPage extends MobxLitElement {
             border: 1px solid var(--bluesky-border);
             border-radius: 0.75rem;
             padding: 0.75rem 0.875rem;
-            background: rgba(255, 255, 255, 0.06);
+            background: var(--color-background-input);
             color: var(--bluesky-text);
             font: inherit;
             margin-bottom: 0.875rem;
           }
           .handle-input:focus {
-            border-color: var(--bluesky-brand);
-            outline: 2px solid color-mix(in srgb, var(--bluesky-brand) 30%, transparent);
+            outline: var(--focus-ring);
+            outline-offset: var(--focus-ring-offset);
           }
           .sign-in-error {
             margin: 0.375rem 0 0.875rem;
@@ -363,7 +360,7 @@ export class FeedPage extends MobxLitElement {
             width: 100%;
             max-width: 320px;
             box-sizing: border-box;
-            color: #ffb4ab;
+            color: var(--color-text-danger);
             text-align: left;
           }
           @media (max-height: 560px), (max-width: 360px) {
@@ -426,7 +423,7 @@ export class FeedPage extends MobxLitElement {
                 @click=${() => this.onOpenMenu?.()}
                 aria-label="Open navigation"
                 type="button"
-                style="display: none; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 9999px; border: none; background: transparent; color: var(--bluesky-text); cursor: pointer; flex-shrink: 0;"
+                style="display: none; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 9999px; border: none; background: transparent; color: var(--bluesky-text); cursor: pointer; flex-shrink: 0; font-family: inherit;"
               >
                 <svg
                   xmlns="http://www.w3.org/2000/svg"

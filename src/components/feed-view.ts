@@ -81,12 +81,12 @@ export class FeedView extends MobxLitElement {
       border: 1px solid var(--bluesky-brand);
       color: var(--bluesky-brand);
       font-size: 0.875rem;
-      font-weight: 600;
+      font-weight: 700;
       text-decoration: none;
       transition: background 0.15s;
     }
     .open-in-bluesky:hover {
-      background: rgba(32, 139, 254, 0.1);
+      background: var(--color-background-surface-hover);
     }
   `;
 

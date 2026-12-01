@@ -11,12 +11,16 @@ export const settingsPageStyles = css`
 
   .controls-column {
     min-width: 0;
+    box-sizing: border-box;
+    border: 1px solid var(--color-border-default);
+    border-radius: 18px;
+    background: var(--color-navy-880);
   }
 
   .feed-column {
     display: none;
     min-width: 0;
-    background: var(--color-background-page);
+    background: var(--color-bluesky-bg);
   }
 
   .preview-header {
@@ -27,9 +31,9 @@ export const settingsPageStyles = css`
     justify-content: space-between;
     gap: 1rem;
     padding: 0.65rem 1rem;
-    border-bottom: 1px solid var(--color-border-default);
+    border-bottom: 1px solid var(--color-bluesky-line);
     box-sizing: border-box;
-    background: rgba(21, 32, 43, 0.94);
+    background: var(--color-bluesky-bg);
   }
 
   .update-preview-btn,
@@ -53,10 +57,9 @@ export const settingsPageStyles = css`
     padding: 0.6rem 1.25rem;
     border-color: var(--color-border-action);
     background: var(--color-background-action);
-    color: #fff;
+    color: var(--color-text-on-action);
     font-size: 0.875rem;
     white-space: nowrap;
-    box-shadow: 0 4px 14px color-mix(in srgb, var(--color-background-action) 30%, transparent);
   }
 
   .preview-progress {
@@ -97,9 +100,8 @@ export const settingsPageStyles = css`
     padding-inline: 1rem;
     border-color: var(--color-border-action);
     background: var(--color-background-action);
-    color: #fff;
+    color: var(--color-text-on-action);
     font-size: 0.8125rem;
-    box-shadow: 0 3px 12px color-mix(in srgb, var(--color-background-action) 28%, transparent);
   }
 
   .history-btn {
@@ -142,16 +144,10 @@ export const settingsPageStyles = css`
     justify-self: center;
     color: var(--color-text-default);
     font-size: 1.125rem;
-    font-weight: 800;
+    font-weight: 700;
     line-height: 1.1;
     text-align: center;
     white-space: nowrap;
-  }
-
-  .update-preview-btn:hover:not(:disabled),
-  .mobile-preview-btn:hover:not(:disabled) {
-    border-color: color-mix(in srgb, var(--color-border-action) 82%, white);
-    background: color-mix(in srgb, var(--color-background-action) 86%, black);
   }
 
   .history-btn:hover:not(:disabled) {
@@ -162,8 +158,8 @@ export const settingsPageStyles = css`
   .update-preview-btn:focus-visible,
   .mobile-preview-btn:focus-visible,
   .history-btn:focus-visible {
-    outline: 2px solid var(--color-border-focus);
-    outline-offset: 2px;
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .update-preview-btn:disabled,
@@ -184,10 +180,9 @@ export const settingsPageStyles = css`
   .update-preview-btn.is-generating:disabled {
     padding-right: 1.75rem;
     padding-left: 1rem;
-    border-color: color-mix(in srgb, var(--color-border-action) 82%, white);
-    background: color-mix(in srgb, var(--color-background-action) 88%, black);
-    color: #fff;
-    box-shadow: 0 4px 14px color-mix(in srgb, var(--color-background-action) 30%, transparent);
+    border-color: var(--color-border-action);
+    background: var(--color-background-action);
+    color: var(--color-text-on-action);
     cursor: progress;
     opacity: 1;
   }
@@ -216,7 +211,7 @@ export const settingsPageStyles = css`
     color: var(--color-text-default);
     font: inherit;
     font-size: 0.75rem;
-    font-weight: 650;
+    font-weight: 700;
     cursor: pointer;
   }
 
@@ -242,8 +237,8 @@ export const settingsPageStyles = css`
   }
 
   .preview-close:focus-visible {
-    outline: 2px solid var(--color-border-focus);
-    outline-offset: 2px;
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .preview-viewport {
@@ -296,7 +291,7 @@ export const settingsPageStyles = css`
     margin: 0;
     padding: 0.6rem 0.9rem;
     border-bottom: 1px solid var(--color-border-default);
-    color: var(--color-text-muted);
+    color: var(--color-bluesky-text-secondary);
     font-size: 0.75rem;
     line-height: 1.35;
     text-align: center;
@@ -331,9 +326,7 @@ export const settingsPageStyles = css`
     top: 0;
     z-index: 30;
     border-bottom: 1px solid var(--color-border-default);
-    background: rgba(21, 32, 43, 0.85);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: var(--color-background-header);
   }
 
   .header-row {
@@ -347,6 +340,7 @@ export const settingsPageStyles = css`
     flex: 1;
     margin: 0;
     color: var(--color-text-default);
+    font-family: var(--font-display);
     font-size: 1.25rem;
     font-weight: 700;
   }
@@ -380,7 +374,7 @@ export const settingsPageStyles = css`
     color: var(--color-text-default);
     font: inherit;
     font-size: 0.8125rem;
-    font-weight: 600;
+    font-weight: 700;
     cursor: pointer;
     transition:
       background-color 150ms ease,
@@ -394,8 +388,8 @@ export const settingsPageStyles = css`
   }
 
   .reset-defaults-btn:focus-visible {
-    outline: 2px solid var(--color-border-focus);
-    outline-offset: 2px;
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .reset-defaults-btn:disabled {
@@ -423,6 +417,7 @@ export const settingsPageStyles = css`
     border-radius: 9999px;
     background: transparent;
     color: var(--color-text-default);
+    font-family: inherit;
     cursor: pointer;
   }
 
@@ -455,37 +450,17 @@ export const settingsPageStyles = css`
     box-sizing: border-box;
   }
 
-  .section-candidate {
-    border: 1px solid rgba(99, 102, 241, 0.25);
-    background: linear-gradient(135deg, rgba(59, 130, 246, 0.12), rgba(99, 102, 241, 0.08));
-    box-shadow: 0 4px 24px rgba(99, 102, 241, 0.1);
-  }
-
-  .section-ranking {
-    border: 1px solid rgba(168, 85, 247, 0.25);
-    background: linear-gradient(135deg, rgba(168, 85, 247, 0.12), rgba(139, 92, 246, 0.08));
-    box-shadow: 0 4px 24px rgba(168, 85, 247, 0.1);
-  }
-
-  .section-diversification {
-    border: 1px solid rgba(34, 197, 94, 0.25);
-    background: linear-gradient(135deg, rgba(34, 197, 94, 0.12), rgba(16, 185, 129, 0.08));
-    box-shadow: 0 4px 24px rgba(34, 197, 94, 0.1);
-  }
-
+  .section-candidate,
+  .section-ranking,
+  .section-diversification,
   .section-features {
-    border: 1px solid rgba(245, 158, 11, 0.3);
-    background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(249, 115, 22, 0.08));
-    box-shadow: 0 4px 24px rgba(245, 158, 11, 0.1);
-  }
-
-  .section-features .section-title {
-    color: #fcd34d;
+    background: var(--color-navy-780);
   }
 
   .section-title {
     margin: 0 0 0.5rem;
-    color: #93b4f5;
+    color: var(--color-text-default);
+    font-family: var(--font-display);
     font-size: 0.9375rem;
     font-weight: 700;
     letter-spacing: 0.02em;
@@ -513,7 +488,8 @@ export const settingsPageStyles = css`
     padding: 0;
     border: 0;
     background: transparent;
-    color: #93b4f5;
+    color: var(--color-icon-action);
+    font-family: inherit;
     cursor: pointer;
   }
 
@@ -530,16 +506,8 @@ export const settingsPageStyles = css`
 
   .section-info-btn:focus-visible {
     border-radius: 9999px;
-    outline: 2px solid currentColor;
-    outline-offset: 1px;
-  }
-
-  .section-ranking .section-title {
-    color: #c4a0f7;
-  }
-
-  .section-diversification .section-title {
-    color: #6ee7a0;
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .control-card {
@@ -547,25 +515,19 @@ export const settingsPageStyles = css`
     padding: 0.5rem;
     border-radius: 12px;
     box-sizing: border-box;
-    color: #fff;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
-    transition:
-      transform 150ms ease,
-      box-shadow 150ms ease,
-      filter 150ms ease;
+    background: var(--color-navy-780);
+    color: var(--color-text-default);
+    transition: transform 150ms ease;
   }
 
   .control-card:focus-within {
     z-index: 1;
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.3);
   }
 
   @media (hover: hover) and (pointer: fine) {
     .control-card:hover {
       z-index: 1;
-      filter: brightness(1.06);
       transform: translateY(-2px);
-      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.3);
     }
   }
 
@@ -577,22 +539,19 @@ export const settingsPageStyles = css`
     box-sizing: border-box;
     color: var(--color-text-muted);
     font-size: 0.875rem;
-    font-weight: 600;
+    font-weight: 700;
     text-align: center;
   }
 
   .config-card {
     margin-bottom: 0.5rem;
-    border: 1px solid rgba(253, 186, 116, 0.28);
-    background: linear-gradient(145deg, #a94f45, #a86f32);
   }
 
-  .source-card {
-    background: linear-gradient(145deg, #3b82f6, #2563eb);
-  }
-
-  .signal-card {
-    background: linear-gradient(145deg, #a855f7, #7c3aed);
+  .section-separator {
+    height: 0;
+    margin: 0 0 0.5rem;
+    border: 0;
+    border-top: 1px solid var(--color-border-default);
   }
 
   .purpose-balance-card {
@@ -605,9 +564,10 @@ export const settingsPageStyles = css`
 
   .purpose-balance-value {
     min-height: 1.2rem;
-    color: #fff;
+    color: var(--color-text-default);
+    font-family: var(--font-display);
     font-size: 0.9375rem;
-    font-weight: 800;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
     line-height: 1.2;
     text-align: center;
@@ -656,6 +616,7 @@ export const settingsPageStyles = css`
     background: transparent;
     color: inherit;
     font: inherit;
+    font-family: var(--font-display);
     font-size: 0.8125rem;
     font-weight: 700;
     text-align: center;
@@ -680,7 +641,7 @@ export const settingsPageStyles = css`
     border-radius: 9999px;
     font-size: 0.6875rem;
     font-style: normal;
-    font-weight: 800;
+    font-weight: 700;
     line-height: 1;
     opacity: 0.82;
   }
@@ -691,8 +652,8 @@ export const settingsPageStyles = css`
   }
 
   .component-title:focus-visible {
-    outline: 2px solid currentColor;
-    outline-offset: -3px;
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .component-title:active {
@@ -701,12 +662,6 @@ export const settingsPageStyles = css`
 
   .sources-layout {
     min-width: 0;
-  }
-
-  .source-slider-card icon-range-slider {
-    --icon-track-color: rgba(239, 246, 255, 0.56);
-    --icon-fill-color: #163b70;
-    --icon-tick-color: rgba(255, 255, 255, 0.82);
   }
 
   .source-list {
@@ -734,6 +689,8 @@ export const settingsPageStyles = css`
   .prompt-card {
     position: relative;
     grid-template-rows: auto auto auto;
+    border: 1px solid var(--color-border-llm);
+    background: linear-gradient(145deg, var(--color-background-llm-start), var(--color-background-surface));
   }
 
   .prompt-card.thinking::after {
@@ -745,13 +702,11 @@ export const settingsPageStyles = css`
     background: conic-gradient(
       from var(--prompt-light-angle),
       transparent 70%,
-      #bfdbfe 90%,
-      #fff 97%,
-      transparent
+      var(--color-border-focus) 100%
     );
     mask:
-      linear-gradient(#fff 0 0) content-box,
-      linear-gradient(#fff 0 0);
+      linear-gradient(currentColor 0 0) content-box,
+      linear-gradient(currentColor 0 0);
     mask-composite: exclude;
     pointer-events: none;
     animation: prompt-light 2.4s linear infinite;
@@ -769,7 +724,7 @@ export const settingsPageStyles = css`
   @media (prefers-reduced-motion: reduce) {
     .prompt-card.thinking::after {
       animation: none;
-      background: #bfdbfe;
+      background: var(--color-border-focus);
     }
   }
 
@@ -777,10 +732,10 @@ export const settingsPageStyles = css`
     --active-prompt-line-height: 1.3125rem;
     min-width: 0;
     padding: 0.375rem 0.75rem 0.5rem;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid var(--color-border-suggestion);
     border-radius: 0.75rem;
-    background: rgba(9, 30, 66, 0.22);
-    color: #fff;
+    background: var(--color-background-suggestion);
+    color: var(--color-text-default);
   }
 
   .active-prompt-content {
@@ -799,7 +754,7 @@ export const settingsPageStyles = css`
     font-size: 0.75rem;
     font-weight: 500;
     line-height: 1.125rem;
-    color: rgba(255, 255, 255, 0.7);
+    color: var(--color-text-suggestion);
   }
 
   .active-prompt-text {
@@ -808,11 +763,6 @@ export const settingsPageStyles = css`
     line-height: var(--active-prompt-line-height);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-  }
-
-  .active-prompt-text::before,
-  .active-prompt-text::after {
-    font-family: Georgia, "Times New Roman", serif;
   }
 
   .active-prompt-text::before {
@@ -830,7 +780,7 @@ export const settingsPageStyles = css`
     border: 0;
     border-radius: 0.375rem;
     background: transparent;
-    color: rgba(255, 255, 255, 0.85);
+    color: var(--color-text-suggestion);
     font: inherit;
     font-size: 0.75rem;
     font-weight: 500;
@@ -839,13 +789,14 @@ export const settingsPageStyles = css`
 
   .prompt-remove-btn {
     float: right;
+    color: var(--color-text-default);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     margin-left: 0.75rem;
     padding: 6px 0;
     border-radius: 999px;
-    font-weight: 600;
+    font-weight: 700;
     text-align: center;
     white-space: nowrap;
   }
@@ -857,12 +808,9 @@ export const settingsPageStyles = css`
     justify-content: center;
     min-height: 32px;
     padding: 0.25rem 0.625rem;
-    border: 1px solid rgba(255, 255, 255, 0.3);
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    transition:
-      background-color 150ms ease,
-      border-color 150ms ease;
+    background: var(--color-background-chip);
+    transition: background-color 150ms ease;
   }
 
   .prompt-expand-btn {
@@ -872,13 +820,10 @@ export const settingsPageStyles = css`
   }
 
   .prompt-remove-btn:hover:not(:disabled) .prompt-remove-label {
-    border-color: rgba(255, 255, 255, 0.75);
-    background: rgba(255, 255, 255, 0.16);
-    color: #fff;
+    background: var(--color-background-surface-hover);
   }
 
   .prompt-expand-btn:hover {
-    color: #fff;
     text-decoration: underline;
   }
 
@@ -887,14 +832,10 @@ export const settingsPageStyles = css`
     cursor: default;
   }
 
-  .prompt-remove-btn:focus-visible {
-    outline: none;
-  }
-
-  .prompt-remove-btn:focus-visible .prompt-remove-label,
+  .prompt-remove-btn:focus-visible,
   .prompt-expand-btn:focus-visible {
-    outline: 2px solid rgba(255, 255, 255, 0.8);
-    outline-offset: 2px;
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .prompt-card .prompt-editor {
@@ -909,14 +850,14 @@ export const settingsPageStyles = css`
   .prompt-composer {
     min-width: 0;
     overflow: hidden;
-    border: 1px solid rgba(255, 255, 255, 0.25);
+    border: 1px solid var(--color-border-default);
     border-radius: 0.75rem;
-    background: rgba(15, 40, 90, 0.35);
+    background: var(--color-background-input);
   }
 
   .prompt-composer:focus-within {
-    border-color: rgba(255, 255, 255, 0.7);
-    background: rgba(15, 40, 90, 0.45);
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .prompt-footer {
@@ -943,14 +884,14 @@ export const settingsPageStyles = css`
     border: 0;
     outline: none;
     background: transparent;
-    color: #fff;
+    color: var(--color-text-default);
     font: inherit;
     font-size: 1rem;
     line-height: 1.4;
   }
 
   .prompt-input::placeholder {
-    color: rgba(255, 255, 255, 0.72);
+    color: var(--color-text-muted);
   }
 
   .prompt-send-btn {
@@ -965,10 +906,10 @@ export const settingsPageStyles = css`
     border: 0;
     border-radius: 999px;
     background: transparent;
-    color: #fff;
+    color: var(--color-text-on-accent);
     font: inherit;
     font-size: 0.8125rem;
-    font-weight: 600;
+    font-weight: 700;
     white-space: nowrap;
     cursor: pointer;
   }
@@ -981,23 +922,14 @@ export const settingsPageStyles = css`
     width: 100%;
     min-height: 32px;
     padding: 0.25rem 0.625rem;
-    border: 1px solid rgba(255, 255, 255, 0.4);
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--color-background-selected);
     line-height: 1.25;
-    transition:
-      background-color 150ms ease,
-      border-color 150ms ease;
-  }
-
-  .prompt-send-btn:hover:not(:disabled) .prompt-send-label {
-    border-color: rgba(255, 255, 255, 0.75);
-    background: rgba(255, 255, 255, 0.2);
   }
 
   .prompt-send-btn:focus-visible {
-    outline: 2px solid rgba(255, 255, 255, 0.8);
-    outline-offset: 2px;
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .prompt-send-btn:disabled {
@@ -1006,7 +938,7 @@ export const settingsPageStyles = css`
   }
 
   .prompt-count {
-    color: rgba(255, 255, 255, 0.72);
+    color: var(--color-text-muted);
     font-size: 0.75rem;
   }
 
@@ -1022,19 +954,18 @@ export const settingsPageStyles = css`
   .prompt-toast {
     position: fixed;
     z-index: 70;
-    right: max(1rem, env(safe-area-inset-right));
     bottom: max(1rem, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
     box-sizing: border-box;
     display: flex;
     align-items: flex-start;
     gap: 0.75rem;
     width: min(26rem, calc(100vw - 2rem));
     padding: 1rem;
-    border: 1px solid var(--color-border-default);
     border-radius: 0.875rem;
-    background: var(--color-background-surface);
-    color: var(--color-text-default);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+    background: var(--color-background-toast);
+    color: var(--color-text-on-toast);
     font-size: 0.85rem;
     line-height: 1.5;
   }
@@ -1061,12 +992,9 @@ export const settingsPageStyles = css`
   }
 
   .prompt-toast button:focus-visible {
-    outline: 2px solid var(--color-border-focus);
-    outline-offset: 2px;
-  }
-
-  .prompt-toast button:hover {
-    background: var(--color-background-surface-hover);
+    /* the one exception to --focus-ring: the light ring colour is about 1.9:1 on the toast */
+    outline: 3px solid var(--color-text-on-toast);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .source-slider-main {
@@ -1089,10 +1017,11 @@ export const settingsPageStyles = css`
     height: 38px;
     transform: translateX(-7px);
     padding: 0;
-    border: 1px solid rgba(255, 255, 255, 0.58);
+    border: 1.5px solid var(--color-border-default);
     border-radius: 9px;
-    background: rgba(37, 99, 235, 0.42);
-    color: rgba(255, 255, 255, 0.9);
+    background: var(--color-background-input);
+    color: var(--color-text-default);
+    font-family: inherit;
     cursor: pointer;
     transition:
       opacity 150ms ease,
@@ -1101,23 +1030,21 @@ export const settingsPageStyles = css`
   }
 
   .source-lock-btn[aria-pressed="true"] {
-    border-color: #d9f99d;
-    background: #91bd3f;
-    color: #132a0e;
-    box-shadow: 0 0 0 2px rgba(180, 220, 84, 0.3);
+    border-color: var(--color-background-selected);
+    background: var(--color-background-selected);
+    color: var(--color-text-on-accent);
   }
 
   .source-lock-btn:focus-visible {
-    outline: 3px solid rgba(255, 255, 255, 0.75);
-    outline-offset: 2px;
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .source-lock-btn:disabled {
     cursor: not-allowed;
-    border-color: rgba(148, 163, 184, 0.32);
-    background: rgba(71, 85, 105, 0.48);
-    color: rgba(226, 232, 240, 0.72);
-    opacity: 0.58;
+    border-color: var(--color-background-chip);
+    background: var(--color-background-chip);
+    color: var(--color-text-disabled);
   }
 
   .source-lock-btn svg {
@@ -1150,13 +1077,6 @@ export const settingsPageStyles = css`
 
   .penalty-card {
     min-width: 0;
-    background: linear-gradient(145deg, #16a34a, #15803d);
-  }
-
-  .penalty-card icon-range-slider {
-    --icon-track-color: rgba(255, 255, 255, 0.3);
-    --icon-fill-color: #4ade80;
-    --icon-tick-color: rgba(255, 255, 255, 0.65);
   }
 
   .penalty-pill {
@@ -1167,26 +1087,24 @@ export const settingsPageStyles = css`
     padding: 0.5rem 0.875rem;
     border: 0;
     border-radius: 9999px;
-    background: linear-gradient(145deg, #22c55e, #16a34a);
-    color: #fff;
+    background: var(--color-background-action);
+    color: var(--color-text-on-action);
+    font-family: inherit;
     font-size: 0.75rem;
     font-style: italic;
-    font-weight: 600;
+    font-weight: 700;
     cursor: pointer;
-    box-shadow: 0 3px 12px rgba(34, 197, 94, 0.3);
-    transition:
-      transform 150ms ease,
-      filter 150ms ease,
-      box-shadow 150ms ease;
+    transition: transform 150ms ease;
   }
 
   .penalty-pill:hover,
   .penalty-pill:focus-visible {
-    filter: brightness(1.08);
-    outline: 2px solid rgba(255, 255, 255, 0.65);
-    outline-offset: 2px;
     transform: translateY(-2px);
-    box-shadow: 0 7px 18px rgba(34, 197, 94, 0.4);
+  }
+
+  .penalty-pill:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .arrow-connector {
@@ -1201,12 +1119,12 @@ export const settingsPageStyles = css`
   }
 
   .arrow-line {
-    stroke: rgba(148, 163, 184, 0.5);
+    stroke: var(--color-text-muted);
     stroke-width: 2;
   }
 
   .arrow-head {
-    fill: rgba(148, 163, 184, 0.6);
+    fill: var(--color-text-muted);
   }
 
   .politics-card {
@@ -1220,6 +1138,7 @@ export const settingsPageStyles = css`
   }
 
   .politics-heading {
+    font-family: var(--font-display);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1250,7 +1169,7 @@ export const settingsPageStyles = css`
   .popup-backdrop {
     position: absolute;
     inset: 0;
-    background: rgba(0, 0, 0, 0.55);
+    background: var(--color-background-scrim);
     backdrop-filter: blur(4px);
   }
 
@@ -1260,11 +1179,11 @@ export const settingsPageStyles = css`
     max-height: calc(100dvh - 2rem);
     padding: 1.25rem 1.5rem;
     border: 1px solid var(--color-border-default);
-    border-radius: 16px;
+    border-radius: 18px;
     box-sizing: border-box;
     overflow-y: auto;
-    background: linear-gradient(135deg, rgba(30, 39, 50, 0.98), rgba(21, 32, 43, 0.99));
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+    background: var(--color-background-dialog);
+    box-shadow: var(--shadow-dialog);
   }
 
   .popup-header {
@@ -1277,6 +1196,7 @@ export const settingsPageStyles = css`
   .popup-title {
     margin: 0;
     color: var(--color-text-default);
+    font-family: var(--font-display);
     font-size: 1rem;
   }
 
@@ -1288,8 +1208,9 @@ export const settingsPageStyles = css`
     flex-shrink: 0;
     border: 0;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--color-background-chip);
     color: var(--color-text-default);
+    font-family: inherit;
     cursor: pointer;
   }
 
@@ -1356,8 +1277,8 @@ export const settingsPageStyles = css`
 
   .popup-more:focus-visible {
     border-radius: 4px;
-    outline: 2px solid var(--color-border-focus);
-    outline-offset: 3px;
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .popup-more svg {
@@ -1615,7 +1536,7 @@ export const settingsPageStyles = css`
       background: transparent;
       color: var(--color-text-default);
       font-size: 1.125rem;
-      font-weight: 800;
+      font-weight: 700;
       line-height: 1.1;
       box-shadow: none;
       cursor: default;

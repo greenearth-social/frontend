@@ -78,15 +78,15 @@ describe("RankScoresChart", () => {
     const constructiveRow = rows.find((row) => row.textContent.includes("Constructive"));
     expect(engagingRow?.classList.contains("inactive")).toBe(true);
     expect(engagingRow?.querySelector<HTMLElement>(".ranker-bar-fill")?.style.backgroundColor).toBe(
-      "#71767b",
+      "var(--color-data-neutral)",
     );
     expect(engagingRow?.querySelector<HTMLElement>(".ranker-bar-outer")?.style.borderColor).toBe(
-      "#71767b",
+      "var(--color-data-neutral)",
     );
     expect(constructiveRow?.classList.contains("inactive")).toBe(false);
     expect(
       constructiveRow?.querySelector<HTMLElement>(".ranker-bar-fill")?.style.backgroundColor,
-    ).toBe("#a78bfa");
+    ).toBe("var(--color-data-ranker-constructive)");
     element.remove();
   });
 

@@ -36,6 +36,7 @@ export class PaginationControl extends LitElement {
       border-radius: 0.5rem;
       background: var(--bluesky-bg-card);
       color: var(--bluesky-text);
+      font-family: inherit;
       font-size: 0.875rem;
       font-weight: 500;
       cursor: pointer;
@@ -52,8 +53,8 @@ export class PaginationControl extends LitElement {
     .page-btn.active {
       background: var(--bluesky-brand);
       border-color: var(--bluesky-brand);
-      color: white;
-      font-weight: 600;
+      color: var(--color-text-on-accent);
+      font-weight: 700;
     }
     .page-btn.nav-btn {
       font-size: 1.1rem;
@@ -82,10 +83,29 @@ export class PaginationControl extends LitElement {
       padding-left: 0.5rem;
     }
     .per-page-select {
+      position: relative;
       display: flex;
       align-items: center;
       gap: 0.5rem;
       padding-right: 0.5rem;
+    }
+    /* Chevron: 0.75rem from the select's right edge (0.5rem wrapper padding + 0.75rem). */
+    .per-page-select::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      right: 1.25rem;
+      width: 12px;
+      height: 12px;
+      transform: translateY(-50%);
+      pointer-events: none;
+      background-color: var(--color-text-muted);
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+      -webkit-mask-repeat: no-repeat;
+      mask-repeat: no-repeat;
+      -webkit-mask-size: contain;
+      mask-size: contain;
     }
     .per-page-select select {
       padding: 0.5rem 2rem 0.5rem 0.75rem;
@@ -93,16 +113,14 @@ export class PaginationControl extends LitElement {
       border-radius: 0.5rem;
       background: var(--bluesky-bg-card);
       color: var(--bluesky-text);
+      font-family: inherit;
       font-size: 0.9375rem;
       cursor: pointer;
       appearance: none;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2371767b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-      background-repeat: no-repeat;
-      background-position: right 0.75rem center;
     }
     .per-page-select select:focus {
-      outline: none;
-      border-color: var(--bluesky-brand);
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
   `;
 

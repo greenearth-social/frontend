@@ -19,9 +19,7 @@ export class FeedbackPage extends LitElement {
       top: 0;
       z-index: 30;
       border-bottom: 1px solid var(--bluesky-border);
-      background: rgba(21, 32, 43, 0.85);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      background: var(--color-background-header);
     }
     .header-row {
       display: flex;
@@ -32,6 +30,7 @@ export class FeedbackPage extends LitElement {
     h1 {
       flex: 1;
       margin: 0;
+      font-family: var(--font-display);
       color: var(--bluesky-text);
       font-size: 1.25rem;
       font-weight: 700;
@@ -47,11 +46,16 @@ export class FeedbackPage extends LitElement {
       border-radius: 9999px;
       background: transparent;
       color: var(--bluesky-text);
+      font-family: inherit;
       cursor: pointer;
     }
     .hamburger-btn:hover,
     .hamburger-btn:focus-visible {
-      background: var(--bluesky-bg-hover);
+      background: var(--color-background-nav-hover);
+    }
+    .hamburger-btn:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .hamburger-btn svg {
       width: 22px;

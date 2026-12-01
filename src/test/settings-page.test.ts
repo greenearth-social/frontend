@@ -1492,7 +1492,7 @@ describe("SettingsPage", () => {
       /@media \(max-width: 1023px\)[\s\S]*h1\s*\{[^}]*overflow:\s*visible[^}]*text-overflow:\s*clip/s,
     );
     expect(settingsPageStyles.cssText).toMatch(
-      /\.mobile-preview-status\s*\{[^}]*font-size:\s*1\.125rem[^}]*font-weight:\s*800/s,
+      /\.mobile-preview-status\s*\{[^}]*font-size:\s*1\.125rem[^}]*font-weight:\s*700/s,
     );
     expect(settingsPageStyles.cssText).toMatch(/\.component-title\s*\{[^}]*min-height:\s*32px/s);
   });
@@ -1507,6 +1507,25 @@ describe("SettingsPage", () => {
       element.shadowRoot?.querySelector(".section-candidate .section-heading")?.textContent.trim(),
     ).toBe("Sources");
   });
+
+  it.each([
+    ["your-feed", ".sources-layout"],
+    ["random", ".fixed-source"],
+  ] as const)(
+    "puts a separator between Time Window and what follows it for %s",
+    async (algorithm, nextSelector) => {
+      const element = document.createElement("settings-page");
+      element.selectedAlgorithm = algorithm;
+      document.body.appendChild(element);
+      await element.updateComplete;
+
+      const separator = element.shadowRoot?.querySelector(".section-candidate hr.section-separator");
+      expect(separator).not.toBeNull();
+      expect(separator?.previousElementSibling?.classList.contains("config-card")).toBe(true);
+      expect(separator?.nextElementSibling?.matches(nextSelector)).toBe(true);
+      expect(element.shadowRoot?.querySelectorAll(".section-separator")).toHaveLength(1);
+    },
+  );
 
   it("keeps Preview available during baseline loading and background refresh", async () => {
     testState.rootStore.settingsPreviewStore.isLoadingBaseline = true;

@@ -33,7 +33,7 @@ export class DiscreteSlider extends LitElement {
     }
     .label {
       font-size: 0.6875rem;
-      font-weight: 600;
+      font-weight: 700;
       color: var(--bluesky-text-secondary);
       text-transform: uppercase;
       letter-spacing: 0.05em;
@@ -63,7 +63,6 @@ export class DiscreteSlider extends LitElement {
       height: 3px;
       border-radius: 9999px;
       background: var(--bluesky-brand);
-      box-shadow: 0 0 6px rgba(16, 131, 254, 0.55);
       pointer-events: none;
       z-index: 1;
     }
@@ -78,6 +77,7 @@ export class DiscreteSlider extends LitElement {
       background: none;
       border: none;
       padding: 0;
+      font-family: inherit;
       cursor: pointer;
       height: 40px;
       min-width: 0;
@@ -93,17 +93,17 @@ export class DiscreteSlider extends LitElement {
       object-fit: contain;
     }
     .step-icon-image {
-      filter: grayscale(100%) drop-shadow(0 0 0.45px #71767b);
+      filter: grayscale(100%);
     }
     .step-icon-svg {
       fill: var(--bluesky-text-secondary);
     }
     .step-btn:hover .step-icon-svg {
-      fill: #91bd3f;
+      fill: var(--bluesky-brand);
       opacity: 0.85;
     }
     .step-btn:hover .step-icon-image {
-      filter: grayscale(50%) drop-shadow(0 0 0.55px #91bd3f);
+      filter: grayscale(50%);
       opacity: 0.85;
     }
     .step-btn.active .step-icon {
@@ -112,13 +112,13 @@ export class DiscreteSlider extends LitElement {
       opacity: 1;
     }
     .step-btn.active .step-icon-svg {
-      fill: #b4dc54;
+      fill: var(--bluesky-brand);
     }
     .step-btn.active .step-icon-image {
-      filter: grayscale(0%) drop-shadow(0 0 0.65px #b4dc54);
+      filter: grayscale(0%);
     }
     .step-btn.active:hover .step-icon-image {
-      filter: grayscale(0%) drop-shadow(0 0 0.65px #b4dc54);
+      filter: grayscale(0%);
     }
     .step-btn:disabled {
       cursor: default;
@@ -132,7 +132,7 @@ export class DiscreteSlider extends LitElement {
       min-height: 0.875rem;
       color: var(--bluesky-text);
       font-size: 0.6875rem;
-      font-weight: 600;
+      font-weight: 700;
       line-height: 1.25;
       text-align: center;
       font-variant-numeric: tabular-nums;

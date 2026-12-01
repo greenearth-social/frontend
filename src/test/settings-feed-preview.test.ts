@@ -103,8 +103,12 @@ describe("settings feed content badges", () => {
     expect(element.shadowRoot?.querySelector(".content-pill")?.textContent).toBe("1 image");
     const snippet = element.shadowRoot?.querySelector(".snippet");
     expect(snippet?.nextElementSibling?.classList.contains("content-row")).toBe(true);
-    expect(SettingsFeedPreview.styles.cssText).toContain("border: 1px solid var(--source-border)");
-    expect(SettingsFeedPreview.styles.cssText).toContain("color: var(--source-color)");
+    expect(SettingsFeedPreview.styles.cssText).toContain(
+      "border: 1px solid var(--color-bluesky-pill-border)",
+    );
+    expect(SettingsFeedPreview.styles.cssText).toContain("background: var(--color-bluesky-pill)");
+    expect(SettingsFeedPreview.styles.cssText).not.toContain("--source-border");
+    expect(SettingsFeedPreview.styles.cssText).not.toContain("--source-color");
     expect(SettingsFeedPreview.styles.cssText).toContain("max-height: 8rem");
     element.remove();
   });
@@ -326,7 +330,7 @@ describe("settings feed movement presentation", () => {
     expect(
       element.shadowRoot?.querySelector(".movement.up, .movement.down, .movement.new"),
     ).toBeNull();
-    expect(SettingsFeedPreview.styles.cssText).toContain("var(--color-text-info)");
+    expect(SettingsFeedPreview.styles.cssText).toContain("var(--color-text-link)");
     expect(SettingsFeedPreview.styles.cssText).toContain("var(--color-text-danger)");
     expect(SettingsFeedPreview.styles.cssText).toContain("var(--color-text-success)");
     expect(SettingsFeedPreview.styles.cssText).not.toMatch(/var\(--bluesky-[a-z-]+,/);

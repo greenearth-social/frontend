@@ -49,21 +49,25 @@ describe("GeneratorBadge", () => {
     );
   });
 
-  it("uses a unique color for every generator source", () => {
+  it("uses a unique data hue for every non-neutral generator source", () => {
     expect(generatorPresentation("followed_users")).toMatchObject({
-      color: "#f472b6",
-      border: "rgba(244, 114, 182, 0.8)",
+      color: "var(--color-data-follow-text)",
     });
     expect(generatorPresentation("network_likes")).toMatchObject({
-      color: "#fbbf24",
-      border: "rgba(251, 191, 36, 0.8)",
+      color: "var(--color-data-liked)",
     });
     expect(generatorPresentation("popularity")).toMatchObject({
-      color: "#34d399",
-      border: "rgba(52, 211, 153, 0.8)",
+      color: "var(--color-data-popular)",
     });
 
-    const colors = GENERATOR_LEGEND.map(({ color }) => color);
+    // Similar and Random share the neutral hue on purpose
+    expect(generatorPresentation("post_similarity").color).toBe("var(--color-data-neutral)");
+    expect(generatorPresentation("random_posts").color).toBe("var(--color-data-neutral)");
+
+    const colors = GENERATOR_LEGEND.map(({ color }) => color).filter(
+      (color) => color !== "var(--color-data-neutral)",
+    );
+    expect(colors).toHaveLength(5);
     expect(new Set(colors)).toHaveLength(colors.length);
   });
 });

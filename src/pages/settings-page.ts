@@ -541,6 +541,7 @@ export class SettingsPage extends MobxLitElement {
             }}
           ></icon-range-slider>
         </div>
+        <hr class="section-separator" />
 
         ${
           this.selectedAlgorithm === "your-feed"
