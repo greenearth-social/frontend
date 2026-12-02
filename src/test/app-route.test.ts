@@ -16,14 +16,26 @@ describe("feed-scoped routes", () => {
     });
   });
 
-  it("resolves bare and legacy routes with the remembered feed", () => {
-    expect(resolveFeedScopedRoute("/feed", "random")?.path).toBe("/feed/random");
+  it("resolves bare and legacy routes with a hidden remembered feed to your feed", () => {
+    expect(resolveFeedScopedRoute("/feed", "random")?.path).toBe("/feed/your-feed");
     expect(resolveFeedScopedRoute("/controls", "best-of-friends")?.path).toBe(
-      "/settings/best-of-friends",
+      "/settings/your-feed",
     );
     expect(resolveFeedScopedRoute("/how-it-works", null)?.path).toBe(
       "/settings/your-feed",
     );
+  });
+
+  it.each(
+    (["feed", "settings", "feedback"] as const).flatMap((page) =>
+      (["best-of-friends", "random"] as const).map((feed) => ({ page, feed })),
+    ),
+  )("resolves /$page/$feed to your feed", ({ page, feed }) => {
+    expect(resolveFeedScopedRoute(`/${page}/${feed}`, null)).toEqual({
+      page,
+      feedName: "your-feed",
+      path: `/${page}/your-feed`,
+    });
   });
 
   it("uses GreenEarth for an invalid feed segment", () => {

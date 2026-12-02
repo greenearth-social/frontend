@@ -934,11 +934,11 @@ test("Settings centers wrapped Preview and never ellipsizes its title", async ({
   }
 });
 
-test("all feed settings headers keep every action visible without overlap", async ({ page }) => {
+test("the feed settings header keeps every action visible without overlap", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await openSettings(page);
   const settings = page.locator("settings-page");
-  const feeds = ["your-feed", "best-of-friends", "random"];
+  const feeds = ["your-feed"];
   const widths = [240, 280, 300, 320, 374, 375, 430, 479, 480, 600, 767, 768, 1023, 1024, 1280];
   const failures: Array<{ feed: string; width: number; issues: string[] }> = [];
 
@@ -1013,136 +1013,4 @@ test("navigation leaves Settings immediately without an unsaved-change dialog", 
   await page.locator('.left-sidebar-desktop a[href="#/feedback/your-feed"]').click();
   await expect(page).toHaveURL(/#\/feedback\/your-feed$/);
   await expect(page.getByRole("dialog", { name: "Save your settings?" })).toHaveCount(0);
-});
-
-test("feed switching clears stale preview work and enables Preview after the next edit", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await openSettings(page);
-  await page.evaluate(async () => {
-    const modulePath = "/src/main.ts";
-    const appModule = (await import(modulePath)) as {
-      getRootStore(): {
-        services: {
-          feedApiService: {
-            createFeedPreview: (
-              feedName: string,
-              patch: Record<string, unknown>,
-            ) => Promise<unknown>;
-          };
-        };
-      } | null;
-    };
-    const service = appModule.getRootStore()?.services.feedApiService;
-    if (!service) throw new Error("Mock feed service unavailable");
-    const original = service.createFeedPreview.bind(service);
-    let deferNextSettingsPreview = true;
-    service.createFeedPreview = (feedName, patch) => {
-      if (deferNextSettingsPreview && Object.keys(patch).length > 0) {
-        deferNextSettingsPreview = false;
-        return new Promise(() => undefined);
-      }
-      return original(feedName, patch);
-    };
-  });
-
-  const settings = page.locator("settings-page");
-  await releaseFreshness(page, "2");
-  await settings.getByRole("button", { name: "Preview", exact: true }).click();
-  await expect(settings.locator("#update-preview")).toHaveText("Generating preview");
-
-  await page.evaluate(() => {
-    window.location.hash = "/settings/random";
-  });
-  await expect(page).toHaveURL(/#\/settings\/random$/);
-  await expect(settings.getByRole("heading", { name: "Random Settings" })).toBeVisible();
-  await expect(settings.getByRole("button", { name: "Preview", exact: true })).toBeDisabled();
-  await releaseFreshness(page, "2");
-  const preview = settings.locator("#update-preview");
-  await expect(preview).toHaveText("Preview");
-  await expect(preview).toBeEnabled();
-  await preview.click();
-  await expect(preview).toHaveText("New Feed", { timeout: 6_000 });
-  await expect(preview).toBeDisabled();
-
-  await page.evaluate(() => {
-    window.location.hash = "/settings/best-of-friends";
-  });
-  await expect(settings.getByRole("heading", { name: "Best of Friends Settings" })).toBeVisible();
-});
-
-test("feed switching cancels an active preview animation and settles the new baseline", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await openSettings(page);
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.evaluate(() => {
-    const browserWindow = window as Window & {
-      settingsPreviewAnimationStarted?: boolean;
-      settingsPreviewAnimationCancelCount?: number;
-    };
-    const originalAnimate = HTMLElement.prototype.animate;
-    HTMLElement.prototype.animate = function (...args: Parameters<HTMLElement["animate"]>) {
-      const animation = originalAnimate.apply(this, args);
-      if (this.tagName.toLowerCase() !== "settings-feed-preview") return animation;
-      browserWindow.settingsPreviewAnimationStarted = true;
-      browserWindow.settingsPreviewAnimationCancelCount = 0;
-      animation.pause();
-      const originalCancel = animation.cancel.bind(animation);
-      animation.cancel = () => {
-        browserWindow.settingsPreviewAnimationCancelCount =
-          (browserWindow.settingsPreviewAnimationCancelCount ?? 0) + 1;
-        originalCancel();
-      };
-      return animation;
-    };
-  });
-
-  const settings = page.locator("settings-page");
-  await releaseFreshness(page, "2");
-  await settings.locator("#update-preview").click();
-  await expect
-    .poll(() =>
-      page.evaluate(() =>
-        Boolean(
-          (window as Window & { settingsPreviewAnimationStarted?: boolean })
-            .settingsPreviewAnimationStarted,
-        ),
-      ),
-    )
-    .toBe(true);
-
-  await page.evaluate(() => {
-    window.location.hash = "/settings/random";
-  });
-  await expect(page).toHaveURL(/#\/settings\/random$/);
-  await expect(settings.getByRole("heading", { name: "Random Settings" })).toBeVisible();
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (window as Window & { settingsPreviewAnimationCancelCount?: number })
-            .settingsPreviewAnimationCancelCount ?? 0,
-      ),
-    )
-    .toBe(1);
-  await expect(settings.locator("settings-feed-preview .card").first()).toBeVisible();
-
-  const renderedUris = await settings
-    .locator("settings-feed-preview .card")
-    .evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.uri));
-  const activeBaselineUris = await page.evaluate(async () => {
-    const modulePath = "/src/main.ts";
-    const appModule = (await import(modulePath)) as {
-      getRootStore(): {
-        settingsPreviewStore: { displayedItems: Array<{ atUri: string }> };
-      } | null;
-    };
-    return (
-      appModule.getRootStore()?.settingsPreviewStore.displayedItems.map((item) => item.atUri) ?? []
-    );
-  });
-  expect(renderedUris).toEqual(activeBaselineUris.slice(0, renderedUris.length));
 });

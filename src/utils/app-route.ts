@@ -1,4 +1,4 @@
-import { isAlgorithmId, type AlgorithmId } from "../constants/algorithms";
+import { isAlgorithmId, toPanelFeed, type AlgorithmId } from "../constants/algorithms";
 
 export type AppPage = "feed" | "settings" | "feedback";
 
@@ -44,7 +44,7 @@ export function resolveFeedScopedRoute(
 ): FeedScopedRoute | null {
   const parsed = parseKnownRoute(path);
   if (!parsed) return null;
-  const feedName = parsed.feedName ?? rememberedFeed ?? "your-feed";
+  const feedName = toPanelFeed(parsed.feedName ?? rememberedFeed ?? "your-feed");
   return {
     page: parsed.page,
     feedName,

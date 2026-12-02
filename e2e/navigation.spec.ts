@@ -10,50 +10,85 @@ test.describe("feed-scoped navigation", () => {
 
   test("navigates within feed groups and remembers the last feed", async ({ page }) => {
     const desktop = page.locator(".left-sidebar-desktop");
-    await desktop.getByRole("button", { name: "Expand Best of Friends pages" }).click();
-    await desktop.locator('.algo-btn[aria-label="Best of Friends"]').click();
-    await expect(page).toHaveURL(/#\/feed\/best-of-friends$/);
-    await expect(desktop.locator("#desktop-your-feed-pages")).toBeHidden();
-    await expect(desktop.locator("#desktop-best-of-friends-pages")).toBeVisible();
-    await desktop.locator('a[href="#/settings/best-of-friends"]').click();
+    await expect(desktop.locator("#desktop-your-feed-pages")).toBeVisible();
+    await desktop.locator('a[href="#/settings/your-feed"]').click();
 
-    await expect(page).toHaveURL(/#\/settings\/best-of-friends$/);
+    await expect(page).toHaveURL(/#\/settings\/your-feed$/);
     await expect(page.locator("settings-page")).toBeVisible();
     await expect(desktop.locator('.nav-link[aria-current="page"]')).toHaveAttribute(
       "href",
-      "#/settings/best-of-friends",
+      "#/settings/your-feed",
     );
-    await expect(desktop.locator('.algo-btn[aria-label="Best of Friends"]')).toHaveAttribute(
+    await expect(desktop.locator('.algo-btn[aria-label="MySky"]')).toHaveAttribute(
       "aria-pressed",
       "true",
     );
 
-    await desktop.locator('a[href="#/feedback/best-of-friends"]').click();
-    await expect(page).toHaveURL(/#\/feedback\/best-of-friends$/);
+    await desktop.locator('a[href="#/feedback/your-feed"]').click();
+    await expect(page).toHaveURL(/#\/feedback\/your-feed$/);
     await page.goBack();
-    await expect(page).toHaveURL(/#\/settings\/best-of-friends$/);
+    await expect(page).toHaveURL(/#\/settings\/your-feed$/);
     await expect(page.locator("settings-page")).toBeVisible();
 
     await page.goto("/#/auth/finish?token=test-token&return_url=/settings");
-    await expect(page).toHaveURL(/#\/settings\/best-of-friends$/);
-    await expect(
-      page.locator('.left-sidebar-desktop .algo-btn[aria-label="Best of Friends"]'),
-    ).toHaveAttribute("aria-pressed", "true");
+    await expect(page).toHaveURL(/#\/settings\/your-feed$/);
+    await expect(page.locator('.left-sidebar-desktop .algo-btn[aria-label="MySky"]')).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  test("shows only your feed in the left panel, expanded, collapsed and in the drawer", async ({
+    page,
+  }) => {
+    const desktop = page.locator(".left-sidebar-desktop");
+    await expect(desktop.locator(".feed-group")).toHaveCount(1);
+    await expect(desktop.locator('.algo-btn[aria-label="MySky"]')).toBeVisible();
+    await expect(desktop.locator(".algo-btn")).toHaveCount(1);
+    await expect(desktop.getByText(/Best of Friends|Random/)).toHaveCount(0);
+
+    await desktop.getByRole("button", { name: "Collapse navigation" }).click();
+    await expect(desktop).toHaveCSS("width", "72px");
+    await expect(desktop.locator(".algo-btn")).toHaveCount(1);
+    await expect(desktop.locator(".algo-btn")).toBeVisible();
+
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.locator("feed-page").getByRole("button", { name: "Open navigation" }).click();
+    const drawer = page.locator(".drawer.open");
+    await expect(drawer).toBeVisible();
+    await expect(drawer.locator(".feed-group")).toHaveCount(1);
+    await expect(drawer.locator('.algo-btn[aria-label="MySky"]')).toBeVisible();
+    await expect(drawer.locator(".algo-btn")).toHaveCount(1);
+    await expect(drawer.getByText(/Best of Friends|Random/)).toHaveCount(0);
+  });
+
+  test("replaces an old Random link with your feed", async ({ page }) => {
+    await page.evaluate(() => {
+      window.location.hash = "/settings/your-feed";
+    });
+    await expect(page).toHaveURL(/#\/settings\/your-feed$/);
+    await page.evaluate(() => {
+      window.location.hash = "/feed/random";
+    });
+    await expect(page).toHaveURL(/#\/feed\/your-feed$/);
+    await expect(page.locator("feed-page")).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(/#\/settings\/your-feed$/);
+    await expect(page.locator("settings-page")).toBeVisible();
   });
 
   test("shows each Bluesky View Feed link before its internal pages", async ({ page }) => {
     const desktop = page.locator(".left-sidebar-desktop");
 
-    for (const id of ["your-feed", "best-of-friends", "random"] as const) {
-      const subnav = desktop.locator(`#desktop-${id}-pages`);
-      const viewFeed = subnav.locator(":scope > .view-feed-link");
-      await expect(viewFeed).toHaveAttribute("href", ALGORITHMS[id].blueskyUrl);
-      await expect(viewFeed).toHaveAttribute("target", "_blank");
-      await expect(viewFeed.locator('wa-icon[name="bluesky"]')).toHaveCount(1);
-      await expect(viewFeed.locator('wa-icon[name="external-link"]')).toHaveCount(1);
-      await expect(subnav.locator(":scope > a").first()).toHaveClass(/view-feed-link/);
-      await expect(subnav.locator(":scope > a").nth(1)).toContainText("Why Am I Seeing This?");
-    }
+    const subnav = desktop.locator("#desktop-your-feed-pages");
+    const viewFeed = subnav.locator(":scope > .view-feed-link");
+    await expect(viewFeed).toHaveAttribute("href", ALGORITHMS["your-feed"].blueskyUrl);
+    await expect(viewFeed).toHaveAttribute("target", "_blank");
+    await expect(viewFeed.locator('wa-icon[name="bluesky"]')).toHaveCount(1);
+    await expect(viewFeed.locator('wa-icon[name="external-link"]')).toHaveCount(1);
+    await expect(subnav.locator(":scope > a").first()).toHaveClass(/view-feed-link/);
+    await expect(subnav.locator(":scope > a").nth(1)).toContainText("Why Am I Seeing This?");
 
     await page.context().route("https://bsky.app/**", async (route) => {
       await route.fulfill({ status: 200, contentType: "text/html", body: "Bluesky feed" });
@@ -86,10 +121,6 @@ test.describe("feed-scoped navigation", () => {
     await expect(drawerPages).toBeHidden();
     await expect(drawer).toBeVisible();
     await expect(page).toHaveURL(/#\/feed\/your-feed$/);
-
-    await drawer.locator('.algo-btn[aria-label="Best of Friends"]').click();
-    await expect(page).toHaveURL(/#\/feed\/best-of-friends$/);
-    await expect(drawer.locator("#drawer-best-of-friends-pages")).toBeVisible();
   });
 
   test("anchors the collapsible desktop navigation across every page", async ({ page }) => {
@@ -183,17 +214,13 @@ test.describe("feed-scoped navigation", () => {
     await expect(desktop.getByRole("button", { name: "Log out" })).toBeVisible();
   });
 
-  test("visually separates expanded feed groups from their subpages", async ({ page }) => {
+  test("visually separates the expanded feed group from its subpages", async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 720 });
     const desktop = page.locator(".left-sidebar-desktop");
 
-    for (const feed of ["Best of Friends", "Random"]) {
-      await desktop.getByRole("button", { name: `Expand ${feed} pages` }).click();
-    }
-
     const groups = desktop.locator(".feed-group");
-    await expect(groups).toHaveCount(3);
-    await expect(desktop.locator(".feed-subnav:not([hidden])")).toHaveCount(3);
+    await expect(groups).toHaveCount(1);
+    await expect(desktop.locator(".feed-subnav:not([hidden])")).toHaveCount(1);
 
     const groupStyles = await groups.evaluateAll((elements) =>
       elements.map((element) => ({
@@ -201,19 +228,14 @@ test.describe("feed-scoped navigation", () => {
         borderRadius: getComputedStyle(element).borderRadius,
       })),
     );
-    expect(groupStyles).toEqual(
-      Array.from({ length: 3 }, () => ({
-        borderStyle: "solid",
-        borderRadius: "14px",
-      })),
-    );
+    expect(groupStyles).toEqual([{ borderStyle: "solid", borderRadius: "14px" }]);
 
     const activeGroup = desktop.locator(".feed-group.active-feed");
     await expect(activeGroup).toHaveCount(1);
     await expect(activeGroup.locator('.algo-btn[aria-pressed="true"]')).toHaveCount(1);
 
-    const bestOfFriends = desktop.locator('.algo-btn[aria-label="Best of Friends"]');
-    const bestOfFriendsGeometry = await bestOfFriends.evaluate((button) => {
+    const yourFeed = desktop.locator('.algo-btn[aria-label="MySky"]');
+    const yourFeedGeometry = await yourFeed.evaluate((button) => {
       const icon = button.querySelector("wa-icon")?.getBoundingClientRect();
       const label = button.querySelector<HTMLElement>(".algo-label");
       const labelRect = label?.getBoundingClientRect();
@@ -225,10 +247,10 @@ test.describe("feed-scoped navigation", () => {
         labelScrollWidth: label?.scrollWidth ?? 0,
       };
     });
-    expect(bestOfFriendsGeometry.iconInset).toBeLessThanOrEqual(7);
-    expect(bestOfFriendsGeometry.iconToLabelGap).toBeLessThanOrEqual(7);
-    expect(bestOfFriendsGeometry.labelScrollWidth).toBeLessThanOrEqual(
-      bestOfFriendsGeometry.labelClientWidth,
+    expect(yourFeedGeometry.iconInset).toBeLessThanOrEqual(7);
+    expect(yourFeedGeometry.iconToLabelGap).toBeLessThanOrEqual(7);
+    expect(yourFeedGeometry.labelScrollWidth).toBeLessThanOrEqual(
+      yourFeedGeometry.labelClientWidth,
     );
   });
 
@@ -262,30 +284,12 @@ test.describe("feed-scoped navigation", () => {
     await expect(page.getByRole("slider", { name: "Source rank" })).toHaveCount(0);
     await expect(page.getByText("Friends", { exact: true })).toHaveCount(0);
     await expect(page.getByText("All", { exact: true })).toHaveCount(0);
-
-    await page.evaluate(() => {
-      window.location.hash = "/settings/best-of-friends";
-    });
-    await expect(page).toHaveURL(/#\/settings\/best-of-friends$/);
-    await expect(settings.getByRole("heading", { name: "Best of Friends Settings" })).toBeVisible();
-    await expect(politics).toBeVisible();
-    await expect(politicsSlider).toBeEnabled();
-    await expect(politicsSlider).toHaveValue("0.5");
-    await expect(politicsSlider).toHaveAttribute("aria-valuetext", "0.5 · Less Politics");
-    await expect(politics.getByText("0.5 · Less Politics", { exact: true })).toBeVisible();
-
-    await page.evaluate(() => {
-      window.location.hash = "/settings/random";
-    });
-    await expect(page).toHaveURL(/#\/settings\/random$/);
-    await expect(settings.locator(".politics-card")).toHaveCount(0);
   });
 
-  for (const feedName of ["your-feed", "best-of-friends"] as const) {
-    test(`saves ${feedName} Politics immediately, preserves it across feeds, and includes it in Preview`, async ({
+  for (const feedName of ["your-feed"] as const) {
+    test(`saves ${feedName} Politics immediately, keeps it after leaving Settings, and includes it in Preview`, async ({
       page,
     }) => {
-      const otherFeed = feedName === "your-feed" ? "best-of-friends" : "your-feed";
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.evaluate((feed) => {
         window.location.hash = `/settings/${feed}`;
@@ -339,7 +343,7 @@ test.describe("feed-scoped navigation", () => {
         }),
       ).toMatchObject({
         [feedName]: { politics: 1.5 },
-        [otherFeed]: { politics: 0.5 },
+        "best-of-friends": { politics: 0.5 },
         random: { freshness: 5 },
       });
 
@@ -358,19 +362,13 @@ test.describe("feed-scoped navigation", () => {
       });
 
       await page.evaluate((feed) => {
+        window.location.hash = `/feed/${feed}`;
+      }, feedName);
+      await expect(settings).toHaveCount(0);
+      await page.evaluate((feed) => {
         window.location.hash = `/settings/${feed}`;
-      }, otherFeed);
-      await expect(politics).toHaveValue("0.5");
-      await politics.focus();
-      await politics.press("ArrowLeft");
-      await expect(politics).toHaveValue("0");
-      await expect(politics).toHaveAttribute("aria-valuetext", "0 · Min Politics");
-      await expect(
-        settings.locator(".politics-card").getByText("0 · Min Politics", { exact: true }),
-      ).toBeVisible();
-      await expect
-        .poll(() => page.evaluate(() => Reflect.get(window, "__politicsSaved") as unknown))
-        .toEqual({ feedName: otherFeed, patch: { politics: 0 } });
+      }, feedName);
+      await expect(politics).toHaveValue("1.5");
       expect(
         await page.evaluate(async () => {
           const modulePath = "/src/main.ts";
@@ -379,22 +377,9 @@ test.describe("feed-scoped navigation", () => {
         }),
       ).toMatchObject({
         [feedName]: { politics: 1.5 },
-        [otherFeed]: { politics: 0 },
+        "best-of-friends": { politics: 0.5 },
         random: { freshness: 5 },
       });
-
-      await page.evaluate(() => {
-        window.location.hash = "/settings/random";
-      });
-      await expect(politics).toHaveCount(0);
-      await page.evaluate((feed) => {
-        window.location.hash = `/settings/${feed}`;
-      }, feedName);
-      await expect(politics).toHaveValue("1.5");
-      await page.evaluate((feed) => {
-        window.location.hash = `/settings/${feed}`;
-      }, otherFeed);
-      await expect(politics).toHaveValue("0");
     });
 
     test(`supports ${feedName} keyboard Politics endpoints, Undo, Redo, and Defaults`, async ({
@@ -823,8 +808,6 @@ for (const width of [240, 320, 375]) {
     }));
     expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
 
-    await drawer.getByRole("button", { name: "Expand Best of Friends pages" }).click();
-    await drawer.getByRole("button", { name: "Expand Random pages" }).click();
     const vertical = await drawer.evaluate((element) => ({
       clientHeight: element.clientHeight,
       scrollHeight: element.scrollHeight,
@@ -847,12 +830,29 @@ for (const width of [240, 320, 375]) {
     expect(truncation.whiteSpace).toBe("nowrap");
     expect(truncation.scrollWidth).toBeGreaterThan(truncation.clientWidth);
 
-    await drawer.locator('.algo-btn[aria-label="Best of Friends"]').click();
-    await expect(page).toHaveURL(/#\/feed\/best-of-friends$/);
-    await expect(drawer).toBeVisible();
-
     await drawer.getByRole("link", { name: "Settings" }).first().click();
-    await expect(page).toHaveURL(/#\/settings\/best-of-friends$/);
+    await expect(page).toHaveURL(/#\/settings\/your-feed$/);
     await expect(drawer).not.toBeVisible();
   });
 }
+
+test("opens your feed when the remembered feed is Best of Friends", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      "greenearth:last-selected-feed:v1",
+      JSON.stringify({ "mock-user-1": "best-of-friends" }),
+    );
+  });
+  await page.goto("/#/auth/finish?token=test-token", { waitUntil: "domcontentloaded" });
+  await page.waitForURL(/#\/feed\/your-feed$/);
+
+  await expect(page.locator('.left-sidebar-desktop .algo-btn[aria-label="MySky"]')).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.localStorage.getItem("greenearth:last-selected-feed:v1")),
+    )
+    .toBe(JSON.stringify({ "mock-user-1": "your-feed" }));
+});

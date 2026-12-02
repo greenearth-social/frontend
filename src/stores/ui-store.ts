@@ -1,5 +1,5 @@
 import { makeAutoObservable } from "mobx";
-import { isAlgorithmId, type AlgorithmId } from "../constants/algorithms";
+import { isAlgorithmId, toPanelFeed, type AlgorithmId } from "../constants/algorithms";
 
 const LAST_SELECTED_FEED_STORAGE_KEY = "greenearth:last-selected-feed:v1";
 
@@ -48,7 +48,7 @@ export class UIStore {
     if (this._accountId === accountId) return;
     this._accountId = accountId;
     const rememberedFeeds = readRememberedFeeds();
-    this.selectedAlgorithm = rememberedFeeds[accountId] ?? "your-feed";
+    this.selectedAlgorithm = toPanelFeed(rememberedFeeds[accountId] ?? "your-feed");
     rememberedFeeds[accountId] = this.selectedAlgorithm;
     writeRememberedFeeds(rememberedFeeds);
   }

@@ -6,8 +6,8 @@ import { html, css, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { getRootStore } from "../main";
 import {
-  ALGORITHM_IDS,
   ALGORITHMS,
+  PANEL_FEED_IDS,
   feedAnalyticsProperties,
   type AlgorithmId,
 } from "../constants/algorithms";
@@ -924,7 +924,7 @@ export class AppShell extends MobxLitElement {
       <div class="sidebar-nav-wrapper">
         <div class="sidebar-scroll">
           <nav id="${surface}-feed-navigation" class="feed-groups" aria-label="Feed pages">
-            ${ALGORITHM_IDS.map((id) => {
+            ${PANEL_FEED_IDS.map((id) => {
               const algo = ALGORITHMS[id];
               const isActiveFeed = this._currentFeed === id;
               const isExpanded = this._expandedAlgorithms.has(id);
