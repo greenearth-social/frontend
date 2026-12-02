@@ -41,11 +41,6 @@ const testState = vi.hoisted(() => {
       services: {
         analyticsService: { capture: vi.fn() },
       },
-      feedbackStore: {
-        mode: "test",
-        unavailableReason: null,
-        unavailableReasonFor: vi.fn().mockReturnValue(null),
-      },
       settingsPreviewStore: {
         activateFeed: vi.fn().mockResolvedValue(undefined),
         refreshBaselineIfNew: vi.fn().mockResolvedValue({ status: "unchanged" }),

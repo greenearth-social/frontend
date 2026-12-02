@@ -97,7 +97,7 @@ test("previews feedback without contacting PostHog in local test mode", async ({
   expect(postHogRequests).toEqual([]);
 
   for (const feed of ["your-feed", "best-of-friends", "random"]) {
-    for (const surface of ["settings", "feedback"]) {
+    for (const surface of ["feedback"]) {
       await page.goto(`/#/${surface}/${feed}`);
       await expect(page.locator("feedback-form textarea")).toHaveAttribute(
         "placeholder",

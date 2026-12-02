@@ -433,8 +433,7 @@ export const settingsPageStyles = css`
     padding: 0.75rem 0.375rem 2rem;
   }
 
-  .diagram-wrapper,
-  feedback-form {
+  .diagram-wrapper {
     width: 100%;
     max-width: 560px;
     box-sizing: border-box;
@@ -1140,10 +1139,6 @@ export const settingsPageStyles = css`
     width: auto;
     margin: 0;
     color: var(--color-text-default);
-  }
-
-  feedback-form {
-    margin-top: 1.5rem;
   }
 
   .popup-overlay {
