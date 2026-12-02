@@ -12,9 +12,7 @@ export const settingsPageStyles = css`
   .controls-column {
     min-width: 0;
     box-sizing: border-box;
-    border: 1px solid var(--color-border-default);
-    border-radius: 18px;
-    background: var(--color-navy-880);
+    background: var(--color-background-page);
   }
 
   .feed-column {
@@ -113,6 +111,7 @@ export const settingsPageStyles = css`
     justify-content: center;
     gap: 0.35rem;
     padding: 0.35rem 0.55rem;
+    border-width: 1.5px;
     border-color: var(--color-border-default);
     background: transparent;
   }
@@ -325,8 +324,7 @@ export const settingsPageStyles = css`
     position: sticky;
     top: 0;
     z-index: 30;
-    border-bottom: 1px solid var(--color-border-default);
-    background: var(--color-background-header);
+    background: var(--color-background-page);
   }
 
   .header-row {
@@ -341,7 +339,7 @@ export const settingsPageStyles = css`
     margin: 0;
     color: var(--color-text-default);
     font-family: var(--font-display);
-    font-size: 1.25rem;
+    font-size: 1.375rem;
     font-weight: 700;
   }
 
@@ -368,7 +366,7 @@ export const settingsPageStyles = css`
     min-height: 40px;
     flex-shrink: 0;
     padding: 0.45rem 0.75rem;
-    border: 1px solid var(--color-border-default);
+    border: 1.5px solid var(--color-border-default);
     border-radius: 9999px;
     background: var(--color-background-surface);
     color: var(--color-text-default);
@@ -454,7 +452,7 @@ export const settingsPageStyles = css`
   .section-ranking,
   .section-diversification,
   .section-features {
-    background: var(--color-navy-780);
+    background: var(--color-background-surface);
   }
 
   .section-title {
@@ -515,7 +513,7 @@ export const settingsPageStyles = css`
     padding: 0.5rem;
     border-radius: 12px;
     box-sizing: border-box;
-    background: var(--color-navy-780);
+    background: var(--color-background-surface);
     color: var(--color-text-default);
   }
 
@@ -1491,7 +1489,6 @@ export const settingsPageStyles = css`
     .controls-column {
       overflow-y: auto;
       overscroll-behavior: contain;
-      border-right: 1px solid var(--color-border-default);
     }
 
     .feed-column {
