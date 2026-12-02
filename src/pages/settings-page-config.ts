@@ -1,11 +1,3 @@
-export const LIFECYCLE_ICONS = [
-  "/assets/slider/Eggs-slider.png",
-  "/assets/slider/Caterpillar-slider.png",
-  "/assets/slider/chrysalis-slider.png",
-  "/assets/slider/emerging-slider.png",
-  "/assets/slider/butterfly-slider.png",
-];
-
 export const UNLOCKED_ICON_PATH =
   "M416 160C416 124.7 444.7 96 480 96C515.3 96 544 124.7 544 160L544 192C544 209.7 558.3 224 576 224C593.7 224 608 209.7 608 192L608 160C608 89.3 550.7 32 480 32C409.3 32 352 89.3 352 160L352 224L192 224C156.7 224 128 252.7 128 288L128 512C128 547.3 156.7 576 192 576L448 576C483.3 576 512 547.3 512 512L512 288C512 252.7 483.3 224 448 224L416 224L416 160z";
 
@@ -28,7 +20,7 @@ export const SETTINGS_NODES: Record<string, SettingsNode> = {
     label: "Sources",
     type: "config",
     description:
-      "Percentages control how much each source contributes to your feed. The lifecycle icons show how the source mix moves from friends toward discovery. Lock a source to keep its percentage fixed while adjusting the others.",
+      "Percentages control how much each source contributes to your feed. Lock a source to keep its percentage fixed while adjusting the others.",
   },
   time_window: {
     label: "Time Window",

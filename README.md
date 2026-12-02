@@ -188,7 +188,7 @@ The Bluesky dark theme variables are defined in `src/styles/index.css` and inclu
 | `feed-view`          | `<feed-view>`          | Renders list of `<feed-item-card>` components                      |
 | `feed-item-card`     | `<feed-item-card>`     | Single post: author, content, score chart, generator badges        |
 | `feed-tabs`          | `<feed-tabs>`          | Horizontal scrollable tab bar with gradient fade edges             |
-| `icon-range-slider`  | `<icon-range-slider>`  | Accessible horizontal/vertical slider with a dynamic thumb icon    |
+| `icon-range-slider`  | `<icon-range-slider>`  | Accessible horizontal/vertical slider with tick marks              |
 | `rank-scores-chart`  | `<rank-scores-chart>`  | Score axis chart showing model scores on -1 to +1                  |
 | `generator-badge`    | `<generator-badge>`    | Colored pill badge for feed generator names + scores               |
 | `pagination-control` | `<pagination-control>` | Page buttons, ellipsis, per-page selector                          |

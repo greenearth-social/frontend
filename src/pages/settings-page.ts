@@ -27,7 +27,6 @@ import { renderSettingsDetailDialog } from "./settings-detail-dialog";
 import { BLOCK_CHECK_WARNING } from "../models/feed-empty-state";
 import { settingsPageStyles } from "./settings-page.styles";
 import {
-  LIFECYCLE_ICONS,
   LOCKED_ICON_PATH,
   MAX_PROMPT_CHARS,
   SETTINGS_NODES,
@@ -528,8 +527,7 @@ export class SettingsPage extends MobxLitElement {
             max="5"
             step="1"
             .value=${freshness}
-            .icons=${FRESHNESS_PRESETS.map((preset) => preset.iconSrc)}
-            thumbIconSize="20"
+            ticks="6"
             .valueText=${FRESHNESS_PRESETS[freshness]?.label ?? "7d"}
             ariaLabel="Time Window"
             ?disabled=${this.#settingsBusy()}
@@ -901,7 +899,7 @@ export class SettingsPage extends MobxLitElement {
             .scaleMax=${1}
             step="0.01"
             .value=${weights[key]}
-            .icons=${LIFECYCLE_ICONS}
+            ticks="5"
             .valueText=${`${String(Math.round(weights[key] * 100))}%`}
             .ariaLabel=${`${label} amount`}
             ?disabled=${adjustmentDisabled}
@@ -957,7 +955,7 @@ export class SettingsPage extends MobxLitElement {
               max="1"
               step="0.01"
               .value=${purpose}
-              .icons=${LIFECYCLE_ICONS}
+              ticks="5"
               .valueText=${balanceValueText}
               .showValue=${false}
               ariaLabel="Engaging to constructive balance"
@@ -998,7 +996,7 @@ export class SettingsPage extends MobxLitElement {
                     max="1"
                     step="0.1"
                     .value=${authorPenalty}
-                    .icons=${LIFECYCLE_ICONS}
+                    ticks="5"
                     .valueText=${authorPenalty.toFixed(1)}
                     ariaLabel="Repeated author penalty"
                     ?disabled=${this.#settingsBusy()}
@@ -1021,7 +1019,7 @@ export class SettingsPage extends MobxLitElement {
                     max="1"
                     step="0.1"
                     .value=${topicPenalty}
-                    .icons=${LIFECYCLE_ICONS}
+                    ticks="5"
                     .valueText=${topicPenalty.toFixed(1)}
                     ariaLabel="Repeated topic penalty"
                     ?disabled=${this.#settingsBusy()}
@@ -1074,7 +1072,7 @@ export class SettingsPage extends MobxLitElement {
             max="2"
             step="0.5"
             .value=${politics}
-            .icons=${LIFECYCLE_ICONS}
+            ticks="5"
             .valueText=${formatPolitics(politics)}
             ariaLabel="Politics multiplier"
             ?disabled=${this.#settingsBusy()}

@@ -81,7 +81,6 @@ src/
   models/                 → Domain types (feed-debug-snapshot.ts, bluesky-account.ts)
   components/             → Lit elements (MobxLitElement or LitElement)
     app-shell.ts          → Main layout + hash routing + scroll-to-top on route change
-    lifecycle-slider.ts   → 5-stage slider (eggs→butterfly) with drag, snap, popup
     feed-tabs.ts          → Horizontal scrollable tabs with gradient fade edges
     feed-item-card.ts     → Single post card; reference pattern for truncation CSS
   pages/                  → feed-page, unified settings-page, feedback-page

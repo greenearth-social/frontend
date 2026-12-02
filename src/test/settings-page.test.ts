@@ -261,7 +261,16 @@ describe("SettingsPage", () => {
     }
 
     const timeWindow = sliders.find((slider) => slider.ariaLabel === "Time Window");
-    expect(timeWindow?.thumbIconSize).toBe(20);
+    expect(timeWindow?.ticks).toBe(6);
+    expect(sources.every((slider) => slider.ticks === 5)).toBe(true);
+    expect(sliders.filter((slider) => slider !== timeWindow).every((slider) => slider.ticks === 5)).toBe(
+      true,
+    );
+    await Promise.all(sliders.map((slider) => slider.updateComplete));
+    for (const slider of sliders) {
+      expect("icons" in slider).toBe(false);
+      expect(slider.shadowRoot?.querySelector(".icon-thumb img")).toBeNull();
+    }
     expect(sliders.find((slider) => slider.ariaLabel === "Source rank")).toBeUndefined();
     expect(element.shadowRoot?.querySelector(".source-master-column")).toBeNull();
     expect(element.shadowRoot?.textContent).toContain("Liked by Following");
