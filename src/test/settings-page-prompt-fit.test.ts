@@ -92,11 +92,6 @@ async function makeRoot(activePrompt: LlmPrompt | null = null) {
       },
       analyticsService: { capture: vi.fn() },
     },
-    feedbackStore: {
-      mode: "test",
-      unavailableReason: null,
-      unavailableReasonFor: vi.fn().mockReturnValue(null),
-    },
   } as unknown as RootStore;
   root.preferencesStore = new PreferencesStore(root);
   root.settingsPreviewStore = new SettingsPreviewStore(root);

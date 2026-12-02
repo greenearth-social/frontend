@@ -20,7 +20,6 @@ import {
   type SourceWeightKey,
 } from "../utils/source-weight-math";
 import "../components/icon-range-slider";
-import "../components/feedback-form";
 import "../components/settings-feed-preview";
 import type { SettingsFeedPreview } from "../components/settings-feed-preview";
 import { renderSettingsDetailDialog } from "./settings-detail-dialog";
@@ -379,12 +378,6 @@ export class SettingsPage extends MobxLitElement {
                             `
                       }
                     </div>
-
-                    <feedback-form
-                      surface="controls"
-                      .selectedFeed=${this.selectedAlgorithm}
-                      prompt="Want to change something or learn more? Tell us!"
-                    ></feedback-form>
                   `
             }
           </div>

@@ -224,7 +224,7 @@ describe("AppShell authentication UI", () => {
     await vi.waitFor(() => {
       expect(element.shadowRoot?.querySelector("settings-page")).not.toBeNull();
     });
-    expect(window.location.hash).toBe("#/settings/random");
+    expect(window.location.hash).toBe("#/settings/your-feed");
   });
 
   it("preserves a Settings deep link while signed out", async () => {
@@ -378,16 +378,23 @@ describe("AppShell authentication UI", () => {
     const drawer = element.shadowRoot?.querySelector<HTMLElement>(".drawer");
     expect(drawer?.classList.contains("open")).toBe(true);
 
-    drawer?.querySelector<HTMLButtonElement>('.algo-btn[aria-label="Best of Friends"]')?.click();
+    const drawerPages = drawer?.querySelector<HTMLElement>("#drawer-your-feed-pages");
+    const drawerFeed = drawer?.querySelector<HTMLButtonElement>('.algo-btn[aria-label="MySky"]');
+    drawerFeed?.click();
     await element.updateComplete;
-    expect(window.location.hash).toBe("#/feed/best-of-friends");
+    expect(drawerPages?.hidden).toBe(true);
+    expect(drawer?.classList.contains("open")).toBe(true);
+    drawerFeed?.click();
+    await element.updateComplete;
+    expect(drawerPages?.hidden).toBe(false);
+    expect(window.location.hash).toBe("#/feed/your-feed");
     expect(drawer?.classList.contains("open")).toBe(true);
 
     element.shadowRoot
-      ?.querySelector<HTMLAnchorElement>('.drawer a[href="#/settings/best-of-friends"]')
+      ?.querySelector<HTMLAnchorElement>('.drawer a[href="#/settings/your-feed"]')
       ?.click();
     await element.updateComplete;
-    expect(window.location.hash).toBe("#/settings/best-of-friends");
+    expect(window.location.hash).toBe("#/settings/your-feed");
     expect(drawer?.classList.contains("open")).toBe(false);
 
     const settingsPage = element.shadowRoot?.querySelector("settings-page");
@@ -397,10 +404,10 @@ describe("AppShell authentication UI", () => {
     expect(drawer?.classList.contains("open")).toBe(true);
 
     element.shadowRoot
-      ?.querySelector<HTMLAnchorElement>('.drawer a[href="#/feedback/best-of-friends"]')
+      ?.querySelector<HTMLAnchorElement>('.drawer a[href="#/feedback/your-feed"]')
       ?.click();
     await element.updateComplete;
-    expect(window.location.hash).toBe("#/feedback/best-of-friends");
+    expect(window.location.hash).toBe("#/feedback/your-feed");
     expect(drawer?.classList.contains("open")).toBe(false);
 
     const feedbackPage = element.shadowRoot?.querySelector("feedback-page");
@@ -410,10 +417,10 @@ describe("AppShell authentication UI", () => {
     expect(drawer?.classList.contains("open")).toBe(true);
 
     element.shadowRoot
-      ?.querySelector<HTMLAnchorElement>('.drawer a[href="#/feed/best-of-friends"]')
+      ?.querySelector<HTMLAnchorElement>('.drawer a[href="#/feed/your-feed"]')
       ?.click();
     await element.updateComplete;
-    expect(window.location.hash).toBe("#/feed/best-of-friends");
+    expect(window.location.hash).toBe("#/feed/your-feed");
     expect(drawer?.classList.contains("open")).toBe(false);
 
     const reopenedFeedPage = element.shadowRoot?.querySelector("feed-page");
@@ -424,7 +431,7 @@ describe("AppShell authentication UI", () => {
     const viewFeed = drawer?.querySelector<HTMLAnchorElement>(
       ".feed-group.active-feed .view-feed-link",
     );
-    expect(viewFeed?.getAttribute("href")).toBe(ALGORITHMS["best-of-friends"].blueskyUrl);
+    expect(viewFeed?.getAttribute("href")).toBe(ALGORITHMS["your-feed"].blueskyUrl);
     viewFeed?.addEventListener("click", (event) => {
       event.preventDefault();
     });
@@ -610,6 +617,23 @@ describe("AppShell authentication UI", () => {
     ).not.toContain("secret-token");
   });
 
+  it("returns a sign-in aimed at a hidden feed to your feed", async () => {
+    window.location.hash = "/auth/finish?token=secret-token&return_url=/settings/random";
+    const element = document.createElement("app-shell");
+    document.body.appendChild(element);
+
+    await vi.waitFor(() => {
+      expect(testState.rootStore.services.analyticsService.capture).toHaveBeenCalledWith(
+        "signInCompleted",
+        {
+          auth_method: "bluesky_oauth",
+          return_route: "/settings/your-feed",
+        },
+      );
+    });
+    expect(window.location.hash).toBe("#/settings/your-feed");
+  });
+
   it("captures a bounded callback failure", async () => {
     testState.rootStore.authStore.isSignedIn = false;
     testState.rootStore.authStore.signInWithCustomToken.mockRejectedValue(
@@ -672,17 +696,29 @@ describe("AppShell algorithm selector", () => {
     testState.rootStore.feedStore.loadFeedList.mockReset();
   });
 
-  it("renders three algorithm buttons without Latest", async () => {
+  it("shows only your feed in the desktop sidebar and the drawer", async () => {
     const element = document.createElement("app-shell");
     document.body.appendChild(element);
     await element.updateComplete;
 
-    // query within the desktop sidebar to avoid double-counting the drawer
-    const buttons = element.shadowRoot?.querySelectorAll(".left-sidebar-desktop .algo-btn");
-    expect(buttons?.length).toBe(3);
+    const root = element.shadowRoot;
+    for (const surface of [".left-sidebar-desktop", ".drawer"]) {
+      const buttons = Array.from(root?.querySelectorAll(`${surface} .algo-btn`) ?? []);
+      expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual(["MySky"]);
+      expect(root?.querySelectorAll(`${surface} .feed-group`)).toHaveLength(1);
+    }
+    expect(
+      root?.querySelectorAll(
+        '[href*="/best-of-friends"], [href*="/random"], [id*="best-of-friends"], [id*="random"]',
+      ),
+    ).toHaveLength(0);
+    const ids = Array.from(root?.querySelectorAll<HTMLElement>("[id$='-pages']") ?? []).map(
+      (node) => node.id,
+    );
+    expect(ids.sort()).toEqual(["desktop-your-feed-pages", "drawer-your-feed-pages"]);
   });
 
-  it("renders a Bluesky View Feed link first in every feed group", async () => {
+  it("renders a Bluesky View Feed link first in your feed group", async () => {
     const element = document.createElement("app-shell");
     document.body.appendChild(element);
     await element.updateComplete;
@@ -690,25 +726,23 @@ describe("AppShell algorithm selector", () => {
     const groups = Array.from(
       element.shadowRoot?.querySelectorAll<HTMLElement>(".left-sidebar-desktop .feed-group") ?? [],
     );
-    expect(groups).toHaveLength(3);
+    expect(groups).toHaveLength(1);
 
-    groups.forEach((group, index) => {
-      const id = ["your-feed", "best-of-friends", "random"][index] as
-        "your-feed" | "best-of-friends" | "random";
-      const links = Array.from(group.querySelectorAll<HTMLAnchorElement>(".feed-subnav > a"));
-      const viewFeed = links[0];
+    const links = Array.from(
+      groups[0]?.querySelectorAll<HTMLAnchorElement>(".feed-subnav > a") ?? [],
+    );
+    const viewFeed = links[0];
 
-      expect(viewFeed?.classList.contains("view-feed-link")).toBe(true);
-      expect(viewFeed?.textContent.trim()).toBe("View Feed");
-      expect(viewFeed?.getAttribute("href")).toBe(ALGORITHMS[id].blueskyUrl);
-      expect(viewFeed?.getAttribute("target")).toBe("_blank");
-      expect(viewFeed?.getAttribute("rel")).toBe("noopener noreferrer");
-      expect(viewFeed?.querySelector("wa-icon:first-child")?.getAttribute("name")).toBe("bluesky");
-      expect(viewFeed?.querySelector(".external-link-icon")?.getAttribute("name")).toBe(
-        "external-link",
-      );
-      expect(links[1]?.textContent.trim()).toBe("Why Am I Seeing This?");
-    });
+    expect(viewFeed?.classList.contains("view-feed-link")).toBe(true);
+    expect(viewFeed?.textContent.trim()).toBe("View Feed");
+    expect(viewFeed?.getAttribute("href")).toBe(ALGORITHMS["your-feed"].blueskyUrl);
+    expect(viewFeed?.getAttribute("target")).toBe("_blank");
+    expect(viewFeed?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(viewFeed?.querySelector("wa-icon:first-child")?.getAttribute("name")).toBe("bluesky");
+    expect(viewFeed?.querySelector(".external-link-icon")?.getAttribute("name")).toBe(
+      "external-link",
+    );
+    expect(links[1]?.textContent.trim()).toBe("Why Am I Seeing This?");
   });
 
   it("marks the active algorithm button", async () => {
@@ -722,8 +756,8 @@ describe("AppShell algorithm selector", () => {
       ".left-sidebar-desktop .algo-row.active .algo-btn",
     );
     expect(active?.length).toBe(1);
-    expect(active?.[0]?.getAttribute("aria-label")).toBe("Best of Friends");
-    expect(window.location.hash).toBe("#/feed/best-of-friends");
+    expect(active?.[0]?.getAttribute("aria-label")).toBe("MySky");
+    expect(window.location.hash).toBe("#/feed/your-feed");
     expect(AppShell.styles.toString()).toMatch(
       /\.algo-row\.active\s*\{[^}]*background:\s*var\(--color-background-nav-current\)/s,
     );
@@ -735,73 +769,42 @@ describe("AppShell algorithm selector", () => {
     );
   });
 
-  it("calls setSelectedAlgorithm and loadFeedDetail on click", async () => {
-    testState.rootStore.uiStore.selectedAlgorithm = "your-feed";
-    testState.rootStore.uiStore.setSelectedAlgorithm.mockReset();
-    testState.rootStore.feedStore.loadFeedDetail.mockReset();
+  it("opens your feed when the remembered feed is Best of Friends", async () => {
+    testState.rootStore.uiStore.selectedAlgorithm = "best-of-friends";
     const element = document.createElement("app-shell");
     document.body.appendChild(element);
     await element.updateComplete;
 
-    // click through the desktop sidebar buttons
-    const buttons = element.shadowRoot?.querySelectorAll<HTMLButtonElement>(
-      ".left-sidebar-desktop .algo-btn",
-    );
-    const friendsBtn = Array.from(buttons ?? []).find(
-      (b) => b.getAttribute("aria-label") === "Best of Friends",
-    );
-    friendsBtn?.click();
-    await element.updateComplete;
-
-    expect(testState.rootStore.uiStore.setSelectedAlgorithm).toHaveBeenCalledWith(
-      "best-of-friends",
-    );
-    expect(testState.rootStore.feedStore.loadFeedDetail).toHaveBeenCalledWith("r2");
+    expect(window.location.hash).toBe("#/feed/your-feed");
+    expect(testState.rootStore.uiStore.setSelectedAlgorithm).toHaveBeenCalledWith("your-feed");
+    expect(testState.rootStore.feedStore.loadFeedDetail).toHaveBeenCalledWith("r1");
   });
 
-  it("keeps the current page and updates its feedback feed context", async () => {
-    window.location.hash = "/feedback";
-    testState.rootStore.uiStore.setSelectedAlgorithm.mockImplementation(
-      (id: "your-feed" | "best-of-friends" | "random") => {
-        testState.rootStore.uiStore.selectedAlgorithm = id;
-      },
-    );
+  it.each(
+    (["feed", "settings", "feedback"] as const).flatMap((page) =>
+      (["best-of-friends", "random"] as const).map((feed) => ({ page, feed })),
+    ),
+  )("replaces #/$page/$feed with the your-feed URL", async ({ page, feed }) => {
+    window.location.hash = `/${page}/${feed}`;
+    testState.rootStore.uiStore.selectedAlgorithm = feed;
+    const replaceState = vi.spyOn(window.history, "replaceState");
     const element = document.createElement("app-shell");
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const buttons = element.shadowRoot?.querySelectorAll<HTMLButtonElement>(
-      ".left-sidebar-desktop .algo-btn",
+    expect(window.location.hash).toBe(`#/${page}/your-feed`);
+    expect(replaceState).toHaveBeenCalledWith(
+      window.history.state,
+      "",
+      expect.stringContaining(`#/${page}/your-feed`),
     );
-    Array.from(buttons ?? [])
-      .find((button) => button.getAttribute("aria-label") === "Best of Friends")
-      ?.click();
-    await element.updateComplete;
-
-    const page = element.shadowRoot?.querySelector("feedback-page");
-    await page?.updateComplete;
-    const form = page?.shadowRoot?.querySelector("feedback-form");
-    expect(window.location.hash).toBe("#/feedback/best-of-friends");
-    expect(page?.selectedAlgorithm).toBe("best-of-friends");
-    expect(form?.selectedFeed).toBe("best-of-friends");
-    expect(form?.prompt).toBe("We'd love to know what you think of Best of Friends");
-    expect(form?.shadowRoot?.querySelector(".feed-context")).toBeNull();
-
-    const randomButton = Array.from(
-      element.shadowRoot?.querySelectorAll<HTMLButtonElement>(".left-sidebar-desktop .algo-btn") ??
-        [],
-    ).find((button) => button.getAttribute("aria-label") === "Random");
-    randomButton?.click();
-    await element.updateComplete;
-
-    const randomPage = element.shadowRoot?.querySelector("feedback-page");
-    await randomPage?.updateComplete;
-    const randomForm = randomPage?.shadowRoot?.querySelector("feedback-form");
-    expect(window.location.hash).toBe("#/feedback/random");
-    expect(randomPage?.selectedAlgorithm).toBe("random");
-    expect(randomForm?.selectedFeed).toBe("random");
-    expect(randomForm?.prompt).toBe("We'd love to know what you think of Random");
-    expect(randomForm?.shadowRoot?.querySelector(".feed-context")).toBeNull();
+    expect(testState.rootStore.uiStore.setSelectedAlgorithm).toHaveBeenCalledWith("your-feed");
+    expect(
+      element.shadowRoot
+        ?.querySelector('.left-sidebar-desktop .nav-link[aria-current="page"]')
+        ?.getAttribute("href"),
+    ).toBe(`#/${page}/your-feed`);
+    replaceState.mockRestore();
   });
 
   it("does not render a Latest button in the algo selector", async () => {
@@ -818,7 +821,8 @@ describe("AppShell algorithm selector", () => {
   });
 
   it("uses the canonical URL as the selected feed and page", async () => {
-    window.location.hash = "/settings/random";
+    window.location.hash = "/settings/your-feed";
+    testState.rootStore.uiStore.selectedAlgorithm = "random";
     testState.rootStore.uiStore.setSelectedAlgorithm.mockImplementation(
       (id: "your-feed" | "best-of-friends" | "random") => {
         testState.rootStore.uiStore.selectedAlgorithm = id;
@@ -832,9 +836,9 @@ describe("AppShell algorithm selector", () => {
     const activeLink = element.shadowRoot?.querySelector<HTMLAnchorElement>(
       '.left-sidebar-desktop .nav-link[aria-current="page"]',
     );
-    expect(testState.rootStore.uiStore.setSelectedAlgorithm).toHaveBeenCalledWith("random");
-    expect(page?.selectedAlgorithm).toBe("random");
-    expect(activeLink?.getAttribute("href")).toBe("#/settings/random");
+    expect(testState.rootStore.uiStore.setSelectedAlgorithm).toHaveBeenCalledWith("your-feed");
+    expect(page?.selectedAlgorithm).toBe("your-feed");
+    expect(activeLink?.getAttribute("href")).toBe("#/settings/your-feed");
     expect(activeLink?.classList.contains("active")).toBe(true);
   });
 
@@ -852,66 +856,6 @@ describe("AppShell algorithm selector", () => {
     expect(window.location.hash).toBe("#/feedback/your-feed");
     expect(testState.rootStore.uiStore.setSelectedAlgorithm).not.toHaveBeenCalled();
     expect(element.shadowRoot?.querySelector("feedback-page")?.selectedAlgorithm).toBe("your-feed");
-  });
-
-  it("collapses other menus on feed selection but allows manual expansion", async () => {
-    const element = document.createElement("app-shell");
-    document.body.appendChild(element);
-    await element.updateComplete;
-
-    const root = element.shadowRoot;
-    const greenPages = root?.querySelector<HTMLElement>("#desktop-your-feed-pages");
-    const friendsPages = root?.querySelector<HTMLElement>("#desktop-best-of-friends-pages");
-    expect(greenPages?.hidden).toBe(false);
-    expect(friendsPages?.hidden).toBe(true);
-    expect(greenPages?.closest(".feed-group")?.classList.contains("active-feed")).toBe(true);
-    expect(greenPages?.closest(".feed-group")?.classList.contains("expanded")).toBe(true);
-
-    root
-      ?.querySelector<HTMLButtonElement>(
-        '.left-sidebar-desktop .algo-toggle[aria-label="Expand Best of Friends pages"]',
-      )
-      ?.click();
-    await element.updateComplete;
-    expect(greenPages?.hidden).toBe(false);
-    expect(friendsPages?.hidden).toBe(false);
-    expect(friendsPages?.closest(".feed-group")?.classList.contains("expanded")).toBe(true);
-
-    root
-      ?.querySelector<HTMLButtonElement>(
-        '.left-sidebar-desktop .algo-btn[aria-label="Best of Friends"]',
-      )
-      ?.click();
-    await vi.waitFor(() => {
-      expect(window.location.hash).toBe("#/feed/best-of-friends");
-      expect(greenPages?.hidden).toBe(true);
-      expect(friendsPages?.hidden).toBe(false);
-    });
-
-    root
-      ?.querySelector<HTMLButtonElement>(
-        '.left-sidebar-desktop .algo-toggle[aria-label="Expand MySky pages"]',
-      )
-      ?.click();
-    await element.updateComplete;
-    expect(greenPages?.hidden).toBe(false);
-    expect(friendsPages?.hidden).toBe(false);
-
-    root
-      ?.querySelector<HTMLButtonElement>('.left-sidebar-desktop .algo-btn[aria-label="Random"]')
-      ?.click();
-    await vi.waitFor(() => {
-      expect(window.location.hash).toBe("#/feed/random");
-    });
-    expect(greenPages?.hidden).toBe(true);
-    expect(friendsPages?.hidden).toBe(true);
-    expect(root?.querySelector<HTMLElement>("#desktop-random-pages")?.hidden).toBe(false);
-    expect(greenPages?.closest(".feed-group")?.classList.contains("expanded")).toBe(false);
-
-    const ids = Array.from(root?.querySelectorAll<HTMLElement>("[id$='-pages']") ?? []).map(
-      (node) => node.id,
-    );
-    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it("collapses the selected feed from its title on desktop and mobile", async () => {
@@ -1023,16 +967,6 @@ describe("AppShell algorithm selector", () => {
     testState.rootStore.feedStore.loadFeedDetail.mockReset();
     const element = document.createElement("app-shell");
     document.body.appendChild(element);
-    await element.updateComplete;
-
-    // click the "your-feed" algorithm button (labeled "MySky")
-    const buttons = element.shadowRoot?.querySelectorAll<HTMLButtonElement>(
-      ".left-sidebar-desktop .algo-btn",
-    );
-    const yourFeedBtn = Array.from(buttons ?? []).find(
-      (b) => b.getAttribute("aria-label") === "MySky",
-    );
-    yourFeedBtn?.click();
     await element.updateComplete;
 
     // Should load the most recent one (r1-recent, which is at index 0)
