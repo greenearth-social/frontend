@@ -517,18 +517,10 @@ export const settingsPageStyles = css`
     box-sizing: border-box;
     background: var(--color-navy-780);
     color: var(--color-text-default);
-    transition: transform 150ms ease;
   }
 
   .control-card:focus-within {
     z-index: 1;
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .control-card:hover {
-      z-index: 1;
-      transform: translateY(-2px);
-    }
   }
 
   .saved-settings-loading {
