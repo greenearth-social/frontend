@@ -42,6 +42,7 @@ const MOCK_FEED_DETAIL: FeedDetailResponse = {
           "https://picsum.photos/seed/post1b/600/400",
         ],
         videoUrl: null,
+        videoThumbnailUrl: null,
         linkCardUrl: null,
         linkCardTitle: null,
         linkCardDescription: null,
@@ -75,6 +76,7 @@ const MOCK_FEED_DETAIL: FeedDetailResponse = {
       media: {
         imageUrls: [],
         videoUrl: "https://example.com/video.mp4",
+        videoThumbnailUrl: null,
         linkCardUrl: null,
         linkCardTitle: null,
         linkCardDescription: null,
@@ -105,6 +107,7 @@ const MOCK_FEED_DETAIL: FeedDetailResponse = {
       media: {
         imageUrls: [],
         videoUrl: null,
+        videoThumbnailUrl: null,
         linkCardUrl: null,
         linkCardTitle: null,
         linkCardDescription: null,
@@ -136,8 +139,9 @@ const MOCK_FEED_DETAIL: FeedDetailResponse = {
         contentPenalty: 0.0,
       },
       media: {
-        imageUrls: [],
+        imageUrls: ["https://picsum.photos/seed/post2link/600/314"],
         videoUrl: null,
+        videoThumbnailUrl: null,
         linkCardUrl: "https://example.com/article",
         linkCardTitle: "Algorithmic Transparency Report",
         linkCardDescription:
@@ -168,11 +172,12 @@ const MOCK_FEED_DETAIL: FeedDetailResponse = {
       },
       media: {
         imageUrls: [],
-        videoUrl: null,
+        videoUrl: "https://example.com/video-with-thumbnail.m3u8",
+        videoThumbnailUrl: "https://picsum.photos/seed/post4video/640/360",
         linkCardUrl: null,
         linkCardTitle: null,
         linkCardDescription: null,
-        labels: [],
+        labels: ["video"],
       },
       engagement: { replyCount: 1, repostCount: 0, likeCount: 7 },
       postUrl: "https://bsky.app/profile/did:plc:author4/post/post4",
@@ -199,6 +204,7 @@ const MOCK_FEED_DETAIL: FeedDetailResponse = {
       media: {
         imageUrls: [],
         videoUrl: null,
+        videoThumbnailUrl: null,
         linkCardUrl: null,
         linkCardTitle: null,
         linkCardDescription: null,

@@ -6,6 +6,7 @@ import type { AlgorithmId } from "../constants/algorithms";
 import { getRootStore } from "../main";
 import { compactRelativeTime } from "../utils/relative-time";
 import { countedMediaLabels } from "../utils/media-labels";
+import { postMediaStyles, renderPostAvatar, renderPostGallery } from "./post-media";
 import "./rank-scores-chart";
 
 @customElement("feed-item-card")
@@ -18,6 +19,7 @@ export class FeedItemCard extends MobxLitElement {
   @state() private failedImageUrls = new Set<string>();
 
   static styles = css`
+    ${postMediaStyles}
     :host {
       display: block;
       margin: 0.5rem 0.75rem 0.5rem 1.5rem;
@@ -61,25 +63,9 @@ export class FeedItemCard extends MobxLitElement {
     .post-time::before {
       content: " · ";
     }
-    .avatar {
-      width: 40px;
-      height: 40px;
-      border-radius: 9999px;
-      object-fit: cover;
-      flex-shrink: 0;
-    }
     .avatar-placeholder {
-      width: 40px;
-      height: 40px;
-      border-radius: 9999px;
       background: var(--bluesky-brand);
-      display: flex;
-      align-items: center;
-      justify-content: center;
       color: var(--color-text-on-accent);
-      font-weight: 700;
-      font-size: 1rem;
-      flex-shrink: 0;
     }
     .author-actions {
       display: flex;
@@ -130,51 +116,12 @@ export class FeedItemCard extends MobxLitElement {
       margin-top: 0.75rem;
       min-width: 0;
     }
-    .media-gallery {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-auto-rows: minmax(0, 1fr);
-      gap: 0.5rem;
-      width: 100%;
-      min-width: 0;
-      aspect-ratio: 4 / 3;
-      max-height: 320px;
-    }
-    .media-gallery.single-image {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .media-gallery.three-images > :first-child {
-      grid-row: span 2;
-    }
     .media-tile {
-      display: grid;
-      place-items: center;
-      min-width: 0;
-      min-height: 0;
-      overflow: hidden;
-      border-radius: 0.5rem;
       background: var(--bluesky-bg);
       color: var(--bluesky-text-secondary);
-      text-decoration: none;
     }
     a.media-tile:hover {
       background: var(--color-background-post-hover);
-    }
-    .media-tile:focus-visible {
-      outline: var(--focus-ring);
-      outline-offset: var(--focus-ring-offset);
-    }
-    .post-image {
-      display: block;
-      width: 100%;
-      height: 100%;
-      min-height: 0;
-      object-fit: contain;
-    }
-    .image-unavailable {
-      padding: 0.75rem;
-      font-size: 0.8125rem;
-      text-align: center;
     }
     .post-content {
       min-width: 0;
@@ -204,7 +151,6 @@ export class FeedItemCard extends MobxLitElement {
     const i = this.item;
     const handle = i.author.startsWith("@") ? i.author : `@${i.author}`;
     const displayName = i.displayName || handle;
-    const initial = (displayName[0] ?? "?").toUpperCase();
     const postAge = compactRelativeTime(i.createdAt);
     const mediaLabels = countedMediaLabels(i).filter((label) => !/^\d+ images?$/i.test(label));
     const hasText = i.content.trim().length > 0;
@@ -212,11 +158,7 @@ export class FeedItemCard extends MobxLitElement {
     return html`
       <div class="card">
         <div class="author-row">
-          ${
-            i.avatarUrl
-              ? html`<img src=${i.avatarUrl} alt="" class="avatar" width="40" height="40" />`
-              : html`<div class="avatar-placeholder">${initial}</div>`
-          }
+          ${renderPostAvatar(i.avatarUrl, displayName)}
           <div class="author-info">
             <div class="display-name">${displayName}</div>
             <div class="handle">
@@ -254,7 +196,16 @@ export class FeedItemCard extends MobxLitElement {
                 <div
                   class="post-body ${i.imageUrls.length > 0 && hasText ? "has-images-and-text" : ""}"
                 >
-                  ${this.#renderImages(i, displayName)}
+                  ${renderPostGallery({
+                    imageUrls: i.imageUrls,
+                    displayName,
+                    failedUrls: this.failedImageUrls,
+                    tileHref: i.postUrl,
+                    onTileClick: this.#handleBlueskyClick,
+                    onImageError: (url) => {
+                      this.failedImageUrls = new Set([...this.failedImageUrls, url]);
+                    },
+                  })}
                   ${hasText ? html`<p class="post-content">${i.content}</p>` : nothing}
                 </div>
               </div>`
@@ -276,51 +227,6 @@ export class FeedItemCard extends MobxLitElement {
   protected willUpdate(changedProperties: PropertyValues<this>) {
     super.willUpdate(changedProperties);
     if (changedProperties.has("item")) this.failedImageUrls = new Set();
-  }
-
-  #renderImages(item: FeedItemView, displayName: string) {
-    if (item.imageUrls.length === 0) return nothing;
-
-    return html`<div
-      class="media-gallery ${item.imageUrls.length === 1 ? "single-image" : ""} ${
-        item.imageUrls.length === 3 ? "three-images" : ""
-      }"
-    >
-      ${item.imageUrls.map((url, index) => {
-        const description = `Image ${String(index + 1)} of ${String(item.imageUrls.length)} from ${displayName}'s post`;
-        const content = this.failedImageUrls.has(url)
-          ? html`<span
-              class="image-unavailable"
-              role="img"
-              aria-label=${`${description}: image unavailable`}
-              >Image unavailable</span
-            >`
-          : html`<img
-              class="post-image"
-              src=${url}
-              alt=${description}
-              width="640"
-              height="480"
-              loading="lazy"
-              decoding="async"
-              @error=${() => {
-                this.failedImageUrls = new Set([...this.failedImageUrls, url]);
-              }}
-            />`;
-
-        return item.postUrl
-          ? html`<a
-              class="media-tile"
-              href=${item.postUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label=${`Open post by ${displayName} in Bluesky (image ${String(index + 1)} of ${String(item.imageUrls.length)})`}
-              @click=${this.#handleBlueskyClick}
-              >${content}</a
-            >`
-          : html`<div class="media-tile">${content}</div>`;
-      })}
-    </div>`;
   }
 
   #handleBlueskyClick = (event: Event): void => {

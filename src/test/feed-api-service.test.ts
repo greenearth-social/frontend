@@ -302,10 +302,47 @@ describe("FeedApiService", () => {
         authorPenaltyWeight: 0.1,
         topicPenaltyWeight: 0.4,
       },
-      media: { imageUrls: ["https://example.com/image.jpg"] },
+      media: { imageUrls: ["https://example.com/image.jpg"], videoThumbnailUrl: null },
       engagement: { replyCount: 1, repostCount: 2, likeCount: 3 },
       postUrl: "https://bsky.app/post/1",
     });
+  });
+
+  it.each([
+    ["https://video.bsky.app/thumbnail.jpg", "https://video.bsky.app/thumbnail.jpg"],
+    [null, null],
+    [undefined, null],
+  ])("maps the video thumbnail URL: %s", async (thumbnail, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse({
+          request_id: "video",
+          generated_at: "2026-07-15T12:00:00Z",
+          items: [
+            {
+              at_uri: "at://post/video",
+              generators: [],
+              model_scores: [],
+              media: {
+                image_urls: [],
+                video_url: "https://video.bsky.app/playlist.m3u8",
+                video_thumbnail_url: thumbnail,
+                link_card_url: null,
+                link_card_title: null,
+                link_card_description: null,
+                labels: ["video"],
+              },
+            },
+          ],
+        }),
+      ),
+    );
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    const response = await service.getFeedDetail("video");
+
+    expect(response.items?.[0]?.media?.videoThumbnailUrl).toBe(expected);
   });
 
   it.each([undefined, null])("accepts legacy politics metadata: %s", async (adjustment) => {

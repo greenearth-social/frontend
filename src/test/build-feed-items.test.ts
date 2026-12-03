@@ -70,6 +70,53 @@ describe("transformFeedItems", () => {
     expect(withImages?.imageUrls).toHaveLength(2);
   });
 
+  it("keeps the link card's URL and takes its image from the post's images", () => {
+    const [source] = items;
+    if (!source) throw new Error("Fixture has no posts");
+    const media = {
+      imageUrls: ["https://example.com/card.jpg"],
+      videoUrl: null,
+      videoThumbnailUrl: null,
+      linkCardUrl: "https://example.com/article",
+      linkCardTitle: "Article",
+      linkCardDescription: "About",
+      labels: ["link"],
+    };
+
+    const [withImage, withoutImage] = transformFeedItems([
+      { ...source, media },
+      { ...source, media: { ...media, imageUrls: [] } },
+    ]);
+
+    expect(withImage?.linkCard).toEqual({
+      url: "https://example.com/article",
+      title: "Article",
+      description: "About",
+      imageUrl: "https://example.com/card.jpg",
+    });
+    expect(withImage?.imageUrls).toEqual(["https://example.com/card.jpg"]);
+    expect(withoutImage?.linkCard?.imageUrl).toBe("");
+  });
+
+  it("flattens the video thumbnail, with null when the payload has none", () => {
+    const [source] = items;
+    if (!source) throw new Error("Fixture has no posts");
+    const media = {
+      imageUrls: [],
+      videoUrl: "https://example.com/video.m3u8",
+      videoThumbnailUrl: "https://example.com/thumbnail.jpg",
+      linkCardUrl: null,
+      linkCardTitle: null,
+      linkCardDescription: null,
+      labels: ["video"],
+    };
+
+    const result = transformFeedItems([{ ...source, media }, source]);
+
+    expect(result[0]?.videoThumbnailUrl).toBe("https://example.com/thumbnail.jpg");
+    expect(result[1]?.videoThumbnailUrl).toBeNull();
+  });
+
   it("flattens engagement object", () => {
     const result = transformFeedItems(items);
     expect(result[0]?.replyCount).toBe(5);
