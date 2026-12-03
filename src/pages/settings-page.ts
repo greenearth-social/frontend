@@ -92,6 +92,7 @@ export class SettingsPage extends MobxLitElement {
   @property({ type: String }) selectedAlgorithm: AlgorithmId = "your-feed";
   @state() private isLoading = false;
   @state() private selectedNode: string | null = null;
+  @state() private varietyViewOpen = false;
   @state() private previewSourceWeights: SourceWeights | null = null;
   @state() private previewPurpose: number | null = null;
   @state() private previewPolitics: number | null = null;
@@ -207,6 +208,7 @@ export class SettingsPage extends MobxLitElement {
       this.sourceStartWeights = null;
       this.lockedSources = [];
       this.selectedNode = null;
+      this.varietyViewOpen = false;
       this.mobilePreviewOpen = false;
       this.previewAnimationOperation++;
       this.previewPhase = "idle";
@@ -326,22 +328,6 @@ export class SettingsPage extends MobxLitElement {
                 ></wa-icon>
                 <span>${historyAction}</span>
               </button>
-              <button
-                class="reset-defaults-btn"
-                type="button"
-                aria-label="Reset settings to defaults"
-                ?disabled=${this.#settingsBusy() || this.isResetting || isAtDefaults}
-                @click=${() => {
-                  void this.#restoreDefaults();
-                }}
-              >
-                <svg viewBox="0 0 640 640" aria-hidden="true">
-                  <path
-                    d="M320 128C426 128 512 214 512 320C512 426 426 512 320 512C254.8 512 197.1 479.5 162.4 429.7C152.3 415.2 132.3 411.7 117.8 421.8C103.3 431.9 99.8 451.9 109.9 466.4C156.1 532.6 233 576 320 576C461.4 576 576 461.4 576 320C576 178.6 461.4 64 320 64C234.3 64 158.5 106.1 112 170.7L112 144C112 126.3 97.7 112 80 112C62.3 112 48 126.3 48 144L48 256C48 273.7 62.3 288 80 288L104.6 288C105.1 288 105.6 288 106.1 288L192.1 288C209.8 288 224.1 273.7 224.1 256C224.1 238.3 209.8 224 192.1 224L153.8 224C186.9 166.6 249 128 320 128zM344 216C344 202.7 333.3 192 320 192C306.7 192 296 202.7 296 216L296 320C296 326.4 298.5 332.5 303 337L375 409C384.4 418.4 399.6 418.4 408.9 409C418.2 399.6 418.3 384.4 408.9 375.1L343.9 310.1L343.9 216z"
-                  ></path>
-                </svg>
-                <span class="reset-label">Defaults</span>
-              </button>
             </div>
           </div>
 
@@ -358,15 +344,25 @@ export class SettingsPage extends MobxLitElement {
                   </div>`
                 : html`
                     <div class="diagram-wrapper">
-                      ${this.#renderCandidateSection(weights, freshness)}
                       ${
-                        this.selectedAlgorithm === "random"
-                          ? ""
+                        this.varietyViewOpen
+                          ? this.#renderVarietyView(
+                              freshness,
+                              authorPenalty,
+                              topicPenalty,
+                              isAtDefaults,
+                            )
                           : html`
-                              ${this.#renderArrow()}
-                              ${this.#renderRankingSection(purpose, politics)}
-                              ${this.#renderArrow()}
-                              ${this.#renderDiversificationSection(authorPenalty, topicPenalty)}
+                              ${this.#renderCandidateSection(weights)}
+                              ${
+                                this.selectedAlgorithm === "random"
+                                  ? ""
+                                  : html`
+                                      ${this.#renderArrow()}
+                                      ${this.#renderRankingSection(purpose, politics)}
+                                    `
+                              }
+                              ${this.#renderVarietyRow()}
                               ${
                                 this.#showFeaturesInProgress()
                                   ? html`
@@ -507,33 +503,12 @@ export class SettingsPage extends MobxLitElement {
     `;
   }
 
-  #renderCandidateSection(weights: SourceWeights, freshness: number): TemplateResult {
+  #renderCandidateSection(weights: SourceWeights): TemplateResult {
     return html`
       <section class="section section-candidate">
         <div class="section-heading">
           <h2 class="section-title">Sources</h2>
         </div>
-        <div class="control-card config-card">
-          ${this.#titleButton("time_window", "Time Window")}
-          <icon-range-slider
-            min="0"
-            max="5"
-            step="1"
-            .value=${freshness}
-            ticks="6"
-            .valueText=${FRESHNESS_PRESETS[freshness]?.label ?? "7d"}
-            ariaLabel="Time Window"
-            ?disabled=${this.#settingsBusy()}
-            @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-              this.previewFreshness = event.detail.value;
-            }}
-            @slider-change=${(event: CustomEvent<{ value: number }>) => {
-              this.#commitFreshness(event.detail.value);
-            }}
-          ></icon-range-slider>
-        </div>
-        <hr class="section-separator" />
-
         ${
           this.selectedAlgorithm === "your-feed"
             ? this.#renderAdjustableSources(weights)
@@ -975,15 +950,108 @@ export class SettingsPage extends MobxLitElement {
     `;
   }
 
-  #renderDiversificationSection(authorPenalty: number, topicPenalty: number): TemplateResult {
+  #renderVarietyRow(): TemplateResult {
     return html`
-      <section class="section section-diversification">
-        <h2 class="section-title">Diversification</h2>
+      <div class="variety-row">
+        <span class="variety-row-label">Variety &amp; time window</span>
+        <button
+          class="variety-edit-btn"
+          type="button"
+          aria-label="Edit Variety & time window"
+          @click=${() => {
+            void this.#openVarietyView();
+          }}
+        >
+          <span>Edit</span>
+          <wa-icon library="app" name="chevron-right" aria-hidden="true"></wa-icon>
+        </button>
+      </div>
+    `;
+  }
+
+  #renderVarietyView(
+    freshness: number,
+    authorPenalty: number,
+    topicPenalty: number,
+    isAtDefaults: boolean,
+  ): TemplateResult {
+    const isRandom = this.selectedAlgorithm === "random";
+    return html`
+      <section
+        class="variety-view"
+        aria-label="Variety & time window"
+        aria-describedby="variety-subtitle"
+      >
+        <button
+          class="variety-back-btn"
+          type="button"
+          aria-label="Back to settings from Variety & time window"
+          @click=${() => {
+            void this.#closeVarietyView();
+          }}
+        >
+          <wa-icon library="app" name="chevron-left" aria-hidden="true"></wa-icon>
+          <span>Variety &amp; time window</span>
+        </button>
+        <p class="variety-subtitle" id="variety-subtitle">
+          ${
+            isRandom
+              ? "For Random, only the time window applies."
+              : "How far back to look, and how much variety."
+          }
+        </p>
+        ${this.#renderTimeWindowSection(freshness)}
+        ${isRandom ? "" : this.#renderVarietySection(authorPenalty, topicPenalty)}
+        <button
+          class="reset-link"
+          type="button"
+          ?disabled=${this.#settingsBusy() || this.isResetting || isAtDefaults}
+          @click=${() => {
+            void this.#restoreDefaults();
+          }}
+        >
+          Reset everything to defaults
+        </button>
+      </section>
+    `;
+  }
+
+  #renderTimeWindowSection(freshness: number): TemplateResult {
+    return html`
+      <section class="section section-time-window">
+        <h2 class="section-title">Time window</h2>
+        <div class="control-card">
+          ${this.#titleButton("time_window", "Show posts from")}
+          <icon-range-slider
+            min="0"
+            max="5"
+            step="1"
+            .value=${freshness}
+            ticks="6"
+            .valueText=${FRESHNESS_PRESETS[freshness]?.label ?? "7d"}
+            ariaLabel="Show posts from"
+            ?disabled=${this.#settingsBusy()}
+            @slider-preview=${(event: CustomEvent<{ value: number }>) => {
+              this.previewFreshness = event.detail.value;
+            }}
+            @slider-change=${(event: CustomEvent<{ value: number }>) => {
+              this.#commitFreshness(event.detail.value);
+            }}
+          ></icon-range-slider>
+        </div>
+      </section>
+    `;
+  }
+
+  #renderVarietySection(authorPenalty: number, topicPenalty: number): TemplateResult {
+    return html`
+      <section class="section section-variety">
+        <h2 class="section-title">Variety</h2>
         <div class="penalties">
           ${
             this.#supportsControl("author_penalty")
               ? html`<div class="control-card penalty-card">
-                  ${this.#titleButton("repeated_author", "Repeated author penalty")}
+                  ${this.#titleButton("repeated_author", "Same person again")}
                   <icon-range-slider
                     min="0"
                     max="1"
@@ -991,7 +1059,7 @@ export class SettingsPage extends MobxLitElement {
                     .value=${authorPenalty}
                     ticks="5"
                     .valueText=${authorPenalty.toFixed(1)}
-                    ariaLabel="Repeated author penalty"
+                    ariaLabel="Same person again"
                     ?disabled=${this.#settingsBusy()}
                     @slider-preview=${(event: CustomEvent<{ value: number }>) => {
                       this.previewAuthorPenalty = event.detail.value;
@@ -1001,12 +1069,12 @@ export class SettingsPage extends MobxLitElement {
                     }}
                   ></icon-range-slider>
                 </div>`
-              : this.#renderStaticPenalty("repeated_author", "Repeated author penalty")
+              : this.#renderStaticPenalty("repeated_author", "Same person again")
           }
           ${
             this.#supportsControl("topic_penalty")
               ? html`<div class="control-card penalty-card">
-                  ${this.#titleButton("repeated_topic", "Repeated topic penalty")}
+                  ${this.#titleButton("repeated_topic", "Same topic again")}
                   <icon-range-slider
                     min="0"
                     max="1"
@@ -1014,7 +1082,7 @@ export class SettingsPage extends MobxLitElement {
                     .value=${topicPenalty}
                     ticks="5"
                     .valueText=${topicPenalty.toFixed(1)}
-                    ariaLabel="Repeated topic penalty"
+                    ariaLabel="Same topic again"
                     ?disabled=${this.#settingsBusy()}
                     @slider-preview=${(event: CustomEvent<{ value: number }>) => {
                       this.previewTopicPenalty = event.detail.value;
@@ -1024,7 +1092,7 @@ export class SettingsPage extends MobxLitElement {
                     }}
                   ></icon-range-slider>
                 </div>`
-              : this.#renderStaticPenalty("repeated_topic", "Repeated topic penalty")
+              : this.#renderStaticPenalty("repeated_topic", "Same topic again")
           }
         </div>
       </section>
@@ -1111,6 +1179,25 @@ export class SettingsPage extends MobxLitElement {
         </svg>
       </div>
     `;
+  }
+
+  async #openVarietyView(): Promise<void> {
+    this.varietyViewOpen = true;
+    await this.updateComplete;
+    // Below the desktop breakpoint the app shell scrolls the page; at desktop
+    // width the controls column scrolls itself.
+    this.scrollIntoView({ block: "start" });
+    const column = this.renderRoot.querySelector<HTMLElement>(".controls-column");
+    if (column) column.scrollTop = 0;
+    this.renderRoot
+      .querySelector<HTMLButtonElement>(".variety-back-btn")
+      ?.focus({ preventScroll: true });
+  }
+
+  async #closeVarietyView(): Promise<void> {
+    this.varietyViewOpen = false;
+    await this.updateComplete;
+    this.renderRoot.querySelector<HTMLButtonElement>(".variety-edit-btn")?.focus();
   }
 
   #openNode(nodeId: string): void {

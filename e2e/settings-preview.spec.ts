@@ -11,8 +11,17 @@ async function openSettings(page: Page): Promise<void> {
   await expect(page.locator("settings-page settings-feed-preview")).toBeAttached();
 }
 
+async function openVarietyView(page: Page): Promise<void> {
+  const view = page.locator("settings-page .variety-view");
+  if ((await view.count()) === 0) {
+    await page.getByRole("button", { name: "Edit Variety & time window" }).click();
+  }
+  await expect(view).toBeVisible();
+}
+
 async function releaseFreshness(page: Page, value: string): Promise<void> {
-  await page.getByRole("slider", { name: "Time Window" }).evaluate((input, next) => {
+  await openVarietyView(page);
+  await page.getByRole("slider", { name: "Show posts from" }).evaluate((input, next) => {
     if (!(input instanceof HTMLInputElement)) throw new Error("Expected a range input");
     input.value = next;
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -221,7 +230,9 @@ for (const width of [1280, 320]) {
       element.scrollTop = element.scrollHeight;
     });
     expect(await scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
-    if (isMobile) await settings.getByRole("button", { name: "Back to settings" }).click();
+    if (isMobile) {
+      await settings.getByRole("button", { name: "Back to settings", exact: true }).click();
+    }
 
     await releaseFreshness(page, "5");
     await expect(preview).toBeEnabled();
@@ -459,7 +470,7 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   const settings = page.locator("settings-page");
   const preview = settings.locator("#update-preview");
   await expect(preview).toHaveText("Preview");
-  const freshness = page.getByRole("slider", { name: "Time Window" });
+  const freshness = page.getByRole("slider", { name: "Show posts from" });
   await expect(preview).toBeDisabled();
   await releaseFreshness(page, "2");
   await expect(freshness).toHaveValue("2");
@@ -611,13 +622,13 @@ test("Retry recovers a preview after every block check fails", async ({ page }) 
   expect(await events()).toEqual([...beforeRetry, `read ${requestId}`, `accepted ${requestId}`]);
 });
 
-test("a new edit after Undo replaces Redo and Defaults is one undoable action", async ({
+test("a new edit after Undo replaces Redo and Reset is one undoable action", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await openSettings(page);
   const settings = page.locator("settings-page");
-  const freshness = page.getByRole("slider", { name: "Time Window" });
+  const freshness = page.getByRole("slider", { name: "Show posts from" });
 
   await releaseFreshness(page, "2");
   await settings.getByRole("button", { name: "Undo last settings change" }).click();
@@ -626,7 +637,7 @@ test("a new edit after Undo replaces Redo and Defaults is one undoable action", 
   await expect(settings.getByRole("button", { name: "Redo last settings change" })).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Undo last settings change" })).toBeEnabled();
 
-  await settings.getByRole("button", { name: "Reset settings to defaults" }).click();
+  await settings.getByRole("button", { name: "Reset everything to defaults" }).click();
   await expect(freshness).toHaveValue("5");
   await settings.getByRole("button", { name: "Undo last settings change" }).click();
   await expect(freshness).toHaveValue("4");
@@ -682,30 +693,22 @@ test("375px uses the compact Preview/Back overlay while keeping the feed mounted
     const titleBox = header.querySelector("h1")?.getBoundingClientRect();
     const previewBox = header.querySelector(".mobile-preview-btn")?.getBoundingClientRect();
     const undoBox = header.querySelector(".history-btn")?.getBoundingClientRect();
-    const defaultsBox = header.querySelector(".reset-defaults-btn")?.getBoundingClientRect();
     const headerBox = header.getBoundingClientRect();
     return {
       titleCenter: titleBox ? titleBox.top + titleBox.height / 2 : 0,
       previewCenter: previewBox ? previewBox.left + previewBox.width / 2 : 0,
       undoCenter: undoBox ? undoBox.top + undoBox.height / 2 : 0,
-      defaultsCenter: defaultsBox ? defaultsBox.top + defaultsBox.height / 2 : 0,
       headerCenter: headerBox.left + headerBox.width / 2,
-      topRowBottom: Math.max(titleBox?.bottom ?? 0, undoBox?.bottom ?? 0, defaultsBox?.bottom ?? 0),
+      topRowBottom: Math.max(titleBox?.bottom ?? 0, undoBox?.bottom ?? 0),
       previewTop: previewBox?.top ?? 0,
       previewWidth: previewBox?.width ?? 0,
-      widestTopAction: Math.max(undoBox?.width ?? 0, defaultsBox?.width ?? 0),
-      undoLeft: undoBox?.left ?? 0,
-      defaultsLeft: defaultsBox?.left ?? 0,
+      undoWidth: undoBox?.width ?? 0,
     };
   });
-  expect(
-    Math.max(actionOrder.titleCenter, actionOrder.undoCenter, actionOrder.defaultsCenter) -
-      Math.min(actionOrder.titleCenter, actionOrder.undoCenter, actionOrder.defaultsCenter),
-  ).toBeLessThan(1);
+  expect(Math.abs(actionOrder.titleCenter - actionOrder.undoCenter)).toBeLessThan(1);
   expect(actionOrder.previewTop).toBeGreaterThanOrEqual(actionOrder.topRowBottom);
-  expect(actionOrder.previewWidth).toBeGreaterThan(actionOrder.widestTopAction * 2);
+  expect(actionOrder.previewWidth).toBeGreaterThan(actionOrder.undoWidth * 2);
   expect(Math.abs(actionOrder.previewCenter - actionOrder.headerCenter)).toBeLessThan(1);
-  expect(actionOrder.undoLeft).toBeLessThan(actionOrder.defaultsLeft);
   const fullTitleGeometry = await settings.locator("h1").evaluate((title) => ({
     clientWidth: title.clientWidth,
     scrollWidth: title.scrollWidth,
@@ -729,7 +732,7 @@ test("375px uses the compact Preview/Back overlay while keeping the feed mounted
   await expect(feed).toBeVisible();
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/);
   const mobileActions = settings.locator(".preview-mobile-primary-actions");
-  const back = settings.getByRole("button", { name: "Back to settings" });
+  const back = settings.getByRole("button", { name: "Back to settings", exact: true });
   await expect(back).toBeVisible();
   await expect(back.locator('wa-icon[name="chevron-left"]')).toBeVisible();
   await expect(mobileActions.locator("button").first()).toHaveAttribute(
@@ -752,14 +755,14 @@ test("375px uses the compact Preview/Back overlay while keeping the feed mounted
   expect(
     Math.abs(previewHeaderAlignment.headerCenter - previewHeaderAlignment.statusCenter),
   ).toBeLessThan(1);
-  await expect(mobileActions.locator(".history-btn, .reset-defaults-btn")).toHaveCount(0);
+  await expect(mobileActions.locator(".history-btn, .reset-link")).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Show post color legend" })).toHaveCount(0);
   await expect(settings.locator("settings-feed-preview .card")).not.toHaveCount(0);
   await expect(page.getByRole("button", { name: /Save|Discard/ })).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: /Review|Save your settings/ })).toHaveCount(0);
   await back.click();
   await expect(feed).not.toBeVisible();
-  await expect(page.getByRole("slider", { name: "Time Window" })).toHaveValue("2");
+  await expect(page.getByRole("slider", { name: "Show posts from" })).toHaveValue("2");
 });
 
 test("mobile opens Preview on the first tap and keeps generation status in the Settings header", async ({
@@ -844,20 +847,19 @@ test("320px visually shortens the accessible title and wraps header controls cle
   await expect(settings.locator(".page-title-full")).toBeHidden();
   await expect(settings.locator(".page-title-short")).toHaveText("Settings");
   await expect(settings.locator(".page-title-short")).toBeVisible();
-  await expect(settings.locator(".reset-defaults-btn .reset-label").first()).toBeVisible();
+  await expect(settings.locator(".history-btn span")).toBeVisible();
 
   const headerGeometry = await settings.locator(".header-row").evaluate((header) => {
     const title = header.querySelector("h1");
     const preview = header.querySelector(".mobile-preview-btn")?.getBoundingClientRect();
     const undo = header.querySelector(".history-btn")?.getBoundingClientRect();
-    const defaults = header.querySelector(".reset-defaults-btn")?.getBoundingClientRect();
     const titleRect = title?.getBoundingClientRect();
     return {
       height: header.getBoundingClientRect().height,
-      topRowBottom: Math.max(titleRect?.bottom ?? 0, undo?.bottom ?? 0, defaults?.bottom ?? 0),
+      topRowBottom: Math.max(titleRect?.bottom ?? 0, undo?.bottom ?? 0),
       previewTop: preview?.top ?? 0,
       previewWidth: preview?.width ?? 0,
-      widestTopAction: Math.max(undo?.width ?? 0, defaults?.width ?? 0),
+      undoWidth: undo?.width ?? 0,
       previewCenter: preview ? preview.left + preview.width / 2 : 0,
       headerCenter: header.getBoundingClientRect().left + header.getBoundingClientRect().width / 2,
       scrollWidth: header.scrollWidth,
@@ -867,20 +869,12 @@ test("320px visually shortens the accessible title and wraps header controls cle
       titleOverflow: title ? getComputedStyle(title).textOverflow : "",
       titleCenter: titleRect ? titleRect.top + titleRect.height / 2 : 0,
       undoCenter: undo ? undo.top + undo.height / 2 : 0,
-      defaultsCenter: defaults ? defaults.top + defaults.height / 2 : 0,
     };
   });
   expect(headerGeometry.previewTop).toBeGreaterThanOrEqual(headerGeometry.topRowBottom);
-  expect(headerGeometry.previewWidth).toBeGreaterThan(headerGeometry.widestTopAction * 2);
+  expect(headerGeometry.previewWidth).toBeGreaterThan(headerGeometry.undoWidth * 2);
   expect(Math.abs(headerGeometry.previewCenter - headerGeometry.headerCenter)).toBeLessThan(1);
-  expect(
-    Math.max(headerGeometry.titleCenter, headerGeometry.undoCenter, headerGeometry.defaultsCenter) -
-      Math.min(
-        headerGeometry.titleCenter,
-        headerGeometry.undoCenter,
-        headerGeometry.defaultsCenter,
-      ),
-  ).toBeLessThan(1);
+  expect(Math.abs(headerGeometry.titleCenter - headerGeometry.undoCenter)).toBeLessThan(1);
   expect(headerGeometry.scrollWidth).toBeLessThanOrEqual(headerGeometry.clientWidth);
   expect(headerGeometry.titleScrollWidth).toBeLessThanOrEqual(headerGeometry.titleClientWidth);
   expect(headerGeometry.titleOverflow).not.toBe("ellipsis");
@@ -904,7 +898,7 @@ test("crossing the desktop breakpoint returns a stale mobile preview to Settings
   await page.setViewportSize({ width: 375, height: 667 });
 
   await expect(feed).not.toBeVisible();
-  await expect(page.getByRole("slider", { name: "Time Window" })).toBeVisible();
+  await expect(page.getByRole("slider", { name: "Show posts from" })).toBeVisible();
 });
 
 test("Settings centers wrapped Preview and never ellipsizes its title", async ({ page }) => {
@@ -918,11 +912,9 @@ test("Settings centers wrapped Preview and never ellipsizes its title", async ({
     const geometry = await settings.locator("h1").evaluate((element) => {
       const header = element.closest(".header-row");
       const undo = header?.querySelector(".history-btn");
-      const defaults = header?.querySelector(".reset-defaults-btn");
       const preview = header?.querySelector(".mobile-preview-btn");
       const titleRect = element.getBoundingClientRect();
       const undoRect = undo?.getBoundingClientRect();
-      const defaultsRect = defaults?.getBoundingClientRect();
       const previewRect = preview?.getBoundingClientRect();
       const headerRect = header?.getBoundingClientRect();
       const center = (rect: DOMRect | undefined) => (rect ? rect.top + rect.height / 2 : 0);
@@ -930,11 +922,11 @@ test("Settings centers wrapped Preview and never ellipsizes its title", async ({
         clientWidth: element.clientWidth,
         scrollWidth: element.scrollWidth,
         titleOverflow: getComputedStyle(element).textOverflow,
-        topRowCenters: [center(titleRect), center(undoRect), center(defaultsRect)],
-        topRowBottom: Math.max(titleRect.bottom, undoRect?.bottom ?? 0, defaultsRect?.bottom ?? 0),
+        topRowCenters: [center(titleRect), center(undoRect)],
+        topRowBottom: Math.max(titleRect.bottom, undoRect?.bottom ?? 0),
         previewTop: previewRect?.top ?? 0,
         previewWidth: previewRect?.width ?? 0,
-        widestTopAction: Math.max(undoRect?.width ?? 0, defaultsRect?.width ?? 0),
+        undoWidth: undoRect?.width ?? 0,
         previewCenter: previewRect ? previewRect.left + previewRect.width / 2 : 0,
         headerCenter: headerRect ? headerRect.left + headerRect.width / 2 : 0,
         headerOverflow: (header?.scrollWidth ?? 0) - (header?.clientWidth ?? 0),
@@ -946,7 +938,7 @@ test("Settings centers wrapped Preview and never ellipsizes its title", async ({
       1,
     );
     expect(geometry.previewTop).toBeGreaterThanOrEqual(geometry.topRowBottom);
-    expect(geometry.previewWidth).toBeGreaterThan(geometry.widestTopAction * 2);
+    expect(geometry.previewWidth).toBeGreaterThan(geometry.undoWidth * 2);
     expect(Math.abs(geometry.previewCenter - geometry.headerCenter)).toBeLessThan(1);
     expect(geometry.headerOverflow).toBeLessThanOrEqual(0);
   }
@@ -964,7 +956,6 @@ test("Settings centers wrapped Preview and never ellipsizes its title", async ({
         element,
         header?.querySelector(".mobile-preview-btn"),
         header?.querySelector(".history-btn"),
-        header?.querySelector(".reset-defaults-btn"),
       ].map((node) => node?.getBoundingClientRect());
       const centers = rects.map((rect) => (rect ? rect.top + rect.height / 2 : 0));
       return {
@@ -1019,7 +1010,7 @@ test("the feed settings header keeps every action visible without overlap", asyn
         const viewportWidth = document.documentElement.clientWidth;
         const visibleElements = Array.from(
           header.querySelectorAll<HTMLElement>(
-            ".hamburger-btn, h1, .mobile-preview-btn, .history-btn, .reset-defaults-btn",
+            ".hamburger-btn, h1, .mobile-preview-btn, .history-btn",
           ),
         ).filter((element) => {
           const style = getComputedStyle(element);
@@ -1056,10 +1047,6 @@ test("the feed settings header keeps every action visible without overlap", asyn
         if (visibleTitle && visibleTitle.scrollWidth > visibleTitle.clientWidth) {
           found.push("title clipped");
         }
-        const resetLabel = header.querySelector<HTMLElement>(".reset-label");
-        if (resetLabel && resetLabel.scrollWidth > resetLabel.clientWidth) {
-          found.push("Defaults clipped");
-        }
         return found;
       });
       if (issues.length > 0) failures.push({ feed, width, issues });
@@ -1068,6 +1055,65 @@ test("the feed settings header keeps every action visible without overlap", asyn
 
   expect(failures).toEqual([]);
 });
+
+for (const width of [1280, 320]) {
+  test(`the Variety & time window screen works from the keyboard at ${String(width)}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await openSettings(page);
+    const settings = page.locator("settings-page");
+    const preview = settings.locator(width < 1024 ? ".mobile-preview-btn" : "#update-preview");
+    const edit = settings.getByRole("button", { name: "Edit Variety & time window" });
+    const back = settings.getByRole("button", {
+      name: "Back to settings from Variety & time window",
+    });
+    const reset = settings.getByRole("button", { name: "Reset everything to defaults" });
+    const samePerson = settings.getByRole("slider", { name: "Same person again" });
+    const horizontalOverflow = () =>
+      settings
+        .locator(".controls-column")
+        .evaluate((column) =>
+          Math.max(
+            column.scrollWidth - column.clientWidth,
+            document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          ),
+        );
+
+    await expect(edit).toBeVisible();
+    const rankingBox = await settings.locator(".section-ranking").boundingBox();
+    const rowBox = await settings.locator(".variety-row").boundingBox();
+    if (!rankingBox || !rowBox) throw new Error("Expected the Ranking section and the row");
+    expect(rowBox.y - (rankingBox.y + rankingBox.height)).toBeCloseTo(12, 0);
+    expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
+
+    await edit.focus();
+    await page.keyboard.press("Enter");
+    await expect(back).toBeFocused();
+    await expect(
+      settings.getByText("How far back to look, and how much variety.", { exact: true }),
+    ).toBeVisible();
+    await expect(preview).toBeDisabled();
+
+    await samePerson.focus();
+    await samePerson.press("ArrowLeft");
+    await expect(samePerson).toHaveValue("0.6");
+    await expect(preview).toBeEnabled();
+    expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
+
+    await back.focus();
+    await page.keyboard.press("Enter");
+    await expect(edit).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await expect(samePerson).toHaveValue("0.6");
+    await reset.focus();
+    await page.keyboard.press("Enter");
+    await expect(samePerson).toHaveValue("0.7");
+    await expect(reset).toBeDisabled();
+    await expect(back).toBeVisible();
+  });
+}
 
 test("navigation leaves Settings immediately without an unsaved-change dialog", async ({
   page,

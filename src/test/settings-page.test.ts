@@ -103,6 +103,52 @@ function changeSlider(slider: IconRangeSlider, value: number, type = "slider-cha
   slider.dispatchEvent(new CustomEvent(type, { bubbles: true, composed: true, detail: { value } }));
 }
 
+type SettingsElement = HTMLElementTagNameMap["settings-page"];
+
+function slider(element: HTMLElement, ariaLabel: string): IconRangeSlider {
+  const found = Array.from(
+    element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
+  ).find((candidate) => candidate.ariaLabel === ariaLabel);
+  if (!found) throw new Error(`${ariaLabel} slider was not rendered`);
+  return found;
+}
+
+function resetLink(element: HTMLElement): HTMLButtonElement {
+  const link = element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-link");
+  if (!link) throw new Error("Reset link was not rendered");
+  return link;
+}
+
+async function mountSettings(
+  feedName: SettingsElement["selectedAlgorithm"] = "your-feed",
+): Promise<SettingsElement> {
+  const element = document.createElement("settings-page");
+  element.selectedAlgorithm = feedName;
+  document.body.appendChild(element);
+  await element.updateComplete;
+  await Promise.resolve();
+  await element.updateComplete;
+  return element;
+}
+
+async function clickAndSettle(element: SettingsElement, selector: string): Promise<void> {
+  const button = element.shadowRoot?.querySelector<HTMLButtonElement>(selector);
+  if (!button) throw new Error(`${selector} was not rendered`);
+  button.click();
+  await element.updateComplete;
+  // Focus moves after the page's own wait for the same render.
+  await Promise.resolve();
+}
+
+async function openVarietyView(element: SettingsElement): Promise<void> {
+  if (element.shadowRoot?.querySelector(".variety-view")) return;
+  await clickAndSettle(element, ".variety-edit-btn");
+}
+
+async function closeVarietyView(element: SettingsElement): Promise<void> {
+  await clickAndSettle(element, ".variety-back-btn");
+}
+
 describe("SettingsPage", () => {
   beforeEach(() => {
     document.body.replaceChildren();
@@ -208,7 +254,6 @@ describe("SettingsPage", () => {
     expect(sectionTitles).toEqual([
       "Sources",
       "Ranking",
-      "Diversification",
       "Features in progress (visible to team only)",
     ]);
     expect(element.shadowRoot?.querySelector(".politics-card .coming-soon")).toBeNull();
@@ -255,12 +300,8 @@ describe("SettingsPage", () => {
       expect(card.querySelector(".source-slider-main icon-range-slider")).not.toBeNull();
     }
 
-    const timeWindow = sliders.find((slider) => slider.ariaLabel === "Time Window");
-    expect(timeWindow?.ticks).toBe(6);
-    expect(sources.every((slider) => slider.ticks === 5)).toBe(true);
-    expect(sliders.filter((slider) => slider !== timeWindow).every((slider) => slider.ticks === 5)).toBe(
-      true,
-    );
+    expect(sliders.find((slider) => slider.ariaLabel === "Show posts from")).toBeUndefined();
+    expect(sliders.every((slider) => slider.ticks === 5)).toBe(true);
     await Promise.all(sliders.map((slider) => slider.updateComplete));
     for (const slider of sliders) {
       expect("icons" in slider).toBe(false);
@@ -270,13 +311,6 @@ describe("SettingsPage", () => {
     expect(element.shadowRoot?.querySelector(".source-master-column")).toBeNull();
     expect(element.shadowRoot?.textContent).toContain("Liked by Following");
     expect(element.shadowRoot?.textContent).toContain("Liked Authors/Topics");
-    expect(
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.disabled,
-    ).toBe(true);
-    expect(
-      element.shadowRoot?.querySelector(".reset-defaults-btn > svg path")?.getAttribute("d"),
-    ).toContain("M320 128C426 128");
-    expect(element.shadowRoot?.querySelector(".reset-label")?.textContent).toBe("Defaults");
     expect(element.shadowRoot?.querySelector("h1")?.getAttribute("aria-label")).toBe(
       "MySky Settings",
     );
@@ -286,6 +320,11 @@ describe("SettingsPage", () => {
     expect(
       element.shadowRoot?.querySelector<HTMLButtonElement>('[aria-label="Show post color legend"]'),
     ).toBeNull();
+
+    await openVarietyView(element);
+    expect(slider(element, "Show posts from").ticks).toBe(6);
+    expect(resetLink(element).disabled).toBe(true);
+    expect(resetLink(element).textContent.trim()).toBe("Reset everything to defaults");
   });
 
   it("waits for saved preferences instead of briefly showing fallback defaults", async () => {
@@ -324,11 +363,12 @@ describe("SettingsPage", () => {
       element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
     );
     expect(sliders.find((slider) => slider.ariaLabel === "Following amount")?.value).toBe(0.55);
-    expect(sliders.find((slider) => slider.ariaLabel === "Time Window")?.value).toBe(2);
     expect(purposeSlider(element).value).toBe(0.65);
     expect(element.shadowRoot?.querySelector(".purpose-balance-value")?.textContent).toContain(
       "35% vs 65%",
     );
+    await openVarietyView(element);
+    expect(slider(element, "Show posts from").value).toBe(2);
   });
 
   it("resets the selected feed immediately and records one undoable change", async () => {
@@ -347,9 +387,10 @@ describe("SettingsPage", () => {
     await Promise.resolve();
     await element.updateComplete;
 
-    const reset = element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn");
-    expect(reset?.disabled).toBe(false);
-    reset?.click();
+    await openVarietyView(element);
+    const reset = resetLink(element);
+    expect(reset.disabled).toBe(false);
+    reset.click();
     await Promise.resolve();
     await element.updateComplete;
 
@@ -371,7 +412,7 @@ describe("SettingsPage", () => {
       },
       { source_weights: "reset_defaults" },
     );
-    expect(reset?.disabled).toBe(true);
+    expect(reset.disabled).toBe(true);
     expect(
       element.shadowRoot?.querySelector<HTMLButtonElement>(
         '[aria-label="Undo last settings change"]',
@@ -407,9 +448,11 @@ describe("SettingsPage", () => {
     await Promise.resolve();
     await element.updateComplete;
 
-    element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.click();
+    await openVarietyView(element);
+    resetLink(element).click();
     await Promise.resolve();
     await element.updateComplete;
+    await closeVarietyView(element);
 
     const following = Array.from(
       element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
@@ -421,14 +464,13 @@ describe("SettingsPage", () => {
     await Promise.resolve();
   });
 
-  it("renders only Time Window and the fixed source pipeline for Random", async () => {
+  it("renders only the fixed source pipeline and the time window view for Random", async () => {
     const element = document.createElement("settings-page");
     element.selectedAlgorithm = "random";
     document.body.appendChild(element);
     await element.updateComplete;
 
     expect(element.shadowRoot?.querySelector(".section-ranking")).toBeNull();
-    expect(element.shadowRoot?.querySelector(".section-diversification")).toBeNull();
     expect(element.shadowRoot?.querySelector(".politics-card")).toBeNull();
     expect(element.shadowRoot?.textContent).toContain("Random");
     expect(element.shadowRoot?.textContent).not.toContain("Fixed source");
@@ -438,6 +480,11 @@ describe("SettingsPage", () => {
     expect(element.shadowRoot?.querySelector(".page-title-full")?.textContent).toBe(
       "Random Settings",
     );
+
+    await openVarietyView(element);
+    expect(slider(element, "Show posts from").ticks).toBe(6);
+    expect(element.shadowRoot?.querySelector(".section-variety")).toBeNull();
+    expect(element.shadowRoot?.querySelectorAll("icon-range-slider")).toHaveLength(1);
   });
 
   it("omits a weight from fixed Following details", async () => {
@@ -1082,7 +1129,7 @@ describe("SettingsPage", () => {
   );
 
   it.each(["your-feed", "best-of-friends"] as const)(
-    "renders and independently saves diversification sliders for %s",
+    "renders and independently saves variety sliders for %s",
     async (feedName) => {
       testState.values.authorPenalty = 0.2;
       testState.values.topicPenalty = 0.8;
@@ -1090,9 +1137,10 @@ describe("SettingsPage", () => {
       element.selectedAlgorithm = feedName;
       document.body.appendChild(element);
       await element.updateComplete;
+      await openVarietyView(element);
 
-      const author = penaltySlider(element, "Repeated author penalty");
-      const topic = penaltySlider(element, "Repeated topic penalty");
+      const author = penaltySlider(element, "Same person again");
+      const topic = penaltySlider(element, "Same topic again");
       expect(author.value).toBe(0.2);
       expect(author.min).toBe(0);
       expect(author.max).toBe(1);
@@ -1205,9 +1253,9 @@ describe("SettingsPage", () => {
       changeSlider(politicsSlider(element), 2);
       await Promise.resolve();
       await element.updateComplete;
-      expect(
-        element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.disabled,
-      ).toBe(false);
+      await openVarietyView(element);
+      expect(resetLink(element).disabled).toBe(false);
+      await closeVarietyView(element);
 
       element.shadowRoot
         ?.querySelector<HTMLButtonElement>('[aria-label="Undo last settings change"]')
@@ -1233,7 +1281,8 @@ describe("SettingsPage", () => {
       );
       expect(politicsSlider(element).value).toBe(2);
 
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.click();
+      await openVarietyView(element);
+      resetLink(element).click();
       await Promise.resolve();
       await element.updateComplete;
       expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenLastCalledWith(
@@ -1241,10 +1290,9 @@ describe("SettingsPage", () => {
         expect.objectContaining({ politics: 0.5 }),
         feedName === "your-feed" ? { source_weights: "reset_defaults" } : {},
       );
+      expect(resetLink(element).disabled).toBe(true);
+      await closeVarietyView(element);
       expect(politicsSlider(element).value).toBe(0.5);
-      expect(
-        element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.disabled,
-      ).toBe(true);
 
       element.shadowRoot
         ?.querySelector<HTMLButtonElement>('[aria-label="Undo last settings change"]')
@@ -1347,18 +1395,13 @@ describe("SettingsPage", () => {
       document.body.appendChild(element);
       await element.updateComplete;
       expect(element.shadowRoot?.querySelector(".politics-card")).toBeNull();
-      expect(
-        element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.disabled,
-      ).toBe(true);
+      await openVarietyView(element);
+      expect(resetLink(element).disabled).toBe(true);
 
-      const freshness = Array.from(
-        element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-      ).find((slider) => slider.ariaLabel === "Time Window");
-      if (!freshness) throw new Error("Time Window slider was not rendered");
-      changeSlider(freshness, 2);
+      changeSlider(slider(element, "Show posts from"), 2);
       await Promise.resolve();
       await element.updateComplete;
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.click();
+      resetLink(element).click();
       await Promise.resolve();
       await element.updateComplete;
       const resetPatch: unknown =
@@ -1464,7 +1507,7 @@ describe("SettingsPage", () => {
           ["mobile-preview-row", "history-btn", "reset-defaults-btn"].includes(child.className),
         )
         .map((child) => child.className),
-    ).toEqual(["mobile-preview-row", "history-btn", "reset-defaults-btn"]);
+    ).toEqual(["mobile-preview-row", "history-btn"]);
     expect(
       element.shadowRoot?.querySelector(".mobile-preview-row > .mobile-preview-btn"),
     ).not.toBeNull();
@@ -1484,7 +1527,7 @@ describe("SettingsPage", () => {
     expect(element.shadowRoot?.querySelector(".percentage-suffix")).toBeNull();
     expect(element.shadowRoot?.textContent).not.toContain("Enter a whole percentage");
     expect(settingsPageStyles.cssText).toMatch(
-      /@media \(max-width: 767px\)[\s\S]*grid-template-columns:\s*36px max-content minmax\(0, 1fr\) repeat\(3, minmax\(0, 6\.25rem\)\)/s,
+      /@media \(max-width: 767px\)[\s\S]*grid-template-columns:\s*36px max-content minmax\(0, 1fr\) repeat\(2, minmax\(0, 6\.25rem\)\)/s,
     );
     expect(settingsPageStyles.cssText).toMatch(
       /@media \(max-width: 479px\)[\s\S]*\.mobile-preview-row\s*\{[^}]*grid-row:\s*2[^}]*grid-column:\s*1 \/ -1[^}]*justify-content:\s*center/s,
@@ -1512,25 +1555,6 @@ describe("SettingsPage", () => {
     ).toBe("Sources");
   });
 
-  it.each([
-    ["your-feed", ".sources-layout"],
-    ["random", ".fixed-source"],
-  ] as const)(
-    "puts a separator between Time Window and what follows it for %s",
-    async (algorithm, nextSelector) => {
-      const element = document.createElement("settings-page");
-      element.selectedAlgorithm = algorithm;
-      document.body.appendChild(element);
-      await element.updateComplete;
-
-      const separator = element.shadowRoot?.querySelector(".section-candidate hr.section-separator");
-      expect(separator).not.toBeNull();
-      expect(separator?.previousElementSibling?.classList.contains("config-card")).toBe(true);
-      expect(separator?.nextElementSibling?.matches(nextSelector)).toBe(true);
-      expect(element.shadowRoot?.querySelectorAll(".section-separator")).toHaveLength(1);
-    },
-  );
-
   it("keeps Preview available during baseline loading and background refresh", async () => {
     testState.rootStore.settingsPreviewStore.isLoadingBaseline = true;
     testState.rootStore.settingsPreviewStore.isRefreshingBaseline = true;
@@ -1538,16 +1562,9 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const freshness = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Time Window");
-    freshness?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 2 },
-      }),
-    );
+    await openVarietyView(element);
+    const freshness = slider(element, "Show posts from");
+    changeSlider(freshness, 2);
     await Promise.resolve();
     await element.updateComplete;
 
@@ -1598,16 +1615,9 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const freshness = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Time Window");
-    freshness?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 2 },
-      }),
-    );
+    await openVarietyView(element);
+    const freshness = slider(element, "Show posts from");
+    changeSlider(freshness, 2);
     await Promise.resolve();
     await element.updateComplete;
 
@@ -1646,16 +1656,9 @@ describe("SettingsPage", () => {
     await element.updateComplete;
     expect(element.shadowRoot?.querySelector(".preview-movement-help")).toBeNull();
 
-    const freshness = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Time Window");
-    freshness?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 2 },
-      }),
-    );
+    await openVarietyView(element);
+    const freshness = slider(element, "Show posts from");
+    changeSlider(freshness, 2);
     await Promise.resolve();
     await element.updateComplete;
 
@@ -1744,16 +1747,9 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const freshness = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Time Window");
-    freshness?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 2 },
-      }),
-    );
+    await openVarietyView(element);
+    const freshness = slider(element, "Show posts from");
+    changeSlider(freshness, 2);
     await Promise.resolve();
     await element.updateComplete;
 
@@ -1795,17 +1791,10 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const freshness = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Time Window");
+    await openVarietyView(element);
+    const freshness = slider(element, "Show posts from");
     const changeFreshness = (value: number): void => {
-      freshness?.dispatchEvent(
-        new CustomEvent("slider-change", {
-          bubbles: true,
-          composed: true,
-          detail: { value },
-        }),
-      );
+      changeSlider(freshness, value);
     };
     changeFreshness(2);
     await Promise.resolve();
@@ -1850,16 +1839,8 @@ describe("SettingsPage", () => {
     await element.updateComplete;
 
     try {
-      const freshness = Array.from(
-        element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-      ).find((slider) => slider.ariaLabel === "Time Window");
-      freshness?.dispatchEvent(
-        new CustomEvent("slider-change", {
-          bubbles: true,
-          composed: true,
-          detail: { value: 2 },
-        }),
-      );
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
       await Promise.resolve();
       await element.updateComplete;
 
@@ -2002,7 +1983,7 @@ describe("SettingsPage", () => {
     }
   });
 
-  it("rolls back history when Defaults cannot be saved", async () => {
+  it("rolls back history when reset cannot be saved", async () => {
     testState.values.freshness = 2;
     testState.rootStore.preferencesStore.savePatch.mockResolvedValue(false);
     const element = document.createElement("settings-page");
@@ -2011,7 +1992,8 @@ describe("SettingsPage", () => {
     await Promise.resolve();
     await element.updateComplete;
 
-    element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.click();
+    await openVarietyView(element);
+    resetLink(element).click();
     await Promise.resolve();
     await element.updateComplete;
 
@@ -2030,20 +2012,11 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const sliders = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    );
-    sliders
-      .find((slider) => slider.ariaLabel === "Time Window")
-      ?.dispatchEvent(
-        new CustomEvent("slider-change", {
-          bubbles: true,
-          composed: true,
-          detail: { value: 2 },
-        }),
-      );
+    await openVarietyView(element);
+    changeSlider(slider(element, "Show posts from"), 2);
     await Promise.resolve();
     await element.updateComplete;
+    await closeVarietyView(element);
 
     testState.rootStore.preferencesStore.savePatch.mockResolvedValueOnce(false);
     changeSlider(purposeSlider(element), 0.65);
@@ -2069,9 +2042,11 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelectorAll(".component-title .question-icon").length).toBe(11);
+    expect(element.shadowRoot?.querySelectorAll(".component-title .question-icon").length).toBe(8);
     expect(element.shadowRoot?.textContent).not.toContain("Engaging vs. Constructive");
     expect(element.shadowRoot?.querySelector(".master-label")).toBeNull();
+    await openVarietyView(element);
+    expect(element.shadowRoot?.querySelectorAll(".component-title .question-icon").length).toBe(3);
   });
 
   it("opens Liked by Following details with its current weight", async () => {
@@ -2095,16 +2070,9 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const freshness = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Time Window");
-    freshness?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 2 },
-      }),
-    );
+    await openVarietyView(element);
+    const freshness = slider(element, "Show posts from");
+    changeSlider(freshness, 2);
     await Promise.resolve();
     await element.updateComplete;
 
@@ -2163,5 +2131,250 @@ describe("SettingsPage", () => {
       "howItWorksComponentClicked",
       expect.objectContaining({ component_id: "popular", feed_name: "your-feed" }),
     );
+  });
+
+  describe("Variety & time window screen", () => {
+    it("keeps only the row and its Edit button on the main page", async () => {
+      const element = await mountSettings();
+
+      const row = element.shadowRoot?.querySelector(".variety-row");
+      expect(row?.querySelector(".variety-row-label")?.textContent).toBe("Variety & time window");
+      const edit = row?.querySelector<HTMLButtonElement>(".variety-edit-btn");
+      expect(edit?.textContent.trim()).toBe("Edit");
+      expect(edit?.getAttribute("aria-label")).toBe("Edit Variety & time window");
+      expect(edit?.querySelector("wa-icon")?.getAttribute("name")).toBe("chevron-right");
+      expect(() => slider(element, "Show posts from")).toThrow();
+      expect(element.shadowRoot?.querySelector(".section-variety")).toBeNull();
+      expect(element.shadowRoot?.textContent).not.toContain("Diversification");
+      expect(element.shadowRoot?.querySelector(".reset-link")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".header-row")?.textContent).not.toContain(
+        "Defaults",
+      );
+    });
+
+    it.each([
+      [
+        "your-feed",
+        true,
+        [
+          "section-candidate",
+          "arrow-connector",
+          "section-ranking",
+          "variety-row",
+          "arrow-connector",
+          "section-features",
+        ],
+      ],
+      [
+        "your-feed",
+        false,
+        ["section-candidate", "arrow-connector", "section-ranking", "variety-row"],
+      ],
+      ["random", true, ["section-candidate", "variety-row"]],
+    ] as const)(
+      "orders the main page for %s with the team flag %s",
+      async (feedName, flag, expected) => {
+        testState.rootStore.preferencesStore.llmCgEnabled = flag;
+        const element = await mountSettings(feedName);
+
+        const order = Array.from(
+          element.shadowRoot?.querySelector(".diagram-wrapper")?.children ?? [],
+        ).map((child) => Array.from(child.classList).find((name) => name !== "section"));
+        expect(order).toEqual(expected);
+      },
+    );
+
+    it("shows both sections and the three sliders while the preview stays mounted", async () => {
+      testState.values.freshness = 2;
+      testState.values.authorPenalty = 0.3;
+      testState.values.topicPenalty = 0.9;
+      const element = await mountSettings();
+      const preview = element.shadowRoot?.querySelector("settings-feed-preview");
+
+      await openVarietyView(element);
+
+      expect(element.shadowRoot?.querySelector("settings-feed-preview")).toBe(preview);
+      expect(
+        Array.from(element.shadowRoot?.querySelectorAll(".section-title") ?? []).map((title) =>
+          title.textContent.trim(),
+        ),
+      ).toEqual(["Time window", "Variety"]);
+      expect(slider(element, "Show posts from")).toMatchObject({
+        min: 0,
+        max: 5,
+        step: 1,
+        value: 2,
+        valueText: "24h",
+      });
+      expect(slider(element, "Same person again")).toMatchObject({
+        min: 0,
+        max: 1,
+        step: 0.1,
+        value: 0.3,
+        valueText: "0.3",
+      });
+      expect(slider(element, "Same topic again")).toMatchObject({
+        min: 0,
+        max: 1,
+        step: 0.1,
+        value: 0.9,
+        valueText: "0.9",
+      });
+      const view = element.shadowRoot?.querySelector(".variety-view");
+      expect(view?.getAttribute("aria-label")).toBe("Variety & time window");
+      expect(view?.getAttribute("aria-describedby")).toBe("variety-subtitle");
+    });
+
+    it.each([
+      ["your-feed", "How far back to look, and how much variety."],
+      ["random", "For Random, only the time window applies."],
+    ] as const)("shows the %s subtitle", async (feedName, subtitle) => {
+      const element = await mountSettings(feedName);
+      await openVarietyView(element);
+
+      expect(element.shadowRoot?.querySelector("#variety-subtitle")?.textContent.trim()).toBe(
+        subtitle,
+      );
+    });
+
+    it.each([
+      [
+        "Show posts from",
+        "How far back MySky looks for posts. Only posts in this window can reach your feed.",
+      ],
+      [
+        "Same person again",
+        "How often you see posts from the same person close together. Higher values spread them further apart; 0 turns this off.",
+      ],
+      [
+        "Same topic again",
+        "How often you see posts on the same topic close together. Higher values spread them further apart; 0 turns this off.",
+      ],
+    ])("explains %s in its info dialog", async (label, description) => {
+      const element = await mountSettings();
+      await openVarietyView(element);
+
+      element.shadowRoot
+        ?.querySelector<HTMLButtonElement>(`[aria-label="Learn more about ${label}"]`)
+        ?.click();
+      await element.updateComplete;
+
+      expect(element.shadowRoot?.querySelector("#settings-popup-title")?.textContent).toBe(label);
+      expect(element.shadowRoot?.querySelector(".popup-description")?.textContent).toBe(
+        description,
+      );
+    });
+
+    it("returns on back and moves focus to the back and Edit buttons", async () => {
+      const element = await mountSettings();
+
+      await openVarietyView(element);
+      const back = element.shadowRoot?.querySelector(".variety-back-btn");
+      expect(back?.getAttribute("aria-label")).toBe("Back to settings from Variety & time window");
+      expect(element.shadowRoot?.activeElement).toBe(back);
+
+      await closeVarietyView(element);
+      expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".section-ranking")).not.toBeNull();
+      expect(element.shadowRoot?.activeElement).toBe(
+        element.shadowRoot?.querySelector(".variety-edit-btn"),
+      );
+    });
+
+    it("shows static pills with the new labels when penalties are unsupported", async () => {
+      testState.rootStore.preferencesStore.supportsControl.mockImplementation(
+        (_feedName, control) => control !== "author_penalty" && control !== "topic_penalty",
+      );
+      const element = await mountSettings();
+      await openVarietyView(element);
+
+      expect(
+        Array.from(element.shadowRoot?.querySelectorAll(".penalty-pill > span:first-child") ?? [])
+          .map((label) => label.textContent),
+      ).toEqual(["Same person again", "Same topic again"]);
+      expect(element.shadowRoot?.querySelector(".penalty-card")).toBeNull();
+    });
+
+    it("enables Preview after a change and keeps value and Undo after going back", async () => {
+      const element = await mountSettings();
+      await openVarietyView(element);
+
+      changeSlider(slider(element, "Same person again"), 0.2);
+      await Promise.resolve();
+      await element.updateComplete;
+      for (const selector of [".mobile-preview-btn", "#update-preview"]) {
+        expect(element.shadowRoot?.querySelector<HTMLButtonElement>(selector)?.disabled).toBe(false);
+      }
+
+      await closeVarietyView(element);
+      expect(
+        element.shadowRoot?.querySelector<HTMLButtonElement>(
+          '[aria-label="Undo last settings change"]',
+        )?.disabled,
+      ).toBe(false);
+      await openVarietyView(element);
+      expect(slider(element, "Same person again").value).toBe(0.2);
+    });
+
+    it("resets a change made on the main page and stays in the view", async () => {
+      const element = await mountSettings();
+      changeSlider(purposeSlider(element), 0.8);
+      await Promise.resolve();
+      await element.updateComplete;
+      await openVarietyView(element);
+      changeSlider(slider(element, "Same topic again"), 0.1);
+      await Promise.resolve();
+      await element.updateComplete;
+
+      resetLink(element).click();
+      await Promise.resolve();
+      await element.updateComplete;
+
+      expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenLastCalledWith(
+        "your-feed",
+        {
+          sourceWeights: {
+            following: 0.3,
+            networkLikes: 0.2,
+            authorsTopics: 0.25,
+            popular: 0.25,
+            llm: 0,
+          },
+          freshness: 5,
+          purpose: 0.5,
+          politics: 0.5,
+          authorPenalty: 0.7,
+          topicPenalty: 0.7,
+        },
+        { source_weights: "reset_defaults" },
+      );
+      expect(element.shadowRoot?.querySelector(".variety-view")).not.toBeNull();
+      expect(slider(element, "Same topic again").value).toBe(0.7);
+      expect(resetLink(element).disabled).toBe(true);
+      await closeVarietyView(element);
+      expect(purposeSlider(element).value).toBe(0.5);
+    });
+
+    it("keeps the prompt draft across the view and returns to the main page on a feed switch", async () => {
+      const element = await mountSettings();
+      const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
+      if (!input) throw new Error("Prompt input was not rendered");
+      input.value = "unsent draft";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await element.updateComplete;
+
+      await openVarietyView(element);
+      await closeVarietyView(element);
+      expect(element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input")?.value).toBe(
+        "unsent draft",
+      );
+
+      await openVarietyView(element);
+      element.selectedAlgorithm = "best-of-friends";
+      await element.updateComplete;
+      await element.updateComplete;
+      expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".variety-row")).not.toBeNull();
+    });
   });
 });
