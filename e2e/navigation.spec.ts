@@ -382,7 +382,7 @@ test.describe("feed-scoped navigation", () => {
       });
     });
 
-    test(`supports ${feedName} keyboard Politics endpoints, Undo, Redo, and Defaults`, async ({
+    test(`supports ${feedName} keyboard Politics endpoints, Undo, Redo, and Reset`, async ({
       page,
     }) => {
       await page.evaluate((feed) => {
@@ -395,8 +395,17 @@ test.describe("feed-scoped navigation", () => {
       const politics = settings.getByRole("slider", { name: "Politics multiplier" });
       const undo = settings.getByRole("button", { name: "Undo last settings change" });
       const redo = settings.getByRole("button", { name: "Redo last settings change" });
-      const reset = settings.getByRole("button", { name: "Reset settings to defaults" });
-      await expect(reset).toBeDisabled();
+      const edit = settings.getByRole("button", { name: "Edit Variety & time window" });
+      const back = settings.getByRole("button", {
+        name: "Back to settings from Variety & time window",
+      });
+      const reset = settings.getByRole("button", { name: "Reset everything to defaults" });
+      const expectReset = async (state: "enabled" | "disabled") => {
+        await edit.click();
+        await expect(reset).toBeEnabled({ enabled: state === "enabled" });
+        await back.click();
+      };
+      await expectReset("disabled");
       await politics.focus();
       await politics.press("Home");
       await expect(politics).toHaveValue("0");
@@ -404,7 +413,8 @@ test.describe("feed-scoped navigation", () => {
       await expect(
         settings.locator(".politics-card").getByText("0 · Min Politics", { exact: true }),
       ).toBeVisible();
-      await expect(reset).toBeEnabled();
+      await expectReset("enabled");
+      await politics.focus();
       await politics.press("End");
       await expect(politics).toHaveValue("2");
       await expect(politics).toHaveAttribute("aria-valuetext", "2.0 · Max Politics");
@@ -416,19 +426,21 @@ test.describe("feed-scoped navigation", () => {
       await redo.click();
       await expect(politics).toHaveValue("2");
 
+      await edit.click();
       await reset.click();
+      await expect(reset).toBeDisabled();
+      await back.click();
       await expect(politics).toHaveValue("0.5");
       await expect(politics).toHaveAttribute("aria-valuetext", "0.5 · Less Politics");
       await expect(
         settings.locator(".politics-card").getByText("0.5 · Less Politics", { exact: true }),
       ).toBeVisible();
-      await expect(reset).toBeDisabled();
       await undo.click();
       await expect(politics).toHaveValue("2");
-      await expect(reset).toBeEnabled();
+      await expectReset("enabled");
       await redo.click();
       await expect(politics).toHaveValue("0.5");
-      await expect(reset).toBeDisabled();
+      await expectReset("disabled");
     });
   }
 
@@ -468,9 +480,12 @@ test.describe("feed-scoped navigation", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    const reset = page.getByRole("button", { name: "Reset settings to defaults" });
+    await page.getByRole("button", { name: "Edit Variety & time window" }).click();
+    const reset = page.getByRole("button", { name: "Reset everything to defaults" });
     await expect(reset).toBeEnabled();
     await reset.click();
+    await expect(reset).toBeDisabled();
+    await page.getByRole("button", { name: "Back to settings from Variety & time window" }).click();
 
     await expect(purposeBalance).toHaveValue("0.5");
     await expect(purposeBalance).toHaveAttribute(
@@ -485,7 +500,6 @@ test.describe("feed-scoped navigation", () => {
       }),
     ).toHaveValue("0.2");
     await expect(page.getByRole("dialog", { name: "Review this change" })).toHaveCount(0);
-    await expect(reset).toBeDisabled();
   });
 
   test("keeps the four-source Settings rail usable at 320px", async ({ page }) => {
@@ -498,21 +512,21 @@ test.describe("feed-scoped navigation", () => {
     const settings = page.locator("settings-page");
     await expect(page.getByRole("slider", { name: "Source rank" })).toHaveCount(0);
 
-    const timeWindowTitleBox = await settings
-      .getByRole("button", { name: "Learn more about Time Window" })
+    const sourcesHeadingBox = await settings
+      .getByRole("heading", { name: "Sources", exact: true })
       .boundingBox();
-    expect(timeWindowTitleBox).not.toBeNull();
+    expect(sourcesHeadingBox).not.toBeNull();
     for (const label of ["Following", "Liked by Following", "Liked Authors/Topics", "Popular"]) {
       const sourceTitleBox = await settings
         .getByRole("button", { name: `Learn more about ${label}`, exact: true })
         .boundingBox();
       expect(sourceTitleBox).not.toBeNull();
-      if (timeWindowTitleBox && sourceTitleBox) {
+      if (sourcesHeadingBox && sourceTitleBox) {
         expect(
           Math.abs(
             sourceTitleBox.x +
               sourceTitleBox.width / 2 -
-              (timeWindowTitleBox.x + timeWindowTitleBox.width / 2),
+              (sourcesHeadingBox.x + sourcesHeadingBox.width / 2),
           ),
         ).toBeLessThanOrEqual(1);
       }

@@ -23,10 +23,10 @@ export const SETTINGS_NODES: Record<string, SettingsNode> = {
       "Percentages control how much each source contributes to your feed. Lock a source to keep its percentage fixed while adjusting the others.",
   },
   time_window: {
-    label: "Time Window",
+    label: "Show posts from",
     type: "config",
     description:
-      "Defines the lookback period for candidate posts. Only posts within this window are considered for the feed.",
+      "How far back MySky looks for posts. Only posts in this window can reach your feed.",
   },
   llm: {
     label: "Prompt",
@@ -74,16 +74,16 @@ export const SETTINGS_NODES: Record<string, SettingsNode> = {
       "Google's Perspective Bridging API scores how constructive and healthy a post's content is.",
   },
   repeated_author: {
-    label: "Repeated author penalty",
+    label: "Same person again",
     type: "penalty",
     description:
-      "Controls how strongly posts from recently repeated authors are moved down. 0 turns this penalty off; 1 applies its maximum strength.",
+      "How often you see posts from the same person close together. Higher values spread them further apart; 0 turns this off.",
   },
   repeated_topic: {
-    label: "Repeated topic penalty",
+    label: "Same topic again",
     type: "penalty",
     description:
-      "Controls how strongly posts similar to topics already selected are moved down. 0 turns this penalty off; 1 applies its maximum strength.",
+      "How often you see posts on the same topic close together. Higher values spread them further apart; 0 turns this off.",
   },
   features_in_progress: {
     label: "Features in progress (visible to team only)",

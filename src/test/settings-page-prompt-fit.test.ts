@@ -141,6 +141,19 @@ async function settle(page: HTMLElementTagNameMap["settings-page"]) {
   }
 }
 
+async function clickAndSettle(page: HTMLElementTagNameMap["settings-page"], selector: string) {
+  const button = page.shadowRoot?.querySelector<HTMLButtonElement>(selector);
+  if (!button) throw new Error(`Expected ${selector}`);
+  button.click();
+  await settle(page);
+}
+
+function promptInput(page: HTMLElementTagNameMap["settings-page"]) {
+  const input = page.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
+  if (!input) throw new Error("Expected input");
+  return input;
+}
+
 const promptShare = {
   sourceWeights: {
     following: 0.24,
@@ -323,17 +336,18 @@ describe("SettingsPage prompt fit with the real stores", () => {
       page.shadowRoot?.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)?.click();
       await settle(page);
       expect(root.preferencesStore.llmPrompt?.prompt).toBe("saved prompt");
-      expect(input.value).toBe("unsent draft");
+      expect(promptInput(page).value).toBe("unsent draft");
     };
     await click("Undo last settings change");
     expect(root.preferencesStore.valuesFor("your-feed").sourceWeights.llm).toBe(0);
     await click("Redo last settings change");
     expect(root.preferencesStore.valuesFor("your-feed").sourceWeights.llm).toBe(0.2);
-    page.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.click();
-    await settle(page);
+    await clickAndSettle(page, ".variety-edit-btn");
+    await clickAndSettle(page, ".reset-link");
     expect(root.preferencesStore.valuesFor("your-feed").sourceWeights.llm).toBe(0);
     expect(root.preferencesStore.llmPrompt?.prompt).toBe("saved prompt");
-    expect(input.value).toBe("unsent draft");
+    await clickAndSettle(page, ".variety-back-btn");
+    expect(promptInput(page).value).toBe("unsent draft");
     await click("Undo last settings change");
     expect(root.preferencesStore.valuesFor("your-feed").sourceWeights.llm).toBe(0.2);
     await click("Redo last settings change");
@@ -367,9 +381,9 @@ describe("SettingsPage prompt fit with the real stores", () => {
     expect(page.shadowRoot?.querySelector<HTMLButtonElement>(".prompt-send-btn")?.disabled).toBe(
       true,
     );
-    expect(page.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.disabled).toBe(
-      true,
-    );
+    await clickAndSettle(page, ".variety-edit-btn");
+    expect(page.shadowRoot?.querySelector<HTMLButtonElement>(".reset-link")?.disabled).toBe(true);
+    await clickAndSettle(page, ".variety-back-btn");
     expect(
       page.shadowRoot?.querySelector<HTMLButtonElement>('[aria-label="Undo last settings change"]')
         ?.disabled,
@@ -377,7 +391,7 @@ describe("SettingsPage prompt fit with the real stores", () => {
     expect(page.shadowRoot?.querySelector(".active-prompt-text")?.textContent).toBe("saved prompt");
     finishRemoval();
     await settle(page);
-    expect(input.value).toBe("unsent replacement");
+    expect(promptInput(page).value).toBe("unsent replacement");
     expect(page.shadowRoot?.querySelector(".active-prompt")).toBeNull();
     expect(root.preferencesStore.llmPrompt).toBeNull();
     expect(root.preferencesStore.valuesFor("your-feed").sourceWeights.llm).toBe(0);

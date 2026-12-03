@@ -299,9 +299,11 @@ test("HTTP removal preserves the draft and survives leaving and reopening Settin
   await page.getByRole("button", { name: "Remove active prompt" }).click();
   await expect(page.getByRole("button", { name: "Remove active prompt" })).toHaveText("Removing…");
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Edit Variety & time window" }).click();
   await expect(
-    page.getByRole("button", { name: "Reset settings to defaults", exact: true }),
+    page.getByRole("button", { name: "Reset everything to defaults", exact: true }),
   ).toBeDisabled();
+  await page.getByRole("button", { name: "Back to settings from Variety & time window" }).click();
   release();
   await expect(page.locator(".active-prompt")).toHaveCount(0);
   await expect(input).toHaveValue("unsent draft");
