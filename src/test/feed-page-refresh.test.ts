@@ -230,6 +230,7 @@ describe("FeedPage pull to refresh", () => {
         mediaLabels: [],
         imageUrls: [],
         videoUrl: null,
+        videoThumbnailUrl: null,
         linkCard: null,
         generators: [],
         rankPosition: null,

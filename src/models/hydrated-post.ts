@@ -10,6 +10,7 @@ export interface HydratedPost {
   likeCount: number;
   imageUrls: string[];
   videoUrl: string | null;
+  videoThumbnailUrl: string | null;
   linkCard: {
     title: string;
     description: string;

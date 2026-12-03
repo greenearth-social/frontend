@@ -96,6 +96,7 @@ interface ApiFeedItemResponse {
   media: {
     image_urls: string[];
     video_url: string | null;
+    video_thumbnail_url?: string | null;
     link_card_url: string | null;
     link_card_title: string | null;
     link_card_description: string | null;
@@ -217,6 +218,7 @@ function mapFeedItem(item: ApiFeedItemResponse): ApiFeedItem {
       ? {
           imageUrls: item.media.image_urls,
           videoUrl: item.media.video_url,
+          videoThumbnailUrl: item.media.video_thumbnail_url ?? null,
           linkCardUrl: item.media.link_card_url,
           linkCardTitle: item.media.link_card_title,
           linkCardDescription: item.media.link_card_description,

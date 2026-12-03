@@ -34,6 +34,7 @@ export interface ApiAuthorView {
 export interface ApiMediaView {
   imageUrls: string[];
   videoUrl: string | null;
+  videoThumbnailUrl: string | null;
   linkCardUrl: string | null;
   linkCardTitle: string | null;
   linkCardDescription: string | null;
@@ -103,7 +104,9 @@ export interface FeedItemView {
   mediaLabels: string[];
   imageUrls: string[];
   videoUrl: string | null;
+  videoThumbnailUrl: string | null;
   linkCard: {
+    url: string;
     title: string;
     description: string;
     imageUrl: string;
@@ -144,11 +147,14 @@ export function transformFeedItems(apiItems: ApiFeedItem[] | null | undefined): 
     mediaLabels: item.media?.labels ?? [],
     imageUrls: item.media?.imageUrls ?? [],
     videoUrl: item.media?.videoUrl ?? null,
+    videoThumbnailUrl: item.media?.videoThumbnailUrl ?? null,
     linkCard: item.media?.linkCardUrl
       ? {
+          url: item.media.linkCardUrl,
           title: item.media.linkCardTitle ?? "",
           description: item.media.linkCardDescription ?? "",
-          imageUrl: "",
+          // The api sends a link card's thumbnail as the post's only image.
+          imageUrl: item.media.imageUrls[0] ?? "",
         }
       : null,
     generators: item.generators,

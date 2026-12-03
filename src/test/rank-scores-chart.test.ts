@@ -19,6 +19,7 @@ function item(): FeedItemView {
     mediaLabels: [],
     imageUrls: [],
     videoUrl: null,
+    videoThumbnailUrl: null,
     linkCard: null,
     generators: [{ name: "followed_users", score: 1 }],
     rankPosition: 1,

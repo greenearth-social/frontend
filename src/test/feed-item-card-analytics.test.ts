@@ -76,7 +76,7 @@ describe("FeedItemCard", () => {
       createdAt: "2026-08-02T12:00:00Z",
       imageUrls: ["one.jpg", "two.jpg"],
       videoUrl: "video.mp4",
-      linkCard: { title: "Example", description: "", imageUrl: "" },
+      linkCard: { url: "https://example.com", title: "Example", description: "", imageUrl: "" },
       mediaLabels: ["image", "1 image", "2 images", "video", "link", "2 videos", "3 links"],
     };
     document.body.appendChild(element);

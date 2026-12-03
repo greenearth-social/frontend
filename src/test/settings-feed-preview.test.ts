@@ -23,6 +23,7 @@ function item(atUri: string): FeedItemView {
     mediaLabels: [],
     imageUrls: [],
     videoUrl: null,
+    videoThumbnailUrl: null,
     linkCard: null,
     generators: [{ name: "two_tower", score: 1 }],
     rankPosition: null,
@@ -80,36 +81,212 @@ describe("settings feed content badges", () => {
     mediaItem.mediaLabels = ["image", "image", "video", "link"];
     mediaItem.imageUrls = ["one.jpg", "two.jpg"];
     mediaItem.videoUrl = "video.mp4";
-    mediaItem.linkCard = { title: "Link", description: "", imageUrl: "" };
+    mediaItem.linkCard = {
+      url: "https://example.com",
+      title: "Link",
+      description: "",
+      imageUrl: "",
+    };
 
     expect(countedMediaLabels(mediaItem)).toEqual(["2 images", "1 video", "1 link"]);
     expect(countedMediaLabels(item("text"))).toEqual([]);
   });
 
-  it("renders the candidate before movement and content pills below post text", async () => {
+  it("keeps the source pill and shows no media label pills", async () => {
     const mediaItem = item("media-card");
     mediaItem.mediaLabels = ["image"];
     mediaItem.imageUrls = ["one.jpg"];
-    const element = document.createElement("settings-feed-preview");
-    element.items = [mediaItem];
-    document.body.appendChild(element);
-    await element.updateComplete;
+    const element = await render(mediaItem);
 
-    const metadata = element.shadowRoot?.querySelector(".metadata");
-    const candidate = metadata?.querySelector(".candidate-pill");
-    const movement = metadata?.querySelector(".movement");
-    expect(candidate?.textContent).toBe("Author/Topic");
-    expect(candidate?.nextElementSibling).toBe(movement);
-    expect(element.shadowRoot?.querySelector(".content-pill")?.textContent).toBe("1 image");
-    const snippet = element.shadowRoot?.querySelector(".snippet");
-    expect(snippet?.nextElementSibling?.classList.contains("content-row")).toBe(true);
+    expect(element.shadowRoot?.querySelector(".metadata .candidate-pill")?.textContent).toBe(
+      "Author/Topic",
+    );
+    expect(element.shadowRoot?.querySelector(".content-pill, .content-row")).toBeNull();
+    expect(element.shadowRoot?.textContent).not.toContain("1 image");
     expect(SettingsFeedPreview.styles.cssText).toContain(
       "border: 1px solid var(--color-bluesky-pill-border)",
     );
     expect(SettingsFeedPreview.styles.cssText).toContain("background: var(--color-bluesky-pill)");
     expect(SettingsFeedPreview.styles.cssText).not.toContain("--source-border");
     expect(SettingsFeedPreview.styles.cssText).not.toContain("--source-color");
-    expect(SettingsFeedPreview.styles.cssText).toContain("max-height: 8rem");
+    expect(SettingsFeedPreview.styles.cssText).not.toContain("max-height: 8rem");
+    element.remove();
+  });
+});
+
+async function render(
+  ...items: FeedItemView[]
+): Promise<HTMLElementTagNameMap["settings-feed-preview"]> {
+  const element = document.createElement("settings-feed-preview");
+  element.items = items;
+  document.body.appendChild(element);
+  await element.updateComplete;
+  return element;
+}
+
+describe("settings feed post card", () => {
+  it("shows the avatar, name, handle and post age", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-08-02T16:00:00Z"));
+    const post = item("post");
+    post.avatarUrl = "avatar.jpg";
+    post.createdAt = "2026-08-02T12:00:00Z";
+
+    try {
+      const element = await render(post);
+      const root = element.shadowRoot;
+
+      expect(root?.querySelector("img.avatar")?.getAttribute("src")).toBe("avatar.jpg");
+      expect(root?.querySelector(".author")?.textContent).toBe("Author");
+      expect(root?.querySelector(".handle")?.textContent).toBe("@author.test");
+      expect(root?.querySelector(".post-time")?.textContent).toBe("4h");
+      expect(root?.querySelector(".post-time")?.getAttribute("datetime")).toBe(post.createdAt);
+      element.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows an initial when there is no avatar, skipping a handle's at sign", async () => {
+    const post = item("post");
+    post.displayName = "";
+    const element = await render(post);
+
+    expect(element.shadowRoot?.querySelector("img.avatar")).toBeNull();
+    expect(element.shadowRoot?.querySelector(".avatar-placeholder")?.textContent).toBe("A");
+    expect(element.shadowRoot?.querySelector(".author")?.textContent).toBe("@author.test");
+    element.remove();
+  });
+
+  it("shows the full post text", async () => {
+    const post = item("post");
+    post.content = `First line\n\n${"A long sentence that used to be cut off. ".repeat(20)}End.`;
+    const element = await render(post);
+
+    expect(element.shadowRoot?.querySelector(".post-text")?.textContent).toBe(post.content);
+    element.remove();
+  });
+
+  it("shows images without nesting links in the card link, with a fallback", async () => {
+    const post = item("post");
+    post.postUrl = "https://bsky.app/profile/did:plc:author/post/post-1";
+    post.imageUrls = ["one.jpg", "two.jpg"];
+    const element = await render(post);
+    const root = element.shadowRoot;
+
+    expect(root?.querySelectorAll("a.card .post-image")).toHaveLength(2);
+    expect(root?.querySelector("a.card a")).toBeNull();
+
+    root?.querySelector(".post-image")?.dispatchEvent(new Event("error"));
+    await element.updateComplete;
+
+    expect(root?.querySelector(".image-unavailable")?.textContent).toContain("Image unavailable");
+    expect(root?.querySelectorAll(".post-image")).toHaveLength(1);
+    element.remove();
+  });
+
+  it("shows a link card with image, title and site instead of a gallery", async () => {
+    const post = item("post");
+    post.imageUrls = ["card.jpg"];
+    post.linkCard = {
+      url: "https://www.example.com/article",
+      title: "Article title",
+      description: "About",
+      imageUrl: "card.jpg",
+    };
+    const element = await render(post);
+    const root = element.shadowRoot;
+
+    expect(root?.querySelector(".media-gallery")).toBeNull();
+    expect(root?.querySelector(".link-image img")?.getAttribute("src")).toBe("card.jpg");
+    expect(root?.querySelector(".link-title")?.textContent).toBe("Article title");
+    expect(root?.querySelector(".link-site")?.textContent).toBe("example.com");
+
+    root?.querySelector(".link-image img")?.dispatchEvent(new Event("error"));
+    await element.updateComplete;
+
+    expect(root?.querySelector(".link-image")?.textContent).toContain("Image unavailable");
+    element.remove();
+  });
+
+  it("leaves the image out of a link card without one and names the site as title", async () => {
+    const post = item("post");
+    post.linkCard = { url: "https://example.com/a", title: "", description: "", imageUrl: "" };
+    const element = await render(post);
+
+    expect(element.shadowRoot?.querySelector(".link-image")).toBeNull();
+    expect(element.shadowRoot?.querySelector(".link-title")?.textContent).toBe("example.com");
+    expect(element.shadowRoot?.querySelector(".link-site")).toBeNull();
+    element.remove();
+  });
+
+  it("shows a video's thumbnail under the Watch on Bluesky label, with no player", async () => {
+    const post = item("post");
+    post.videoUrl = "video.m3u8";
+    post.videoThumbnailUrl = "thumbnail.jpg";
+    const element = await render(post);
+    const root = element.shadowRoot;
+
+    expect(root?.querySelector(".video-thumbnail")?.getAttribute("src")).toBe("thumbnail.jpg");
+    expect(root?.querySelector(".video-label")?.textContent).toBe("Watch on Bluesky");
+    expect(root?.querySelector("video, iframe, button, .video-box wa-icon")).toBeNull();
+
+    root?.querySelector(".video-thumbnail")?.dispatchEvent(new Event("error"));
+    await element.updateComplete;
+
+    expect(root?.querySelector(".video-thumbnail")).toBeNull();
+    expect(root?.querySelector(".video-label")?.textContent).toBe("Watch on Bluesky");
+    element.remove();
+  });
+
+  it("shows a plain labelled box for a video without a thumbnail", async () => {
+    const post = item("post");
+    post.videoUrl = "video.m3u8";
+    const element = await render(post);
+    const root = element.shadowRoot;
+
+    expect(root?.querySelector(".video-box img")).toBeNull();
+    expect(root?.querySelector(".video-label")?.textContent).toBe("Watch on Bluesky");
+    expect(root?.querySelector("video, iframe, button, .video-box wa-icon")).toBeNull();
+    element.remove();
+  });
+
+  it("puts the counts and the movement badge in one row", async () => {
+    const post = item("post");
+    post.replyCount = 1;
+    post.repostCount = 12;
+    post.likeCount = 1234;
+    const element = await render(post);
+    const row = element.shadowRoot?.querySelector(".engagement");
+
+    expect(
+      [...(row?.querySelectorAll(".count") ?? [])].map((count) => [
+        count.getAttribute("aria-label"),
+        count.textContent.trim(),
+      ]),
+    ).toEqual([
+      ["1 reply", "1"],
+      ["12 reposts", "12"],
+      ["1234 likes", "1.2K"],
+    ]);
+    expect(row?.lastElementChild?.classList).toContain("movement");
+    element.remove();
+  });
+
+  it("keeps the fallback text for partial posts and shows no post details", async () => {
+    const post = item("partial");
+    post.isPartial = true;
+    post.imageUrls = ["one.jpg"];
+    const element = await render(post);
+    const root = element.shadowRoot;
+
+    expect(root?.querySelector(".author")?.textContent).toBe("Post details unavailable");
+    expect(root?.querySelector(".post-text")?.textContent).toBe(
+      "Ranked by MySky. Full post details are temporarily unavailable.",
+    );
+    expect(root?.querySelector(".avatar, .avatar-placeholder, .handle")).toBeNull();
+    expect(root?.querySelector(".media-gallery, .count")).toBeNull();
+    expect(root?.querySelector(".engagement .movement")).not.toBeNull();
     element.remove();
   });
 });

@@ -31,6 +31,16 @@ async function setSourcePercentage(page: Page, label: string, value: string): Pr
     }, value);
 }
 
+/** Serves the mock posts' remote images locally. Call before opening a page. */
+async function stubPostImages(page: Page): Promise<void> {
+  await page.route("https://picsum.photos/**", async (route) => {
+    await route.fulfill({
+      contentType: "image/svg+xml",
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><rect width="640" height="360" fill="#bde6f4"/></svg>`,
+    });
+  });
+}
+
 async function publishNewServedSlate(page: Page, requestId: string): Promise<void> {
   await page.evaluate(async (nextRequestId) => {
     const modulePath = "/src/main.ts";
@@ -141,26 +151,11 @@ test("desktop keeps posts visible at 1280px with the divider chevron", async ({ 
   const candidate = previewCard.locator(".metadata .candidate-pill");
   await expect(candidate).toBeVisible();
   await expect(candidate).toHaveText(/\S+/);
-  await expect(candidate.locator("xpath=following-sibling::*[1]")).toHaveClass(/movement/);
-  const contentCard = settings
-    .locator("settings-feed-preview .card")
-    .filter({ has: page.locator(".content-pill") })
-    .first();
-  const contentPill = contentCard.locator(".snippet + .content-row .content-pill").first();
-  await expect(contentPill).toBeVisible();
-  const pillGeometry = await contentPill.evaluate((pill) => {
-    const style = getComputedStyle(pill);
-    const row = pill.parentElement?.getBoundingClientRect();
-    const box = pill.getBoundingClientRect();
-    return {
-      borderTopWidth: style.borderTopWidth,
-      borderBottomWidth: style.borderBottomWidth,
-      pillHeight: box.height,
-      rowHeight: row?.height ?? 0,
-    };
-  });
-  expect(pillGeometry).toMatchObject({ borderTopWidth: "1px", borderBottomWidth: "1px" });
-  expect(pillGeometry.rowHeight).toBeGreaterThanOrEqual(pillGeometry.pillHeight);
+  await expect(candidate).toHaveCSS("border-top-width", "1px");
+  await expect(candidate).toHaveCSS("border-bottom-width", "1px");
+  await expect(previewCard.locator(".engagement .count")).toHaveCount(3);
+  await expect(previewCard.locator(".engagement .movement")).toBeVisible();
+  await expect(settings.locator("settings-feed-preview .content-pill")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Save|Discard/ })).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: /Review|Save your settings/ })).toHaveCount(0);
 
@@ -175,6 +170,76 @@ test("desktop keeps posts visible at 1280px with the divider chevron", async ({ 
     }),
   ).toEqual({ controls: "auto", feed: "auto" });
 });
+
+test("preview cards show images, both video variants, a link card and counts", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await stubPostImages(page);
+  await openSettings(page);
+  const feed = page.locator("settings-page settings-feed-preview");
+  const card = (rkey: string) => feed.locator(`.card[data-uri$="/${rkey}"]`);
+
+  await expect(card("post1").locator(".avatar-placeholder")).toHaveText("A");
+  await expect(card("post1").locator(".handle")).toHaveText("@alice.bsky.social");
+  await expect(card("post1").locator(".post-image")).toHaveCount(2);
+  await expect(card("post1").locator(".engagement .count")).toHaveText(["5", "12", "47"]);
+
+  await expect(card("post4").locator(".video-thumbnail")).toHaveCount(1);
+  await expect(card("post3").locator(".video-box img")).toHaveCount(0);
+  for (const rkey of ["post3", "post4"]) {
+    await expect(card(rkey).locator(".video-label")).toHaveText("Watch on Bluesky");
+    const box = await card(rkey).locator(".video-box").boundingBox();
+    if (!box) throw new Error("Expected a video box");
+    expect(box.width / box.height).toBeCloseTo(16 / 9, 1);
+  }
+  await expect(feed.locator("video, .video-box button, .video-box wa-icon")).toHaveCount(0);
+
+  await expect(card("post2").locator(".link-image img")).toHaveCount(1);
+  await expect(card("post2").locator(".link-title")).toHaveText("Algorithmic Transparency Report");
+  await expect(card("post2").locator(".link-site")).toHaveText("example.com");
+  await expect(card("post2").locator(".media-gallery")).toHaveCount(0);
+});
+
+for (const width of [1280, 320]) {
+  test(`a new preview of tall cards returns to the top and settles at ${String(width)}px`, async ({
+    page,
+  }) => {
+    const isMobile = width < 1024;
+    await page.setViewportSize({ width, height: 640 });
+    await stubPostImages(page);
+    await openSettings(page);
+    const settings = page.locator("settings-page");
+    const preview = settings.locator(isMobile ? ".mobile-preview-btn" : "#update-preview");
+    const status = settings.locator(".mobile-preview-status");
+    const feed = settings.locator("settings-feed-preview .feed");
+    const scroller = settings.locator(".feed-scroll");
+
+    await releaseFreshness(page, "2");
+    await preview.click();
+    await expect(status).toHaveText("New Feed", { timeout: 12_000 });
+    await expect(feed).toHaveClass(/idle/, { timeout: 12_000 });
+    await scroller.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    expect(await scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    if (isMobile) await settings.getByRole("button", { name: "Back to settings" }).click();
+
+    await releaseFreshness(page, "5");
+    await expect(preview).toBeEnabled();
+    await preview.click();
+    await expect(status).toHaveText("New Feed", { timeout: 12_000 });
+    await expect(feed).toHaveClass(/idle/, { timeout: 12_000 });
+    await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
+    expect(await scroller.evaluate((element) => element.scrollTop)).toBe(0);
+
+    const overflowing = await settings
+      .locator("settings-feed-preview .card")
+      .evaluateAll((cards) => cards.filter((card) => card.scrollWidth > card.clientWidth).length);
+    expect(overflowing).toBe(0);
+    expect(
+      await scroller.evaluate((element) => element.scrollWidth - element.clientWidth),
+    ).toBeLessThanOrEqual(0);
+  });
+}
 
 test("100% Liked by Following reaches Preview and preserves ranked fallback cards", async ({
   page,
