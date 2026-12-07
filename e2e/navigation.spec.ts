@@ -271,8 +271,8 @@ test.describe("feed-scoped navigation", () => {
     await expect(politicsSlider).toHaveAttribute("max", "2");
     await expect(politicsSlider).toHaveAttribute("step", "0.5");
     await expect(politicsSlider).toHaveValue("0.5");
-    await expect(politicsSlider).toHaveAttribute("aria-valuetext", "0.5 · Less Politics");
-    await expect(politics.getByText("0.5 · Less Politics", { exact: true })).toBeVisible();
+    await expect(politicsSlider).toHaveAttribute("aria-valuetext", "Less politics");
+    await expect(politics.getByText("Less politics", { exact: true })).toBeVisible();
     await expect(politics.getByText("Coming Soon")).toHaveCount(0);
     expect(
       await politics.evaluate((element) => ({
@@ -325,12 +325,12 @@ test.describe("feed-scoped navigation", () => {
       await politics.focus();
       await politics.press("ArrowRight");
       await expect(politics).toHaveValue("1");
-      await expect(politics).toHaveAttribute("aria-valuetext", "1.0 · Neutral");
+      await expect(politics).toHaveAttribute("aria-valuetext", "No change");
       await politics.press("ArrowRight");
       await expect(politics).toHaveValue("1.5");
-      await expect(politics).toHaveAttribute("aria-valuetext", "1.5 · More Politics");
+      await expect(politics).toHaveAttribute("aria-valuetext", "More politics");
       await expect(
-        settings.locator(".politics-card").getByText("1.5 · More Politics", { exact: true }),
+        settings.locator(".politics-card").getByText("More politics", { exact: true }),
       ).toBeVisible();
       await expect
         .poll(() => page.evaluate(() => Reflect.get(window, "__politicsSaved") as unknown))
@@ -409,17 +409,17 @@ test.describe("feed-scoped navigation", () => {
       await politics.focus();
       await politics.press("Home");
       await expect(politics).toHaveValue("0");
-      await expect(politics).toHaveAttribute("aria-valuetext", "0 · Min Politics");
+      await expect(politics).toHaveAttribute("aria-valuetext", "Far less politics");
       await expect(
-        settings.locator(".politics-card").getByText("0 · Min Politics", { exact: true }),
+        settings.locator(".politics-card").getByText("Far less politics", { exact: true }),
       ).toBeVisible();
       await expectReset("enabled");
       await politics.focus();
       await politics.press("End");
       await expect(politics).toHaveValue("2");
-      await expect(politics).toHaveAttribute("aria-valuetext", "2.0 · Max Politics");
+      await expect(politics).toHaveAttribute("aria-valuetext", "Far more politics");
       await expect(
-        settings.locator(".politics-card").getByText("2.0 · Max Politics", { exact: true }),
+        settings.locator(".politics-card").getByText("Far more politics", { exact: true }),
       ).toBeVisible();
       await undo.click();
       await expect(politics).toHaveValue("0");
@@ -431,9 +431,9 @@ test.describe("feed-scoped navigation", () => {
       await expect(reset).toBeDisabled();
       await back.click();
       await expect(politics).toHaveValue("0.5");
-      await expect(politics).toHaveAttribute("aria-valuetext", "0.5 · Less Politics");
+      await expect(politics).toHaveAttribute("aria-valuetext", "Less politics");
       await expect(
-        settings.locator(".politics-card").getByText("0.5 · Less Politics", { exact: true }),
+        settings.locator(".politics-card").getByText("Less politics", { exact: true }),
       ).toBeVisible();
       await undo.click();
       await expect(politics).toHaveValue("2");
@@ -468,13 +468,11 @@ test.describe("feed-scoped navigation", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    const purposeBalance = page.getByRole("slider", {
-      name: "Engaging to constructive balance",
-    });
-    await expect(purposeBalance).toHaveAttribute("min", "0");
-    await expect(purposeBalance).toHaveAttribute("max", "1");
-    await expect(purposeBalance).toHaveAttribute("step", "0.01");
-    await purposeBalance.evaluate((input) => {
+    const tone = page.getByRole("slider", { name: "Tone", exact: true });
+    await expect(tone).toHaveAttribute("min", "0");
+    await expect(tone).toHaveAttribute("max", "1");
+    await expect(tone).toHaveAttribute("step", "0.01");
+    await tone.evaluate((input) => {
       if (!(input instanceof HTMLInputElement)) throw new Error("Expected a range input");
       input.value = "0.75";
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -487,11 +485,8 @@ test.describe("feed-scoped navigation", () => {
     await expect(reset).toBeDisabled();
     await page.getByRole("button", { name: "Back to settings from Variety & time window" }).click();
 
-    await expect(purposeBalance).toHaveValue("0.5");
-    await expect(purposeBalance).toHaveAttribute(
-      "aria-valuetext",
-      "50% engaging, 50% constructive",
-    );
+    await expect(tone).toHaveValue("0.5");
+    await expect(tone).toHaveAttribute("aria-valuetext", "A mix");
     await expect(following).toHaveValue("0.3");
     await expect(
       page.getByRole("slider", {
@@ -513,7 +508,8 @@ test.describe("feed-scoped navigation", () => {
     await expect(page.getByRole("slider", { name: "Source rank" })).toHaveCount(0);
 
     for (const label of ["Following", "Liked by Following", "Liked Authors/Topics", "Popular"]) {
-      const title = settings.getByRole("button", {
+      // A `has` locator must start from the page, not from settings-page.
+      const title = page.getByRole("button", {
         name: `Learn more about ${label}`,
         exact: true,
       });
@@ -627,55 +623,11 @@ test.describe("feed-scoped navigation", () => {
     });
     expect(sliderGeometry).toEqual({ shellHeight: 32, thumbWidth: 24, inputHeight: 44 });
 
-    const purposeBalance = settings.getByRole("slider", {
-      name: "Engaging to constructive balance",
-    });
-    await expect(purposeBalance).toBeVisible();
-    await expect(purposeBalance).toHaveAttribute("step", "0.01");
-    await expect(purposeBalance).toHaveAttribute(
-      "aria-valuetext",
-      "50% engaging, 50% constructive",
-    );
-    const balanceCard = settings.locator(".purpose-balance-card");
-    await expect(balanceCard.locator(".purpose-balance-value")).toHaveText("50% vs 50%");
-    const balanceGeometry = await balanceCard.evaluate((card) => {
-      const box = card.getBoundingClientRect();
-      const value = card
-        .querySelector<HTMLElement>(".purpose-balance-value")
-        ?.getBoundingClientRect();
-      const slider = card.querySelector<HTMLElement>("icon-range-slider")?.getBoundingClientRect();
-      const endpoints = Array.from(card.querySelectorAll<HTMLElement>(".purpose-endpoint")).map(
-        (endpoint) => endpoint.getBoundingClientRect(),
-      );
-      const constructive = card
-        .querySelector<HTMLElement>(".purpose-endpoint-constructive .component-title")
-        ?.getBoundingClientRect();
-      return {
-        cardLeft: box.left,
-        cardRight: box.right,
-        valueBottom: value?.bottom ?? 0,
-        sliderTop: slider?.top ?? 0,
-        sliderBottom: slider?.bottom ?? 0,
-        endpointTops: endpoints.map((endpoint) => endpoint.top),
-        endpointLefts: endpoints.map((endpoint) => endpoint.left),
-        endpointRights: endpoints.map((endpoint) => endpoint.right),
-        constructiveRight: constructive?.right ?? 0,
-        rightEndpointRight: endpoints[1]?.right ?? 0,
-      };
-    });
-    expect(balanceGeometry.valueBottom).toBeLessThanOrEqual(balanceGeometry.sliderTop);
-    expect(balanceGeometry.endpointTops.every((top) => top >= balanceGeometry.sliderBottom)).toBe(
-      true,
-    );
-    expect(balanceGeometry.endpointLefts.every((left) => left >= balanceGeometry.cardLeft)).toBe(
-      true,
-    );
-    expect(
-      balanceGeometry.endpointRights.every((right) => right <= balanceGeometry.cardRight),
-    ).toBe(true);
-    expect(
-      Math.abs(balanceGeometry.constructiveRight - balanceGeometry.rightEndpointRight),
-    ).toBeLessThan(1);
+    const tone = settings.getByRole("slider", { name: "Tone", exact: true });
+    await expect(tone).toBeVisible();
+    await expect(tone).toHaveAttribute("step", "0.01");
+    await expect(tone).toHaveAttribute("aria-valuetext", "A mix");
+    await expect(settings.locator(".tone-card .control-value")).toHaveText("A mix");
 
     const overflow = await settings.evaluate((element) => ({
       clientWidth: element.clientWidth,

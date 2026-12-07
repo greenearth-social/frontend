@@ -620,56 +620,9 @@ export const settingsPageStyles = css`
     text-align: center;
   }
 
-  .purpose-balance-card {
+  .tone-card {
     grid-column: 1 / -1;
-    display: grid;
-    gap: 0.2rem;
     min-width: 0;
-    padding: 0.75rem 1rem 0.65rem;
-  }
-
-  .purpose-balance-value {
-    min-height: 1.2rem;
-    color: var(--color-text-link);
-    font-family: var(--font-display);
-    font-size: 0.9375rem;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    line-height: 1.2;
-    text-align: center;
-  }
-
-  .purpose-balance-endpoints {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.5rem;
-    min-width: 0;
-  }
-
-  .purpose-endpoint {
-    display: flex;
-    min-width: 0;
-    align-items: flex-start;
-  }
-
-  .purpose-endpoint-constructive {
-    justify-content: flex-end;
-    text-align: right;
-  }
-
-  .purpose-endpoint .component-title {
-    width: auto;
-    max-width: 100%;
-    min-height: 26px;
-    margin: 0;
-    padding: 0.05rem 0.25rem;
-    gap: 0.25rem;
-    font-family: var(--font-display);
-    font-size: 0.8125rem;
-  }
-
-  .purpose-balance-card icon-range-slider {
-    width: 100%;
   }
 
   .control-label-row {
@@ -682,7 +635,13 @@ export const settingsPageStyles = css`
     padding-inline: 3px;
   }
 
+  /* The name takes the width it needs; a long value wraps in what is left. */
+  .control-label-row > .component-title {
+    flex: 0 1 auto;
+  }
+
   .control-value {
+    flex: 1 1 0;
     min-width: 0;
     color: var(--color-text-link);
     font-size: 0.875rem;
@@ -1648,29 +1607,6 @@ export const settingsPageStyles = css`
 
     .source-slider-card {
       padding-inline: 0.25rem;
-    }
-
-    .purpose-balance-card {
-      padding-inline: 0.5rem;
-    }
-  }
-
-  @media (max-width: 375px) {
-    .purpose-balance-card {
-      gap: 0.25rem;
-      padding: 0.625rem 0.375rem 0.5rem;
-    }
-
-    .purpose-balance-endpoints {
-      gap: 0.25rem;
-    }
-
-    .purpose-endpoint .component-title {
-      font-size: 0.75rem;
-    }
-
-    .purpose-balance-value {
-      font-size: 0.8125rem;
     }
   }
 

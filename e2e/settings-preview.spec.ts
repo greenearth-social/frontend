@@ -1096,8 +1096,10 @@ for (const width of [1280, 320]) {
     await expect(preview).toBeDisabled();
 
     await samePerson.focus();
-    await samePerson.press("ArrowLeft");
-    await expect(samePerson).toHaveValue("0.6");
+    // Right means "more often", so the slider runs opposite to the saved value.
+    await samePerson.press("ArrowRight");
+    await expect(samePerson).toHaveValue("0.4");
+    await expect(samePerson).toHaveAttribute("aria-valuetext", "Sometimes");
     await expect(preview).toBeEnabled();
     expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
 
@@ -1106,16 +1108,16 @@ for (const width of [1280, 320]) {
     await expect(edit).toBeFocused();
 
     await page.keyboard.press("Enter");
-    await expect(samePerson).toHaveValue("0.6");
+    await expect(samePerson).toHaveValue("0.4");
     await reset.focus();
     await page.keyboard.press("Enter");
-    await expect(samePerson).toHaveValue("0.7");
+    await expect(samePerson).toHaveValue("0.3");
+    await expect(samePerson).toHaveAttribute("aria-valuetext", "Rarely");
     await expect(reset).toBeDisabled();
     await expect(back).toBeVisible();
   });
 }
 
-// The Engaging/Constructive slider has no label row until it becomes Tone.
 for (const width of [320, 960, 1600]) {
   test(`slider names and values share one line at ${String(width)}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 });
@@ -1162,12 +1164,55 @@ for (const width of [320, 960, 1600]) {
       "Liked by Following",
       "Liked Authors/Topics",
       "Popular",
+      "Tone",
       "Politics",
+      "Prompt",
     ]);
     await openVarietyView(page);
     await expectLabelRows(["Show posts from", "Same person again", "Same topic again"]);
   });
 }
+
+test("a long value wraps beside its name at 320px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await openSettings(page);
+  await openVarietyView(page);
+  const settings = page.locator("settings-page");
+
+  for (const label of ["Same person again", "Same topic again"]) {
+    const slider = page.getByRole("slider", { name: label });
+    await slider.focus();
+    await slider.press("End");
+    await expect(slider).toHaveAttribute("aria-valuetext", "As often as they post");
+
+    const row = settings.locator(".control-label-row").filter({
+      has: page.getByRole("button", { name: `Learn more about ${label}`, exact: true }),
+    });
+    await expect(row.locator(".control-value")).toHaveText("As often as they post");
+    const lines = await row.evaluate((element) => {
+      const lineCount = (selector: string): number => {
+        const target = element.querySelector(selector);
+        if (!target) throw new Error(`Expected ${selector}`);
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size;
+      };
+      return { name: lineCount(".component-title-text"), value: lineCount(".control-value") };
+    });
+    expect(lines.name).toBe(1);
+    expect(lines.value).toBeGreaterThan(1);
+  }
+
+  const overflow = await settings
+    .locator(".controls-column")
+    .evaluate((column) =>
+      Math.max(
+        column.scrollWidth - column.clientWidth,
+        document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+    );
+  expect(overflow).toBeLessThanOrEqual(0);
+});
 
 test("navigation leaves Settings immediately without an unsaved-change dialog", async ({
   page,

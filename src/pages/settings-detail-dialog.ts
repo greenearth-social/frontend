@@ -1,8 +1,13 @@
 import { html, type TemplateResult } from "lit";
 import type { AlgorithmId } from "../constants/algorithms";
-import { FRESHNESS_PRESETS } from "../constants/preferences";
 import type { SourceWeights } from "../services/types";
-import { formatPolitics, formatWeight, SETTINGS_NODES } from "./settings-page-config";
+import {
+  formatFreshness,
+  formatPolitics,
+  formatTone,
+  formatWeight,
+  SETTINGS_NODES,
+} from "./settings-page-config";
 
 interface SettingsDetailDialogOptions {
   nodeId: string | null;
@@ -32,7 +37,7 @@ function metrics(values: Array<[string, string]>): TemplateResult {
 function popupValues(options: SettingsDetailDialogOptions): TemplateResult {
   const { nodeId, weights, purpose, politics, freshness, selectedAlgorithm } = options;
   if (nodeId === "time_window") {
-    return metrics([["Current", FRESHNESS_PRESETS[freshness]?.label ?? "7d"]]);
+    return metrics([["Current", formatFreshness(freshness)]]);
   }
   if (nodeId === "llm") return metrics([["Weight", formatWeight(weights.llm)]]);
   if (nodeId === "following") {
@@ -47,12 +52,7 @@ function popupValues(options: SettingsDetailDialogOptions): TemplateResult {
     return metrics([["Weight", formatWeight(weights.authorsTopics)]]);
   }
   if (nodeId === "popular") return metrics([["Weight", formatWeight(weights.popular)]]);
-  if (nodeId === "predict_like") {
-    return metrics([["Weight", `${String(Math.round((1 - purpose) * 100))}%`]]);
-  }
-  if (nodeId === "constructiveness") {
-    return metrics([["Weight", `${String(Math.round(purpose * 100))}%`]]);
-  }
+  if (nodeId === "tone") return metrics([["Current", formatTone(purpose)]]);
   if (nodeId === "politics") return metrics([["Current", formatPolitics(politics)]]);
   return html``;
 }
@@ -87,7 +87,7 @@ export function renderSettingsDetailDialog(options: SettingsDetailDialogOptions)
         </div>
         <p class="popup-description">${description}</p>
         ${
-          nodeId === "constructiveness"
+          nodeId === "tone"
             ? html`
                 <div class="popup-detail-row">
                   ${popupValues(options)}
