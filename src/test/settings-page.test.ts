@@ -113,6 +113,13 @@ function slider(element: HTMLElement, ariaLabel: string): IconRangeSlider {
   return found;
 }
 
+// The visible value in the label row above a slider.
+function labelValue(target: IconRangeSlider): HTMLElement {
+  const value = target.closest(".control-card, .politics-card")?.querySelector(".control-value");
+  if (!(value instanceof HTMLElement)) throw new Error(`${target.ariaLabel} has no label value`);
+  return value;
+}
+
 function resetLink(element: HTMLElement): HTMLButtonElement {
   const link = element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-link");
   if (!link) throw new Error("Reset link was not rendered");
@@ -272,11 +279,8 @@ describe("SettingsPage", () => {
     expect(politics?.step).toBe(0.5);
     expect(politics?.ariaLabel).toBe("Politics multiplier");
     expect(politics?.valueText).toBe("0.5 · Less Politics");
-    expect(politics?.showValue).toBe(true);
-    await politics?.updateComplete;
-    expect(politics?.shadowRoot?.querySelector(".value")?.textContent).toContain(
-      "0.5 · Less Politics",
-    );
+    if (!politics) throw new Error("Politics slider was not rendered");
+    expect(labelValue(politics).textContent).toBe("0.5 · Less Politics");
 
     const sliders = Array.from(
       element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
@@ -286,7 +290,13 @@ describe("SettingsPage", () => {
     expect(sources.every((slider) => slider.min === 0 && slider.max === 1)).toBe(true);
     // The Prompt source renders last, inside the Features in progress box.
     expect(sources.map((slider) => slider.valueText)).toEqual(["30%", "20%", "25%", "25%", "0%"]);
-    expect(sources.every((slider) => slider.showValue)).toBe(true);
+    expect(sources.map((slider) => labelValue(slider).textContent)).toEqual([
+      "30%",
+      "20%",
+      "25%",
+      "25%",
+      "0%",
+    ]);
     expect(element.shadowRoot?.querySelectorAll(".source-lock-btn")).toHaveLength(5);
     const sourceCards = element.shadowRoot?.querySelectorAll(".source-slider-card");
     expect(sourceCards).toHaveLength(5);
@@ -294,16 +304,21 @@ describe("SettingsPage", () => {
       expect(
         Array.from(card.children).some((child) => child.classList.contains("source-lock-btn")),
       ).toBe(true);
-      expect(
-        Array.from(card.children).some((child) => child.classList.contains("component-title")),
-      ).toBe(true);
+      const row = Array.from(card.children).find((child) =>
+        child.classList.contains("control-label-row"),
+      );
+      expect(Array.from(row?.children ?? [], (child) => child.className)).toEqual([
+        "component-title",
+        "control-value",
+      ]);
       expect(card.querySelector(".source-slider-main icon-range-slider")).not.toBeNull();
     }
 
     expect(sliders.find((slider) => slider.ariaLabel === "Show posts from")).toBeUndefined();
-    expect(sliders.every((slider) => slider.ticks === 5)).toBe(true);
     await Promise.all(sliders.map((slider) => slider.updateComplete));
     for (const slider of sliders) {
+      expect(slider.hasAttribute("ticks")).toBe(false);
+      expect(slider.shadowRoot?.querySelector(".tick, .value")).toBeNull();
       expect("icons" in slider).toBe(false);
       expect(slider.shadowRoot?.querySelector(".icon-thumb img")).toBeNull();
     }
@@ -322,7 +337,10 @@ describe("SettingsPage", () => {
     ).toBeNull();
 
     await openVarietyView(element);
-    expect(slider(element, "Show posts from").ticks).toBe(6);
+    const timeWindow = slider(element, "Show posts from");
+    await timeWindow.updateComplete;
+    expect(timeWindow.shadowRoot?.querySelector(".tick, .value")).toBeNull();
+    expect(labelValue(timeWindow).textContent).toBe("7d");
     expect(resetLink(element).disabled).toBe(true);
     expect(resetLink(element).textContent.trim()).toBe("Reset everything to defaults");
   });
@@ -482,7 +500,10 @@ describe("SettingsPage", () => {
     );
 
     await openVarietyView(element);
-    expect(slider(element, "Show posts from").ticks).toBe(6);
+    const timeWindow = slider(element, "Show posts from");
+    await timeWindow.updateComplete;
+    expect(timeWindow.shadowRoot?.querySelector(".tick, .value")).toBeNull();
+    expect(labelValue(timeWindow).textContent).toBe("7d");
     expect(element.shadowRoot?.querySelector(".section-variety")).toBeNull();
     expect(element.shadowRoot?.querySelectorAll("icon-range-slider")).toHaveLength(1);
   });
@@ -1078,10 +1099,11 @@ describe("SettingsPage", () => {
     expect(derivedFollowing?.min).toBe(0);
     expect(derivedFollowing?.max).toBe(1);
     expect(derivedFollowing?.value).toBe(0.4);
-    expect(derivedFollowing?.showValue).toBe(true);
     expect(derivedFollowing?.valueText).toBe("40%");
+    if (!derivedFollowing) throw new Error("Following slider was not rendered");
+    expect(labelValue(derivedFollowing).textContent).toBe("40%");
 
-    derivedFollowing?.dispatchEvent(
+    derivedFollowing.dispatchEvent(
       new CustomEvent("slider-change", {
         bubbles: true,
         composed: true,
@@ -1438,8 +1460,13 @@ describe("SettingsPage", () => {
       step: 0.01,
       value: 0.5,
       valueText: "50% engaging, 50% constructive",
-      showValue: false,
     });
+    await balance.updateComplete;
+    expect(balance.shadowRoot?.querySelector(".value")).toBeNull();
+    expect(
+      element.shadowRoot?.querySelector(".purpose-balance-value")?.getAttribute("aria-hidden"),
+    ).toBe("true");
+    expect(element.shadowRoot?.querySelector(".purpose-balance-card .control-value")).toBeNull();
     expect(balance.ariaLabel).toBe("Engaging to constructive balance");
     expect(
       element.shadowRoot?.querySelectorAll(".purpose-balance-card icon-range-slider"),
@@ -1458,7 +1485,7 @@ describe("SettingsPage", () => {
     ).not.toContain("%");
     expect(
       element.shadowRoot?.querySelector(
-        ".purpose-endpoint-constructive .question-icon + .component-title-text",
+        ".purpose-endpoint-constructive .info-icon + .component-title-text",
       )?.textContent,
     ).toBe("Constructive");
     expect(purposeSlider(element).valueText).toBe("37% engaging, 63% constructive");
@@ -2037,16 +2064,54 @@ describe("SettingsPage", () => {
     );
   });
 
-  it("uses question icons and removes the combined Ranking explanation button", async () => {
+  it("uses info icons and removes the combined Ranking explanation button", async () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
+    const icons = () =>
+      Array.from(element.shadowRoot?.querySelectorAll(".component-title .info-icon") ?? []);
 
-    expect(element.shadowRoot?.querySelectorAll(".component-title .question-icon").length).toBe(8);
+    expect(icons()).toHaveLength(8);
+    expect(icons().every((icon) => icon.textContent === "i")).toBe(true);
+    expect(icons().every((icon) => icon.getAttribute("aria-hidden") === "true")).toBe(true);
     expect(element.shadowRoot?.textContent).not.toContain("Engaging vs. Constructive");
     expect(element.shadowRoot?.querySelector(".master-label")).toBeNull();
     await openVarietyView(element);
-    expect(element.shadowRoot?.querySelectorAll(".component-title .question-icon").length).toBe(3);
+    expect(icons()).toHaveLength(3);
+  });
+
+  it("updates each label-row value while dragging and hides it from screen readers", async () => {
+    const element = await mountSettings();
+    const drag = async (label: string, value: number, shown: string): Promise<void> => {
+      const target = slider(element, label);
+      changeSlider(target, value, "slider-preview");
+      await element.updateComplete;
+      expect(labelValue(target).textContent).toBe(shown);
+      expect(labelValue(target).getAttribute("aria-hidden")).toBe("true");
+    };
+
+    await drag("Following amount", 0.5, "50%");
+    await drag("Politics multiplier", 1.5, "1.5 · More Politics");
+    await openVarietyView(element);
+    await drag("Show posts from", 2, "24h");
+    await drag("Same person again", 0.2, "0.2");
+    await drag("Same topic again", 0.9, "0.9");
+    expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+  });
+
+  it("dims the label-row value of a locked source", async () => {
+    const element = await mountSettings();
+    const card = slider(element, "Popular amount").closest(".source-slider-card");
+    // happy-dom does not evaluate :has(), so check its two halves.
+    expect(card?.querySelector("icon-range-slider[disabled]")).toBeNull();
+
+    await clickAndSettle(element, '[aria-label="Lock Popular weight"]');
+
+    expect(card?.querySelector("icon-range-slider[disabled]")).not.toBeNull();
+    expect(card?.querySelector(".control-value")).not.toBeNull();
+    expect(settingsPageStyles.cssText).toMatch(
+      /\.source-slider-card:has\(icon-range-slider\[disabled\]\) \.control-value\s*\{[^}]*opacity:\s*0\.42/,
+    );
   });
 
   it("opens Liked by Following details with its current weight", async () => {

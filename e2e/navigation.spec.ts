@@ -512,24 +512,17 @@ test.describe("feed-scoped navigation", () => {
     const settings = page.locator("settings-page");
     await expect(page.getByRole("slider", { name: "Source rank" })).toHaveCount(0);
 
-    const sourcesHeadingBox = await settings
-      .getByRole("heading", { name: "Sources", exact: true })
-      .boundingBox();
-    expect(sourcesHeadingBox).not.toBeNull();
     for (const label of ["Following", "Liked by Following", "Liked Authors/Topics", "Popular"]) {
-      const sourceTitleBox = await settings
-        .getByRole("button", { name: `Learn more about ${label}`, exact: true })
-        .boundingBox();
-      expect(sourceTitleBox).not.toBeNull();
-      if (sourcesHeadingBox && sourceTitleBox) {
-        expect(
-          Math.abs(
-            sourceTitleBox.x +
-              sourceTitleBox.width / 2 -
-              (sourcesHeadingBox.x + sourcesHeadingBox.width / 2),
-          ),
-        ).toBeLessThanOrEqual(1);
-      }
+      const title = settings.getByRole("button", {
+        name: `Learn more about ${label}`,
+        exact: true,
+      });
+      const card = settings.locator(".source-slider-card").filter({ has: title });
+      const titleBox = await title.boundingBox();
+      const ownSliderBox = await card.locator("icon-range-slider").boundingBox();
+      if (!titleBox || !ownSliderBox) throw new Error(`Expected the ${label} title and slider`);
+      // The name starts at the thumb's outer edge, 3px inside the slider.
+      expect(Math.abs(titleBox.x - (ownSliderBox.x + 3))).toBeLessThanOrEqual(1);
     }
 
     const firstSourceCard = settings.locator(".source-slider-card:not(.prompt-card)").first();
@@ -575,7 +568,7 @@ test.describe("feed-scoped navigation", () => {
       exact: true,
     });
     const followingCard = settings.locator(".source-slider-card").filter({ has: following });
-    await expect(followingCard.locator(".value")).toHaveText("30%");
+    await expect(followingCard.locator(".control-value")).toHaveText("30%");
     const networkLock = page.getByRole("button", {
       name: "Lock Liked by Following weight",
     });
@@ -600,11 +593,11 @@ test.describe("feed-scoped navigation", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    await expect(followingCard.locator(".value")).toHaveText("40%");
+    await expect(followingCard.locator(".control-value")).toHaveText("40%");
     const networkCard = settings.locator(".source-slider-card").filter({
       has: page.getByRole("slider", { name: "Liked by Following amount", exact: true }),
     });
-    await expect(networkCard.locator(".value")).toHaveText("20%");
+    await expect(networkCard.locator(".control-value")).toHaveText("20%");
 
     await page
       .getByRole("button", {
@@ -613,7 +606,7 @@ test.describe("feed-scoped navigation", () => {
       .click();
     await page.getByRole("button", { name: "Lock Popular weight" }).click();
     await expect(following).toBeDisabled();
-    await expect(followingCard.locator(".value")).toHaveText("40%");
+    await expect(followingCard.locator(".control-value")).toHaveText("40%");
     await expect(
       page.getByRole("button", {
         name: "Lock Following weight",

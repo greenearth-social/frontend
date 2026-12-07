@@ -570,7 +570,7 @@ export class SettingsPage extends MobxLitElement {
               this.#openNode("features_in_progress");
             }}
           >
-            <span class="question-icon" aria-hidden="true">?</span>
+            <span class="info-icon" aria-hidden="true">i</span>
           </button>
         </div>
         <div class="source-list">${this.#renderSourceControl("llm", "llm", "Prompt", weights)}</div>
@@ -858,7 +858,8 @@ export class SettingsPage extends MobxLitElement {
         class="control-card source-card source-slider-card ${key === "llm" ? "prompt-card" : ""} ${inactive ? "inactive" : ""} ${thinking ? "thinking" : ""}"
         aria-busy=${thinking ? "true" : "false"}
       >
-        ${this.#titleButton(nodeId, label)} ${key === "llm" ? this.#renderPromptEditor() : ""}
+        ${this.#labelRow(nodeId, label, `${String(Math.round(weights[key] * 100))}%`)}
+        ${key === "llm" ? this.#renderPromptEditor() : ""}
         <div class="source-slider-main">
           <icon-range-slider
             min="0"
@@ -867,7 +868,6 @@ export class SettingsPage extends MobxLitElement {
             .scaleMax=${1}
             step="0.01"
             .value=${weights[key]}
-            ticks="5"
             .valueText=${`${String(Math.round(weights[key] * 100))}%`}
             .ariaLabel=${`${label} amount`}
             ?disabled=${adjustmentDisabled}
@@ -923,9 +923,7 @@ export class SettingsPage extends MobxLitElement {
               max="1"
               step="0.01"
               .value=${purpose}
-              ticks="5"
               .valueText=${balanceValueText}
-              .showValue=${false}
               ariaLabel="Engaging to constructive balance"
               ?disabled=${this.#settingsBusy()}
               @slider-preview=${(event: CustomEvent<{ value: number }>) => {
@@ -1017,18 +1015,18 @@ export class SettingsPage extends MobxLitElement {
   }
 
   #renderTimeWindowSection(freshness: number): TemplateResult {
+    const valueText = FRESHNESS_PRESETS[freshness]?.label ?? "7d";
     return html`
       <section class="section section-time-window">
         <h2 class="section-title">Time window</h2>
         <div class="control-card">
-          ${this.#titleButton("time_window", "Show posts from")}
+          ${this.#labelRow("time_window", "Show posts from", valueText)}
           <icon-range-slider
             min="0"
             max="5"
             step="1"
             .value=${freshness}
-            ticks="6"
-            .valueText=${FRESHNESS_PRESETS[freshness]?.label ?? "7d"}
+            .valueText=${valueText}
             ariaLabel="Show posts from"
             ?disabled=${this.#settingsBusy()}
             @slider-preview=${(event: CustomEvent<{ value: number }>) => {
@@ -1051,13 +1049,16 @@ export class SettingsPage extends MobxLitElement {
           ${
             this.#supportsControl("author_penalty")
               ? html`<div class="control-card penalty-card">
-                  ${this.#titleButton("repeated_author", "Same person again")}
+                  ${this.#labelRow(
+                    "repeated_author",
+                    "Same person again",
+                    authorPenalty.toFixed(1),
+                  )}
                   <icon-range-slider
                     min="0"
                     max="1"
                     step="0.1"
                     .value=${authorPenalty}
-                    ticks="5"
                     .valueText=${authorPenalty.toFixed(1)}
                     ariaLabel="Same person again"
                     ?disabled=${this.#settingsBusy()}
@@ -1074,13 +1075,16 @@ export class SettingsPage extends MobxLitElement {
           ${
             this.#supportsControl("topic_penalty")
               ? html`<div class="control-card penalty-card">
-                  ${this.#titleButton("repeated_topic", "Same topic again")}
+                  ${this.#labelRow(
+                    "repeated_topic",
+                    "Same topic again",
+                    topicPenalty.toFixed(1),
+                  )}
                   <icon-range-slider
                     min="0"
                     max="1"
                     step="0.1"
                     .value=${topicPenalty}
-                    ticks="5"
                     .valueText=${topicPenalty.toFixed(1)}
                     ariaLabel="Same topic again"
                     ?disabled=${this.#settingsBusy()}
@@ -1107,7 +1111,7 @@ export class SettingsPage extends MobxLitElement {
         this.#openNode(nodeId);
       }}
     >
-      <span>${label}</span><span class="question-icon" aria-hidden="true">?</span>
+      <span>${label}</span><span class="info-icon" aria-hidden="true">i</span>
     </button>`;
   }
 
@@ -1126,14 +1130,13 @@ export class SettingsPage extends MobxLitElement {
   #renderPolitics(politics: number): TemplateResult {
     return html`
       <div class="politics-card">
-        <div class="politics-heading">${this.#titleButton("politics", "Politics")}</div>
+        ${this.#labelRow("politics", "Politics", formatPolitics(politics))}
         <div class="politics-control">
           <icon-range-slider
             min="0"
             max="2"
             step="0.5"
             .value=${politics}
-            ticks="5"
             .valueText=${formatPolitics(politics)}
             ariaLabel="Politics multiplier"
             ?disabled=${this.#settingsBusy()}
@@ -1149,10 +1152,21 @@ export class SettingsPage extends MobxLitElement {
     `;
   }
 
-  #titleButton(nodeId: string, label: string, questionFirst = false): TemplateResult {
+  // The slider announces its value itself, so the visible copy is hidden from
+  // screen readers.
+  #labelRow(nodeId: string, label: string, valueText: string): TemplateResult {
+    return html`
+      <div class="control-label-row">
+        ${this.#titleButton(nodeId, label)}
+        <span class="control-value" aria-hidden="true">${valueText}</span>
+      </div>
+    `;
+  }
+
+  #titleButton(nodeId: string, label: string, iconFirst = false): TemplateResult {
     return html`
       <button
-        class=${`component-title${questionFirst ? " question-first" : ""}`}
+        class="component-title"
         type="button"
         aria-label=${`Learn more about ${label}`}
         @click=${() => {
@@ -1160,11 +1174,11 @@ export class SettingsPage extends MobxLitElement {
         }}
       >
         ${
-          questionFirst
-            ? html`<span class="question-icon" aria-hidden="true">?</span>
+          iconFirst
+            ? html`<span class="info-icon" aria-hidden="true">i</span>
                 <span class="component-title-text">${label}</span>`
             : html`<span class="component-title-text">${label}</span>
-                <span class="question-icon" aria-hidden="true">?</span>`
+                <span class="info-icon" aria-hidden="true">i</span>`
         }
       </button>
     `;

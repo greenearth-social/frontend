@@ -426,33 +426,41 @@ export const settingsPageStyles = css`
   .variety-row-label {
     min-width: 0;
     color: var(--color-text-default);
-    font-family: var(--font-display);
-    font-size: 0.9375rem;
+    font-size: var(--text-base);
     font-weight: 700;
-    letter-spacing: 0.02em;
     overflow-wrap: anywhere;
   }
 
   .variety-edit-btn {
+    position: relative;
     display: inline-flex;
     flex: none;
     align-items: center;
     justify-content: center;
     gap: 0.25rem;
-    min-height: 44px;
-    padding: 0.4rem 0.75rem 0.4rem 1rem;
-    border: 1.5px solid var(--color-border-default);
+    padding: 0.25rem 0.75rem;
+    border: 1.5px solid var(--color-border-action);
     border-radius: 999px;
     background: transparent;
-    color: var(--color-text-default);
+    color: var(--color-text-link);
     font: inherit;
     font-size: 0.8125rem;
     font-weight: 700;
     cursor: pointer;
   }
 
+  /* 44px tap area around the smaller pill. */
+  .variety-edit-btn::before {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    left: 0;
+    height: 44px;
+    content: "";
+    transform: translateY(-50%);
+  }
+
   .variety-edit-btn:hover {
-    border-color: var(--color-border-action);
     background: var(--color-background-surface-hover);
   }
 
@@ -581,10 +589,6 @@ export const settingsPageStyles = css`
     content: "";
   }
 
-  .section-info-btn .question-icon {
-    margin: 0;
-  }
-
   .section-info-btn:focus-visible {
     border-radius: 9999px;
     outline: var(--focus-ring);
@@ -626,7 +630,7 @@ export const settingsPageStyles = css`
 
   .purpose-balance-value {
     min-height: 1.2rem;
-    color: var(--color-text-default);
+    color: var(--color-text-link);
     font-family: var(--font-display);
     font-size: 0.9375rem;
     font-weight: 700;
@@ -659,29 +663,49 @@ export const settingsPageStyles = css`
     min-height: 26px;
     margin: 0;
     padding: 0.05rem 0.25rem;
+    gap: 0.25rem;
+    font-family: var(--font-display);
+    font-size: 0.8125rem;
   }
 
   .purpose-balance-card icon-range-slider {
     width: 100%;
   }
 
+  .control-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-width: 0;
+    /* Lines the text up with the thumb's outer edge at either end. */
+    padding-inline: 3px;
+  }
+
+  .control-value {
+    min-width: 0;
+    color: var(--color-text-link);
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+
   .component-title {
     display: flex;
     align-items: center;
-    justify-content: center;
-    width: 100%;
+    gap: 0.5rem;
+    min-width: 0;
     min-height: 32px;
-    margin: -0.2rem 0 0;
-    padding: 0.1rem 0.375rem;
+    margin: 0;
+    padding: 0.1rem 0;
     border: 0;
     border-radius: 8px;
     background: transparent;
     color: inherit;
     font: inherit;
-    font-family: var(--font-display);
-    font-size: 0.8125rem;
+    font-size: var(--text-base);
     font-weight: 700;
-    text-align: center;
+    text-align: left;
     cursor: pointer;
     transition:
       background 0.15s,
@@ -692,25 +716,20 @@ export const settingsPageStyles = css`
     min-width: 0;
   }
 
-  .question-icon {
+  .info-icon {
     display: inline-grid;
     place-items: center;
-    width: 16px;
-    height: 16px;
-    flex: 0 0 16px;
-    margin-left: 0.25rem;
-    border: 1px solid currentColor;
+    box-sizing: border-box;
+    width: 22px;
+    height: 22px;
+    flex: 0 0 22px;
+    border: 1.5px solid var(--color-text-muted);
     border-radius: 9999px;
-    font-size: 0.6875rem;
+    color: var(--color-text-muted);
+    font-size: 0.75rem;
     font-style: normal;
     font-weight: 700;
     line-height: 1;
-    opacity: 0.82;
-  }
-
-  .component-title.question-first .question-icon {
-    margin-right: 0.25rem;
-    margin-left: 0;
   }
 
   .component-title:focus-visible {
@@ -746,6 +765,11 @@ export const settingsPageStyles = css`
   .source-slider-card.inactive .source-slider-main,
   .source-slider-card.inactive .source-lock-btn {
     opacity: 0.45;
+  }
+
+  /* The value dims with its slider: same opacity as a disabled slider. */
+  .source-slider-card:has(icon-range-slider[disabled]) .control-value {
+    opacity: 0.42;
   }
 
   .prompt-card {
@@ -1065,8 +1089,8 @@ export const settingsPageStyles = css`
     min-width: 0;
   }
 
-  .source-slider-card > .component-title {
-    grid-column: 1 / -1;
+  .source-slider-card > .control-label-row {
+    grid-column: 1;
     grid-row: 1;
   }
 
@@ -1145,6 +1169,7 @@ export const settingsPageStyles = css`
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    gap: 0.5rem;
     min-height: 44px;
     padding: 0.5rem 0.875rem;
     border: 0;
@@ -1157,6 +1182,12 @@ export const settingsPageStyles = css`
     font-weight: 700;
     cursor: pointer;
     transition: transform 150ms ease;
+  }
+
+  /* Muted gray fails contrast on the action blue. */
+  .penalty-pill .info-icon {
+    border-color: currentColor;
+    color: currentColor;
   }
 
   .penalty-pill:hover,
@@ -1193,24 +1224,9 @@ export const settingsPageStyles = css`
     grid-column: 1 / -1;
     width: 100%;
     box-sizing: border-box;
-    padding: 1rem;
-    border: 1px solid var(--color-border-default);
-    border-radius: 14px;
+    padding: 0.5rem;
+    border-radius: 12px;
     background: var(--color-background-surface);
-  }
-
-  .politics-heading {
-    font-family: var(--font-display);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    margin-bottom: 0.5rem;
-  }
-
-  .politics-heading .component-title {
-    width: auto;
-    margin: 0;
     color: var(--color-text-default);
   }
 

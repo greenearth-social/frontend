@@ -2,11 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { IconRangeSlider } from "../components/icon-range-slider";
 
 describe("IconRangeSlider", () => {
-  it("exposes themeable track, fill, and tick colors", () => {
+  it("exposes themeable track and fill colors", () => {
     const styles = IconRangeSlider.styles.toString();
     expect(styles).toContain("var(--icon-track-color)");
     expect(styles).toContain("var(--icon-fill-color)");
-    expect(styles).toContain("var(--icon-tick-color)");
     expect(styles).toContain("touch-action: pan-y");
     expect(styles).toContain("touch-action: pan-x");
     expect(styles).toContain("--icon-endpoint-inset: 3px");
@@ -41,19 +40,15 @@ describe("IconRangeSlider", () => {
     expect(styles).toMatch(/\.icon-thumb\s*\{[^}]*box-shadow:\s*var\(--shadow-thumb\)/);
   });
 
-  it("renders as many tick marks as the ticks property asks for", async () => {
-    const element = document.createElement("icon-range-slider");
-    document.body.appendChild(element);
-    await element.updateComplete;
-    expect(element.shadowRoot?.querySelectorAll(".tick").length).toBe(0);
-
-    element.ticks = 6;
-    await element.updateComplete;
-    expect(element.shadowRoot?.querySelectorAll(".tick").length).toBe(6);
-
-    element.ticks = 5;
-    await element.updateComplete;
-    expect(element.shadowRoot?.querySelectorAll(".tick").length).toBe(5);
+  it("draws a 6px track that runs under the thumb at both ends", () => {
+    const styles = IconRangeSlider.styles.toString();
+    expect(styles).toMatch(/\.track,\s*\.fill\s*\{[^}]*height:\s*6px/);
+    expect(styles).toMatch(
+      /\.slider:not\(\.vertical\) \.track\s*\{[^}]*left:\s*calc\(-1 \* var\(--icon-thumb-overhang\)\);\s*right:\s*calc\(-1 \* var\(--icon-thumb-overhang\)\)/,
+    );
+    expect(styles).toMatch(
+      /\.slider:not\(\.vertical\) \.fill::before\s*\{[^}]*right:\s*100%;\s*width:\s*var\(--icon-thumb-overhang\)/,
+    );
   });
 
   it("exposes vertical orientation and accessible range text", async () => {
@@ -71,15 +66,16 @@ describe("IconRangeSlider", () => {
     expect(input?.getAttribute("aria-valuetext")).toBe("Balanced");
   });
 
-  it("can hide a visual value while retaining the accessible range value", async () => {
+  it("shows no tick marks or visual value while retaining the accessible range value", async () => {
     const element = new IconRangeSlider();
     element.value = 0.45;
     element.valueText = "Balanced";
-    element.showValue = false;
     document.body.appendChild(element);
     await element.updateComplete;
 
+    expect(element.shadowRoot?.querySelector(".tick")).toBeNull();
     expect(element.shadowRoot?.querySelector(".value")).toBeNull();
+    expect(element.shadowRoot?.textContent.trim()).toBe("");
     expect(element.shadowRoot?.querySelector("input")?.getAttribute("aria-valuetext")).toBe(
       "Balanced",
     );

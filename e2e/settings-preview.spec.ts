@@ -1115,6 +1115,60 @@ for (const width of [1280, 320]) {
   });
 }
 
+// The Engaging/Constructive slider has no label row until it becomes Tone.
+for (const width of [320, 960, 1600]) {
+  test(`slider names and values share one line at ${String(width)}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await openSettings(page);
+    const settings = page.locator("settings-page");
+
+    const expectLabelRows = async (names: string[]): Promise<void> => {
+      const rows = settings.locator(".control-label-row");
+      await expect(rows.locator(".component-title-text")).toHaveText(names);
+      const geometry = await rows.evaluateAll((elements) =>
+        elements.map((row) => {
+          const name = row.querySelector(".component-title")?.getBoundingClientRect();
+          const value = row.querySelector(".control-value")?.getBoundingClientRect();
+          const slider = row.parentElement
+            ?.querySelector("icon-range-slider")
+            ?.getBoundingClientRect();
+          if (!name || !value || !slider) throw new Error("Expected a name, value and slider");
+          return {
+            centreOffset: Math.abs(name.top + name.height / 2 - (value.top + value.height / 2)),
+            gap: value.left - name.right,
+            // 3px is where the thumb's outer edge stops at the slider's end.
+            rightOffset: Math.abs(slider.right - 3 - value.right),
+          };
+        }),
+      );
+      for (const row of geometry) {
+        expect(row.centreOffset).toBeLessThanOrEqual(1);
+        expect(row.gap).toBeGreaterThanOrEqual(0);
+        expect(row.rightOffset).toBeLessThanOrEqual(1);
+      }
+      const overflow = await settings
+        .locator(".controls-column")
+        .evaluate((column) =>
+          Math.max(
+            column.scrollWidth - column.clientWidth,
+            document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          ),
+        );
+      expect(overflow).toBeLessThanOrEqual(0);
+    };
+
+    await expectLabelRows([
+      "Following",
+      "Liked by Following",
+      "Liked Authors/Topics",
+      "Popular",
+      "Politics",
+    ]);
+    await openVarietyView(page);
+    await expectLabelRows(["Show posts from", "Same person again", "Same topic again"]);
+  });
+}
+
 test("navigation leaves Settings immediately without an unsaved-change dialog", async ({
   page,
 }) => {
