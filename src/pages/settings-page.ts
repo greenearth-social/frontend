@@ -95,6 +95,7 @@ export class SettingsPage extends MobxLitElement {
   @property({ type: String }) selectedAlgorithm: AlgorithmId = "your-feed";
   @state() private isLoading = false;
   @state() private selectedNode: string | null = null;
+  private nodeTrigger: HTMLElement | null = null;
   @state() private varietyViewOpen = false;
   @state() private previewSourceWeights: SourceWeights | null = null;
   @state() private previewPurpose: number | null = null;
@@ -211,6 +212,7 @@ export class SettingsPage extends MobxLitElement {
       this.sourceStartWeights = null;
       this.lockedSources = [];
       this.selectedNode = null;
+      this.nodeTrigger = null;
       this.varietyViewOpen = false;
       this.mobilePreviewOpen = false;
       this.previewAnimationOperation++;
@@ -499,7 +501,7 @@ export class SettingsPage extends MobxLitElement {
               freshness,
               selectedAlgorithm: this.selectedAlgorithm,
               onClose: () => {
-                this.selectedNode = null;
+                void this.#closeNode();
               },
             })
       }
@@ -569,8 +571,8 @@ export class SettingsPage extends MobxLitElement {
             class="section-info-btn"
             type="button"
             aria-label="Learn more about features in progress"
-            @click=${() => {
-              this.#openNode("features_in_progress");
+            @click=${(event: Event) => {
+              this.#openNode("features_in_progress", event.currentTarget as HTMLElement);
             }}
           >
             <span class="info-icon" aria-hidden="true">i</span>
@@ -1097,8 +1099,8 @@ export class SettingsPage extends MobxLitElement {
     return html`<button
       class="penalty-pill"
       type="button"
-      @click=${() => {
-        this.#openNode(nodeId);
+      @click=${(event: Event) => {
+        this.#openNode(nodeId, event.currentTarget as HTMLElement);
       }}
     >
       <span>${label}</span><span class="info-icon" aria-hidden="true">i</span>
@@ -1159,8 +1161,8 @@ export class SettingsPage extends MobxLitElement {
         class="component-title"
         type="button"
         aria-label=${`Learn more about ${label}`}
-        @click=${() => {
-          this.#openNode(nodeId);
+        @click=${(event: Event) => {
+          this.#openNode(nodeId, event.currentTarget as HTMLElement);
         }}
       >
         <span class="component-title-text">${label}</span>
@@ -1199,16 +1201,41 @@ export class SettingsPage extends MobxLitElement {
     this.renderRoot.querySelector<HTMLButtonElement>(".variety-edit-btn")?.focus();
   }
 
-  #openNode(nodeId: string): void {
+  #openNode(nodeId: string, trigger: HTMLElement): void {
     const node = SETTINGS_NODES[nodeId];
     if (!node) return;
     this.selectedNode = nodeId;
+    this.nodeTrigger = trigger;
     getRootStore()?.services.analyticsService.capture("howItWorksComponentClicked", {
       component_id: nodeId,
       component_label: node.label,
       component_type: node.type,
       ...feedAnalyticsProperties(this.selectedAlgorithm),
     });
+    void this.#showNodeDialog();
+  }
+
+  async #showNodeDialog(): Promise<void> {
+    await this.updateComplete;
+    const dialog = this.renderRoot.querySelector<HTMLDialogElement>("dialog.popup-card");
+    if (!dialog || dialog.open) return;
+    if (typeof dialog.showModal === "function") {
+      dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+    dialog.querySelector<HTMLButtonElement>(".popup-confirm")?.focus();
+  }
+
+  // Escape can fire both cancel and close, so only the first call does anything.
+  // Focus goes back by hand: Safari doesn't focus a button on tap.
+  async #closeNode(): Promise<void> {
+    if (this.selectedNode === null) return;
+    const trigger = this.nodeTrigger;
+    this.nodeTrigger = null;
+    this.selectedNode = null;
+    await this.updateComplete;
+    trigger?.focus({ preventScroll: true });
   }
 
   #isAtDefaults(preferences: Preferences): boolean {

@@ -65,19 +65,19 @@ export const SETTINGS_NODES: Record<string, SettingsNode> = {
     label: "Tone",
     type: "signal",
     description:
-      "An ML model predicts the probability you'll like a post based on your historical behavior. Google's Perspective Bridging API scores how constructive and healthy a post's content is.",
+      "Every post gets two scores: how likely you are to engage with it, and how constructive it reads. Tone sets how the two are blended.",
   },
   repeated_author: {
     label: "Same person again",
     type: "penalty",
     description:
-      "How often you see posts from the same person close together. Higher values spread them further apart; 0 turns this off.",
+      "How often you see posts from the same person close together. Almost never spreads them out the most.",
   },
   repeated_topic: {
     label: "Same topic again",
     type: "penalty",
     description:
-      "How often you see posts on the same topic close together. Higher values spread them further apart; 0 turns this off.",
+      "How often you see posts on the same topic close together. Almost never spreads them out the most.",
   },
   features_in_progress: {
     label: "Features in progress (visible to team only)",
@@ -89,7 +89,7 @@ export const SETTINGS_NODES: Record<string, SettingsNode> = {
     label: "Politics",
     type: "config",
     description:
-      "Adjusts the ranking score of political content. 1.00 is neutral; lower values reduce scores and higher values increase them. Political posts can still appear at 0.",
+      "Moves political posts down or up in your feed. No change leaves them where they are. Even at Far less politics, an important political post can still appear.",
   },
 };
 

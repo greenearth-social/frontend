@@ -542,8 +542,9 @@ describe("SettingsPage", () => {
     await element.updateComplete;
 
     const description = element.shadowRoot?.querySelector(".popup-description")?.textContent;
-    expect(description).toContain("probability you'll like a post");
-    expect(description).toContain("how constructive and healthy");
+    expect(description).toBe(
+      "Every post gets two scores: how likely you are to engage with it, and how constructive it reads. Tone sets how the two are blended.",
+    );
     expect(testState.rootStore.services.analyticsService.capture).toHaveBeenCalledWith(
       "howItWorksComponentClicked",
       expect.objectContaining({ component_id: "tone" }),
@@ -2217,7 +2218,7 @@ describe("SettingsPage", () => {
       ?.click();
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelector('[role="dialog"]')?.textContent).toContain(
+    expect(element.shadowRoot?.querySelector("dialog")?.textContent).toContain(
       "liked by accounts you follow",
     );
     expect(element.shadowRoot?.querySelector(".popup-metric-value")?.textContent).toBe("0.20");
@@ -2282,9 +2283,7 @@ describe("SettingsPage", () => {
       ?.click();
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelector('[role="dialog"]')?.textContent).toContain(
-      "Trending posts",
-    );
+    expect(element.shadowRoot?.querySelector("dialog")?.textContent).toContain("Trending posts");
     expect(testState.rootStore.services.analyticsService.capture).toHaveBeenCalledWith(
       "howItWorksComponentClicked",
       expect.objectContaining({ component_id: "popular", feed_name: "your-feed" }),
@@ -2402,11 +2401,11 @@ describe("SettingsPage", () => {
       ],
       [
         "Same person again",
-        "How often you see posts from the same person close together. Higher values spread them further apart; 0 turns this off.",
+        "How often you see posts from the same person close together. Almost never spreads them out the most.",
       ],
       [
         "Same topic again",
-        "How often you see posts on the same topic close together. Higher values spread them further apart; 0 turns this off.",
+        "How often you see posts on the same topic close together. Almost never spreads them out the most.",
       ],
     ])("explains %s in its info dialog", async (label, description) => {
       const element = await mountSettings();
@@ -2545,6 +2544,165 @@ describe("SettingsPage", () => {
       await element.updateComplete;
       expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
       expect(element.shadowRoot?.querySelector(".variety-row")).not.toBeNull();
+    });
+  });
+
+  describe("help sheet", () => {
+    const TONE_INFO = '[aria-label="Learn more about Tone"]';
+
+    function query(element: SettingsElement, selector: string): HTMLElement {
+      const found = element.shadowRoot?.querySelector<HTMLElement>(selector);
+      if (!found) throw new Error(`${selector} was not rendered`);
+      return found;
+    }
+
+    async function settle(element: SettingsElement): Promise<void> {
+      await element.updateComplete;
+      await Promise.resolve();
+    }
+
+    async function openSheet(element: SettingsElement, selector: string) {
+      const trigger = query(element, selector);
+      await clickAndSettle(element, selector);
+      return { trigger, dialog: query(element, "dialog") as HTMLDialogElement };
+    }
+
+    function expectClosedWithFocusOn(element: SettingsElement, trigger: HTMLElement): void {
+      expect(element.shadowRoot?.querySelector("dialog")).toBeNull();
+      expect(element.shadowRoot?.activeElement).toBe(trigger);
+    }
+
+    it("explains Politics", async () => {
+      const element = await mountSettings();
+
+      await openSheet(element, '[aria-label="Learn more about Politics"]');
+
+      expect(query(element, ".popup-description").textContent).toBe(
+        "Moves political posts down or up in your feed. No change leaves them where they are. Even at Far less politics, an important political post can still appear.",
+      );
+    });
+
+    it("opens as a labelled modal with focus on Got it", async () => {
+      const showModal = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+      const element = await mountSettings();
+
+      const { dialog } = await openSheet(element, TONE_INFO);
+
+      expect(showModal).toHaveBeenCalledOnce();
+      expect(dialog.open).toBe(true);
+      expect(dialog.getAttribute("aria-labelledby")).toBe("settings-popup-title");
+      expect(dialog.getAttribute("aria-describedby")).toBe(
+        query(element, ".popup-description").id,
+      );
+      expect(query(element, ".popup-grab").getAttribute("aria-hidden")).toBe("true");
+      const confirm = query(element, ".popup-confirm");
+      expect(confirm.textContent).toBe("Got it");
+      expect(element.shadowRoot?.activeElement).toBe(confirm);
+      showModal.mockRestore();
+    });
+
+    it("has Got it as its only button, with no ×", async () => {
+      const element = await mountSettings();
+
+      const { dialog } = await openSheet(element, TONE_INFO);
+
+      expect(
+        Array.from(dialog.querySelectorAll("button")).map((button) => button.textContent),
+      ).toEqual(["Got it"]);
+      expect(dialog.textContent).not.toContain("×");
+    });
+
+    it("closes on Got it and returns focus to the i", async () => {
+      const element = await mountSettings();
+      const { trigger } = await openSheet(element, TONE_INFO);
+
+      await clickAndSettle(element, ".popup-confirm");
+
+      expectClosedWithFocusOn(element, trigger);
+    });
+
+    it("closes on cancel, and a following close event does not focus twice", async () => {
+      const element = await mountSettings();
+      const { trigger, dialog } = await openSheet(element, TONE_INFO);
+      const focus = vi.spyOn(trigger, "focus");
+
+      dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+      dialog.dispatchEvent(new Event("close"));
+      await settle(element);
+
+      expectClosedWithFocusOn(element, trigger);
+      expect(focus).toHaveBeenCalledOnce();
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    });
+
+    it("closes on a click on the dialog itself and returns focus to the i", async () => {
+      const element = await mountSettings();
+      const { trigger, dialog } = await openSheet(element, TONE_INFO);
+
+      dialog.click();
+      await settle(element);
+
+      expectClosedWithFocusOn(element, trigger);
+    });
+
+    it("stays open on a click inside the content", async () => {
+      const element = await mountSettings();
+      const { dialog } = await openSheet(element, TONE_INFO);
+
+      for (const selector of [".popup-content", ".popup-title", ".popup-description"]) {
+        query(element, selector).click();
+        await settle(element);
+      }
+
+      expect(element.shadowRoot?.querySelector("dialog")).toBe(dialog);
+      expect(dialog.open).toBe(true);
+    });
+
+    it("returns focus to the Features in progress button", async () => {
+      const element = await mountSettings();
+      const { trigger } = await openSheet(
+        element,
+        '[aria-label="Learn more about features in progress"]',
+      );
+
+      await clickAndSettle(element, ".popup-confirm");
+
+      expectClosedWithFocusOn(element, trigger);
+    });
+
+    it("returns focus to an unsupported-penalty pill", async () => {
+      testState.rootStore.preferencesStore.supportsControl.mockImplementation(
+        (_feedName, control) => control !== "author_penalty" && control !== "topic_penalty",
+      );
+      const element = await mountSettings();
+      await openVarietyView(element);
+      const { trigger } = await openSheet(element, ".penalty-pill");
+
+      await clickAndSettle(element, ".popup-confirm");
+
+      expectClosedWithFocusOn(element, trigger);
+    });
+
+    it("closes on a feed switch without returning focus", async () => {
+      const element = await mountSettings();
+      const { trigger } = await openSheet(element, TONE_INFO);
+      const focus = vi.spyOn(trigger, "focus");
+
+      element.selectedAlgorithm = "best-of-friends";
+      await element.updateComplete;
+      await settle(element);
+
+      expect(element.shadowRoot?.querySelector("dialog")).toBeNull();
+      expect(focus).not.toHaveBeenCalled();
+    });
+
+    it("is a bottom sheet, and a centred dialog from 1024px", () => {
+      expect(settingsPageStyles.cssText).toMatch(
+        /\.popup-card\s*\{[^}]*position:\s*fixed;\s*inset:\s*auto 0 0;[^}]*max-width:\s*600px;[^}]*border-radius:\s*26px 26px 0 0/,
+      );
+      expect(settingsPageStyles.cssText).toMatch(
+        /@media \(min-width: 1024px\)\s*\{\s*\.popup-card\s*\{\s*inset:\s*0;\s*width:\s*min\(420px,[^}]*margin:\s*auto;[^}]*border-radius:\s*18px/,
+      );
     });
   });
 });

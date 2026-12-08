@@ -1224,3 +1224,136 @@ test("navigation leaves Settings immediately without an unsaved-change dialog", 
   await expect(page).toHaveURL(/#\/feedback\/your-feed$/);
   await expect(page.getByRole("dialog", { name: "Save your settings?" })).toHaveCount(0);
 });
+
+async function openHelpSheet(page: Page, label: string) {
+  const info = page.getByRole("button", { name: `Learn more about ${label}`, exact: true });
+  await info.click();
+  const sheet = page.getByRole("dialog", { name: label, exact: true });
+  await expect(sheet).toBeVisible();
+  const gotIt = sheet.getByRole("button", { name: "Got it" });
+  await expect(gotIt).toBeFocused();
+  return { info, sheet, gotIt };
+}
+
+/** The sheet's box, with the size of the viewport it sits in. */
+async function helpSheetGeometry(page: Page, label: string) {
+  return page.getByRole("dialog", { name: label, exact: true }).evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return {
+      left: box.left,
+      top: box.top,
+      bottom: box.bottom,
+      width: box.width,
+      height: box.height,
+      viewportWidth: document.documentElement.clientWidth,
+      viewportHeight: document.documentElement.clientHeight,
+    };
+  });
+}
+
+test("the help sheet closes by Escape, backdrop and Got it at 390px without saving", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openSettings(page);
+  await page.evaluate(async () => {
+    const modulePath = "/src/main.ts";
+    const appModule = (await import(modulePath)) as {
+      getRootStore(): {
+        services: {
+          feedApiService: {
+            patchPreferences: (
+              feedName: string,
+              patch: Record<string, unknown>,
+            ) => Promise<Record<string, unknown>>;
+          };
+        };
+      } | null;
+    };
+    const service = appModule.getRootStore()?.services.feedApiService;
+    if (!service) throw new Error("Mock feed service unavailable");
+    const originalPatch = service.patchPreferences.bind(service);
+    Reflect.set(window, "__myskyHelpSaveCount", 0);
+    service.patchPreferences = async (feedName, patch) => {
+      Reflect.set(
+        window,
+        "__myskyHelpSaveCount",
+        Number(Reflect.get(window, "__myskyHelpSaveCount")) + 1,
+      );
+      return originalPatch(feedName, patch);
+    };
+  });
+
+  const { info, sheet, gotIt } = await openHelpSheet(page, "Tone");
+  const geometry = await helpSheetGeometry(page, "Tone");
+  expect(geometry.left).toBeCloseTo(0, 0);
+  expect(geometry.width).toBeCloseTo(geometry.viewportWidth, 0);
+  expect(geometry.bottom).toBeCloseTo(geometry.viewportHeight, 0);
+  expect((await gotIt.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(info).toBeFocused();
+
+  await openHelpSheet(page, "Tone");
+  // Halfway between the top of the viewport and the top of the sheet.
+  expect(geometry.top).toBeGreaterThan(20);
+  await page.mouse.click(geometry.viewportWidth / 2, geometry.top / 2);
+  await expect(sheet).toHaveCount(0);
+  await expect(info).toBeFocused();
+
+  await openHelpSheet(page, "Tone");
+  await gotIt.click();
+  await expect(sheet).toHaveCount(0);
+  await expect(info).toBeFocused();
+
+  expect(await page.evaluate(() => Number(Reflect.get(window, "__myskyHelpSaveCount")))).toBe(0);
+});
+
+test("the help sheet is 600px wide at the bottom at 800px", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 720 });
+  await openSettings(page);
+  await openHelpSheet(page, "Tone");
+
+  const geometry = await helpSheetGeometry(page, "Tone");
+  expect(geometry.width).toBeCloseTo(600, 0);
+  expect(geometry.left + geometry.width / 2).toBeCloseTo(geometry.viewportWidth / 2, 0);
+  expect(geometry.bottom).toBeCloseTo(geometry.viewportHeight, 0);
+});
+
+test("the help sheet is a centred dialog at 1280px", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openSettings(page);
+  await openHelpSheet(page, "Tone");
+
+  const geometry = await helpSheetGeometry(page, "Tone");
+  expect(geometry.width).toBeCloseTo(420, 0);
+  expect(geometry.left + geometry.width / 2).toBeCloseTo(geometry.viewportWidth / 2, 0);
+  expect(geometry.top + geometry.height / 2).toBeCloseTo(geometry.viewportHeight / 2, 0);
+  expect(geometry.bottom).toBeLessThan(geometry.viewportHeight);
+});
+
+test("the help sheet fits at 320px with Got it fully visible", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await openSettings(page);
+
+  const expectFits = async (label: string): Promise<void> => {
+    const { sheet, gotIt } = await openHelpSheet(page, label);
+    await expect(gotIt).toBeInViewport({ ratio: 1 });
+    const overflow = await sheet.evaluate((element) => {
+      const content = element.firstElementChild;
+      if (!content) throw new Error("Expected the sheet content");
+      return Math.max(
+        content.scrollWidth - content.clientWidth,
+        document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+    });
+    expect(overflow).toBeLessThanOrEqual(0);
+    await gotIt.click();
+    await expect(sheet).toHaveCount(0);
+  };
+
+  await expectFits("Tone");
+  await openVarietyView(page);
+  await expectFits("Same person again");
+});

@@ -1189,62 +1189,77 @@ export const settingsPageStyles = css`
     color: var(--color-text-default);
   }
 
-  .popup-overlay {
+  /* A bottom sheet here; a centred dialog from 1024px. */
+  .popup-card {
     position: fixed;
-    inset: 0;
+    inset: auto 0 0;
     z-index: 100;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 600px;
+    max-height: calc(100dvh - 2rem);
+    margin: 0 auto;
+    padding: 0;
+    border: 1px solid var(--color-border-default);
+    border-bottom: 0;
+    border-radius: 26px 26px 0 0;
+    overflow: hidden;
+    background: var(--color-background-dialog);
+    box-shadow: var(--shadow-dialog);
+    color: var(--color-text-default);
   }
 
-  .popup-backdrop {
-    position: absolute;
-    inset: 0;
+  .popup-card::backdrop {
     background: var(--color-background-scrim);
     backdrop-filter: blur(4px);
   }
 
-  .popup-card {
-    position: relative;
-    width: min(420px, calc(100vw - 2rem));
-    max-height: calc(100dvh - 2rem);
-    padding: 1.25rem 1.5rem;
-    border: 1px solid var(--color-border-default);
-    border-radius: 18px;
+  /* Scrolls here, not on the dialog, so using the scrollbar can't count as a
+     click outside. */
+  .popup-content {
     box-sizing: border-box;
+    max-height: calc(100dvh - 2rem - 2px);
+    padding: 0.75rem 1.375rem 2.125rem;
     overflow-y: auto;
-    background: var(--color-background-dialog);
-    box-shadow: var(--shadow-dialog);
+    overscroll-behavior: contain;
   }
 
-  .popup-header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 0.75rem;
+  .popup-grab {
+    display: block;
+    width: 40px;
+    height: 5px;
+    margin: 0 auto 1rem;
+    border-radius: var(--radius-full);
+    background: var(--color-background-track);
   }
 
   .popup-title {
     margin: 0;
     color: var(--color-text-default);
     font-family: var(--font-display);
-    font-size: 1rem;
+    font-size: 1.375rem;
   }
 
-  .popup-close {
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
-    flex-shrink: 0;
+  .popup-confirm {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 44px;
+    margin-top: 1.25rem;
+    padding: 0.75rem 1rem;
     border: 0;
-    border-radius: 50%;
-    background: var(--color-background-chip);
-    color: var(--color-text-default);
+    border-radius: var(--radius-full);
+    background: var(--color-background-action);
+    color: var(--color-text-on-action);
     font-family: inherit;
+    font-size: var(--text-base);
+    font-weight: var(--weight-bold);
     cursor: pointer;
+  }
+
+  .popup-confirm:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .popup-description {
@@ -1318,6 +1333,25 @@ export const settingsPageStyles = css`
     width: 16px;
     height: 16px;
     flex-shrink: 0;
+  }
+
+  @media (min-width: 1024px) {
+    .popup-card {
+      inset: 0;
+      width: min(420px, calc(100vw - 2rem));
+      height: fit-content;
+      margin: auto;
+      border-bottom: 1px solid var(--color-border-default);
+      border-radius: 18px;
+    }
+
+    .popup-content {
+      padding: 1.25rem 1.5rem 1.5rem;
+    }
+
+    .popup-grab {
+      display: none;
+    }
   }
 
   @media (min-width: 480px) {
