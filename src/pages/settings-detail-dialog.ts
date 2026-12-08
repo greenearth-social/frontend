@@ -1,8 +1,13 @@
 import { html, type TemplateResult } from "lit";
 import type { AlgorithmId } from "../constants/algorithms";
-import { FRESHNESS_PRESETS } from "../constants/preferences";
 import type { SourceWeights } from "../services/types";
-import { formatPolitics, formatWeight, SETTINGS_NODES } from "./settings-page-config";
+import {
+  formatFreshness,
+  formatPolitics,
+  formatTone,
+  formatWeight,
+  SETTINGS_NODES,
+} from "./settings-page-config";
 
 interface SettingsDetailDialogOptions {
   nodeId: string | null;
@@ -32,7 +37,7 @@ function metrics(values: Array<[string, string]>): TemplateResult {
 function popupValues(options: SettingsDetailDialogOptions): TemplateResult {
   const { nodeId, weights, purpose, politics, freshness, selectedAlgorithm } = options;
   if (nodeId === "time_window") {
-    return metrics([["Current", FRESHNESS_PRESETS[freshness]?.label ?? "7d"]]);
+    return metrics([["Current", formatFreshness(freshness)]]);
   }
   if (nodeId === "llm") return metrics([["Weight", formatWeight(weights.llm)]]);
   if (nodeId === "following") {
@@ -47,12 +52,7 @@ function popupValues(options: SettingsDetailDialogOptions): TemplateResult {
     return metrics([["Weight", formatWeight(weights.authorsTopics)]]);
   }
   if (nodeId === "popular") return metrics([["Weight", formatWeight(weights.popular)]]);
-  if (nodeId === "predict_like") {
-    return metrics([["Weight", `${String(Math.round((1 - purpose) * 100))}%`]]);
-  }
-  if (nodeId === "constructiveness") {
-    return metrics([["Weight", `${String(Math.round(purpose * 100))}%`]]);
-  }
+  if (nodeId === "tone") return metrics([["Current", formatTone(purpose)]]);
   if (nodeId === "politics") return metrics([["Current", formatPolitics(politics)]]);
   return html``;
 }
@@ -67,27 +67,29 @@ export function renderSettingsDetailDialog(options: SettingsDetailDialogOptions)
       ? "Posts from accounts you follow."
       : node.description;
 
+  // The content fills the dialog, so a click that targets the dialog itself
+  // landed on the backdrop.
   return html`
-    <div class="popup-overlay" @click=${onClose}>
-      <div class="popup-backdrop"></div>
-      <div
-        class="popup-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-popup-title"
-        @click=${(event: Event) => {
-          event.stopPropagation();
-        }}
-      >
-        <div class="popup-header">
-          <h3 class="popup-title" id="settings-popup-title">${node.label}</h3>
-          <button class="popup-close" type="button" aria-label="Close detail" @click=${onClose}>
-            &times;
-          </button>
-        </div>
-        <p class="popup-description">${description}</p>
+    <dialog
+      class="popup-card"
+      aria-modal="true"
+      aria-labelledby="settings-popup-title"
+      aria-describedby="settings-popup-description"
+      @click=${(event: Event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      @cancel=${(event: Event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      @close=${onClose}
+    >
+      <div class="popup-content">
+        <span class="popup-grab" aria-hidden="true"></span>
+        <h3 class="popup-title" id="settings-popup-title">${node.label}</h3>
+        <p class="popup-description" id="settings-popup-description">${description}</p>
         ${
-          nodeId === "constructiveness"
+          nodeId === "tone"
             ? html`
                 <div class="popup-detail-row">
                   ${popupValues(options)}
@@ -117,7 +119,8 @@ export function renderSettingsDetailDialog(options: SettingsDetailDialogOptions)
               `
             : popupValues(options)
         }
+        <button class="popup-confirm" type="button" @click=${onClose}>Got it</button>
       </div>
-    </div>
+    </dialog>
   `;
 }

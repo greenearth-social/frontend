@@ -11,12 +11,10 @@ export class IconRangeSlider extends LitElement {
   @property({ attribute: false }) scaleMax: number | null = null;
   @property({ type: Number }) step = 0.01;
   @property({ type: Number }) value = 0;
-  @property({ type: Number }) ticks = 0;
   @property({ type: String }) valueText = "";
   @property({ type: String }) ariaLabel = "Setting";
   @property({ type: String }) orientation: IconRangeOrientation = "horizontal";
   @property({ type: Boolean }) disabled = false;
-  @property({ type: Boolean }) showValue = true;
   private previewValue: number | null = null;
   private activeTouchPointerId: number | null = null;
   private touchStartValue: number | null = null;
@@ -29,25 +27,14 @@ export class IconRangeSlider extends LitElement {
       --icon-endpoint-inset: 3px;
       --icon-track-color: var(--color-background-track);
       --icon-fill-color: var(--bluesky-brand);
-      --icon-tick-color: var(--color-text-muted);
       display: block;
       min-width: 0;
     }
 
     .slider {
       display: grid;
-      gap: 0.2rem;
       width: 100%;
       min-width: 0;
-    }
-
-    .value {
-      color: var(--bluesky-text);
-      font-size: 0.75rem;
-      font-weight: 700;
-      font-variant-numeric: tabular-nums;
-      line-height: 1.2;
-      text-align: center;
     }
 
     .range-shell {
@@ -66,7 +53,7 @@ export class IconRangeSlider extends LitElement {
       top: 50%;
       left: 0;
       right: 0;
-      height: 8px;
+      height: 6px;
       border-radius: 9999px;
       transform: translateY(-50%);
       pointer-events: none;
@@ -81,21 +68,26 @@ export class IconRangeSlider extends LitElement {
       background: var(--icon-fill-color);
     }
 
-    .ticks {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 0 3px;
-      pointer-events: none;
+    /* The track runs under the thumb at both ends. The fill's own box stays
+       on the value scale, so its left end is drawn by ::before. */
+    .slider:not(.vertical) .track {
+      left: calc(-1 * var(--icon-thumb-overhang));
+      right: calc(-1 * var(--icon-thumb-overhang));
     }
 
-    .tick {
-      width: 2px;
-      height: 10px;
-      border-radius: 9999px;
-      background: var(--icon-tick-color);
+    .slider:not(.vertical) .fill {
+      border-radius: 0 9999px 9999px 0;
+    }
+
+    .slider:not(.vertical) .fill::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      right: 100%;
+      width: var(--icon-thumb-overhang);
+      border-radius: 9999px 0 0 9999px;
+      background: inherit;
     }
 
     input[type="range"] {
@@ -146,7 +138,6 @@ export class IconRangeSlider extends LitElement {
       width: 48px;
       height: 100%;
       min-height: 220px;
-      grid-template-rows: 1fr auto;
       justify-items: center;
     }
 
@@ -157,7 +148,6 @@ export class IconRangeSlider extends LitElement {
       );
       min-height: 180px;
       margin: calc(var(--icon-thumb-overhang) + var(--icon-endpoint-inset)) 0;
-      grid-row: 1;
     }
 
     .vertical .track,
@@ -166,23 +156,13 @@ export class IconRangeSlider extends LitElement {
       bottom: 0;
       left: 50%;
       right: auto;
-      width: 8px;
+      width: 6px;
       height: auto;
       transform: translateX(-50%);
     }
 
     .vertical .fill {
       bottom: auto;
-    }
-
-    .vertical .ticks {
-      flex-direction: column;
-      padding: 3px 0;
-    }
-
-    .vertical .tick {
-      width: 10px;
-      height: 2px;
     }
 
     .vertical input[type="range"] {
@@ -200,10 +180,6 @@ export class IconRangeSlider extends LitElement {
     .vertical .icon-thumb {
       left: 50%;
       transform: translate(-50%, -50%);
-    }
-
-    .vertical .value {
-      max-width: 54px;
     }
 
     @media (max-width: 375px) {
@@ -238,9 +214,6 @@ export class IconRangeSlider extends LitElement {
         <div class="range-shell" style=${shellStyle}>
           <div class="track"></div>
           <div class="fill" style=${fillStyle}></div>
-          <div class="ticks" aria-hidden="true">
-            ${Array.from({ length: this.ticks }, () => html`<span class="tick"></span>`)}
-          </div>
           <input
             type="range"
             min=${this.min}
@@ -263,7 +236,6 @@ export class IconRangeSlider extends LitElement {
           />
           <span class="icon-thumb" style=${positionStyle} aria-hidden="true"></span>
         </div>
-        ${this.showValue ? html`<div class="value" aria-hidden="true">${displayValue}</div>` : ""}
       </div>
     `;
   }

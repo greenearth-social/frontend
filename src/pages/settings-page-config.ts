@@ -61,29 +61,23 @@ export const SETTINGS_NODES: Record<string, SettingsNode> = {
     type: "source",
     description: "A random selection of recent posts from across the community.",
   },
-  predict_like: {
-    label: "Engaging",
+  tone: {
+    label: "Tone",
     type: "signal",
     description:
-      "An ML model predicts the probability you'll like a post based on your historical behavior.",
-  },
-  constructiveness: {
-    label: "Constructive",
-    type: "signal",
-    description:
-      "Google's Perspective Bridging API scores how constructive and healthy a post's content is.",
+      "Every post gets two scores: how likely you are to engage with it, and how constructive it reads. Tone sets how the two are blended.",
   },
   repeated_author: {
     label: "Same person again",
     type: "penalty",
     description:
-      "How often you see posts from the same person close together. Higher values spread them further apart; 0 turns this off.",
+      "How often you see posts from the same person close together. Almost never spreads them out the most.",
   },
   repeated_topic: {
     label: "Same topic again",
     type: "penalty",
     description:
-      "How often you see posts on the same topic close together. Higher values spread them further apart; 0 turns this off.",
+      "How often you see posts on the same topic close together. Almost never spreads them out the most.",
   },
   features_in_progress: {
     label: "Features in progress (visible to team only)",
@@ -95,7 +89,7 @@ export const SETTINGS_NODES: Record<string, SettingsNode> = {
     label: "Politics",
     type: "config",
     description:
-      "Adjusts the ranking score of political content. 1.00 is neutral; lower values reduce scores and higher values increase them. Political posts can still appear at 0.",
+      "Moves political posts down or up in your feed. No change leaves them where they are. Even at Far less politics, an important political post can still appear.",
   },
 };
 
@@ -103,14 +97,64 @@ export function formatWeight(value: number): string {
   return value.toFixed(2);
 }
 
-const POLITICS_LABELS: Record<number, string> = {
-  0: "0 · Min Politics",
-  0.5: "0.5 · Less Politics",
-  1: "1.0 · Neutral",
-  1.5: "1.5 · More Politics",
-  2: "2.0 · Max Politics",
-};
+// The word for the stop nearest to `position`. Halfway takes the higher word.
+function nearestWord(words: readonly string[], position: number): string {
+  const index = Math.min(words.length - 1, Math.max(0, Math.round(position)));
+  return words[index] ?? "";
+}
 
+const TONE_WORDS = [
+  "Most engaging",
+  "Leans engaging",
+  "A mix",
+  "Leans constructive",
+  "Most constructive",
+];
+
+// `purpose` runs from 0 (engaging) to 1 (constructive), one word every 0.25.
+export function formatTone(purpose: number): string {
+  return nearestWord(TONE_WORDS, purpose * 4);
+}
+
+const POLITICS_WORDS = [
+  "Far less politics",
+  "Less politics",
+  "No change",
+  "More politics",
+  "Far more politics",
+];
+
+// Politics stops are 0, 0.5, 1, 1.5 and 2.
 export function formatPolitics(value: number): string {
-  return POLITICS_LABELS[value] ?? value.toFixed(2);
+  return nearestWord(POLITICS_WORDS, value * 2);
+}
+
+// Same order as FRESHNESS_PRESETS, whose short labels analytics still uses.
+const FRESHNESS_WORDS = [
+  "Past 6 hours",
+  "Past 12 hours",
+  "Past 24 hours",
+  "Past 2 days",
+  "Past 3 days",
+  "Past 7 days",
+];
+
+export function formatFreshness(index: number): string {
+  return FRESHNESS_WORDS[index] ?? "Past 7 days";
+}
+
+// A penalty of 0 leaves repeats alone; 1 spreads them out the most.
+export function formatPenalty(value: number): string {
+  const tenths = Math.round(value * 10);
+  if (tenths <= 0) return "As often as they post";
+  if (tenths <= 3) return "Often";
+  if (tenths <= 6) return "Sometimes";
+  if (tenths <= 9) return "Rarely";
+  return "Almost never";
+}
+
+// Penalty sliders run the other way from the saved value, so right means
+// "more often". The same function converts in both directions.
+export function flipPenalty(value: number): number {
+  return Math.round((1 - value) * 100) / 100;
 }

@@ -85,9 +85,9 @@ function politicsSlider(element: HTMLElement): IconRangeSlider {
 
 function purposeSlider(element: HTMLElement): IconRangeSlider {
   const slider = element.shadowRoot?.querySelector<IconRangeSlider>(
-    ".purpose-balance-card icon-range-slider",
+    ".tone-card icon-range-slider",
   );
-  if (!slider) throw new Error("Engaging to constructive slider was not rendered");
+  if (!slider) throw new Error("Tone slider was not rendered");
   return slider;
 }
 
@@ -111,6 +111,13 @@ function slider(element: HTMLElement, ariaLabel: string): IconRangeSlider {
   ).find((candidate) => candidate.ariaLabel === ariaLabel);
   if (!found) throw new Error(`${ariaLabel} slider was not rendered`);
   return found;
+}
+
+// The visible value in the label row above a slider.
+function labelValue(target: IconRangeSlider): HTMLElement {
+  const value = target.closest(".control-card, .politics-card")?.querySelector(".control-value");
+  if (!(value instanceof HTMLElement)) throw new Error(`${target.ariaLabel} has no label value`);
+  return value;
 }
 
 function resetLink(element: HTMLElement): HTMLButtonElement {
@@ -271,12 +278,9 @@ describe("SettingsPage", () => {
     expect(politics?.max).toBe(2);
     expect(politics?.step).toBe(0.5);
     expect(politics?.ariaLabel).toBe("Politics multiplier");
-    expect(politics?.valueText).toBe("0.5 · Less Politics");
-    expect(politics?.showValue).toBe(true);
-    await politics?.updateComplete;
-    expect(politics?.shadowRoot?.querySelector(".value")?.textContent).toContain(
-      "0.5 · Less Politics",
-    );
+    expect(politics?.valueText).toBe("Less politics");
+    if (!politics) throw new Error("Politics slider was not rendered");
+    expect(labelValue(politics).textContent).toBe("Less politics");
 
     const sliders = Array.from(
       element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
@@ -286,7 +290,13 @@ describe("SettingsPage", () => {
     expect(sources.every((slider) => slider.min === 0 && slider.max === 1)).toBe(true);
     // The Prompt source renders last, inside the Features in progress box.
     expect(sources.map((slider) => slider.valueText)).toEqual(["30%", "20%", "25%", "25%", "0%"]);
-    expect(sources.every((slider) => slider.showValue)).toBe(true);
+    expect(sources.map((slider) => labelValue(slider).textContent)).toEqual([
+      "30%",
+      "20%",
+      "25%",
+      "25%",
+      "0%",
+    ]);
     expect(element.shadowRoot?.querySelectorAll(".source-lock-btn")).toHaveLength(5);
     const sourceCards = element.shadowRoot?.querySelectorAll(".source-slider-card");
     expect(sourceCards).toHaveLength(5);
@@ -294,16 +304,21 @@ describe("SettingsPage", () => {
       expect(
         Array.from(card.children).some((child) => child.classList.contains("source-lock-btn")),
       ).toBe(true);
-      expect(
-        Array.from(card.children).some((child) => child.classList.contains("component-title")),
-      ).toBe(true);
+      const row = Array.from(card.children).find((child) =>
+        child.classList.contains("control-label-row"),
+      );
+      expect(Array.from(row?.children ?? [], (child) => child.className)).toEqual([
+        "component-title",
+        "control-value",
+      ]);
       expect(card.querySelector(".source-slider-main icon-range-slider")).not.toBeNull();
     }
 
     expect(sliders.find((slider) => slider.ariaLabel === "Show posts from")).toBeUndefined();
-    expect(sliders.every((slider) => slider.ticks === 5)).toBe(true);
     await Promise.all(sliders.map((slider) => slider.updateComplete));
     for (const slider of sliders) {
+      expect(slider.hasAttribute("ticks")).toBe(false);
+      expect(slider.shadowRoot?.querySelector(".tick, .value")).toBeNull();
       expect("icons" in slider).toBe(false);
       expect(slider.shadowRoot?.querySelector(".icon-thumb img")).toBeNull();
     }
@@ -322,7 +337,10 @@ describe("SettingsPage", () => {
     ).toBeNull();
 
     await openVarietyView(element);
-    expect(slider(element, "Show posts from").ticks).toBe(6);
+    const timeWindow = slider(element, "Show posts from");
+    await timeWindow.updateComplete;
+    expect(timeWindow.shadowRoot?.querySelector(".tick, .value")).toBeNull();
+    expect(labelValue(timeWindow).textContent).toBe("Past 7 days");
     expect(resetLink(element).disabled).toBe(true);
     expect(resetLink(element).textContent.trim()).toBe("Reset everything to defaults");
   });
@@ -364,9 +382,7 @@ describe("SettingsPage", () => {
     );
     expect(sliders.find((slider) => slider.ariaLabel === "Following amount")?.value).toBe(0.55);
     expect(purposeSlider(element).value).toBe(0.65);
-    expect(element.shadowRoot?.querySelector(".purpose-balance-value")?.textContent).toContain(
-      "35% vs 65%",
-    );
+    expect(labelValue(purposeSlider(element)).textContent).toBe("Leans constructive");
     await openVarietyView(element);
     expect(slider(element, "Show posts from").value).toBe(2);
   });
@@ -482,7 +498,10 @@ describe("SettingsPage", () => {
     );
 
     await openVarietyView(element);
-    expect(slider(element, "Show posts from").ticks).toBe(6);
+    const timeWindow = slider(element, "Show posts from");
+    await timeWindow.updateComplete;
+    expect(timeWindow.shadowRoot?.querySelector(".tick, .value")).toBeNull();
+    expect(labelValue(timeWindow).textContent).toBe("Past 7 days");
     expect(element.shadowRoot?.querySelector(".section-variety")).toBeNull();
     expect(element.shadowRoot?.querySelectorAll("icon-range-slider")).toHaveLength(1);
   });
@@ -510,7 +529,7 @@ describe("SettingsPage", () => {
     );
   });
 
-  it("links Constructive details to the long-form explanation", async () => {
+  it("links Tone details to the Constructive long-form explanation", async () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
@@ -518,16 +537,26 @@ describe("SettingsPage", () => {
     await element.updateComplete;
 
     element.shadowRoot
-      ?.querySelector<HTMLButtonElement>('[aria-label="Learn more about Constructive"]')
+      ?.querySelector<HTMLButtonElement>('[aria-label="Learn more about Tone"]')
       ?.click();
     await element.updateComplete;
+
+    const description = element.shadowRoot?.querySelector(".popup-description")?.textContent;
+    expect(description).toBe(
+      "Every post gets two scores: how likely you are to engage with it, and how constructive it reads. Tone sets how the two are blended.",
+    );
+    expect(testState.rootStore.services.analyticsService.capture).toHaveBeenCalledWith(
+      "howItWorksComponentClicked",
+      expect.objectContaining({ component_id: "tone" }),
+    );
 
     const link = element.shadowRoot?.querySelector<HTMLAnchorElement>(".popup-more");
     expect(link?.textContent).toContain("More");
     expect(link?.href).toBe("https://www.greenearth.social/p/what-does-constructive-mean");
     expect(link?.target).toBe("_blank");
     const row = element.shadowRoot?.querySelector(".popup-detail-row");
-    expect(row?.querySelector(".popup-metric-value")?.textContent).toBe("50%");
+    expect(row?.querySelector(".popup-metric-label")?.textContent).toBe("Current");
+    expect(row?.querySelector(".popup-metric-value")?.textContent).toBe("A mix");
     expect(row?.lastElementChild).toBe(link);
   });
 
@@ -1078,10 +1107,11 @@ describe("SettingsPage", () => {
     expect(derivedFollowing?.min).toBe(0);
     expect(derivedFollowing?.max).toBe(1);
     expect(derivedFollowing?.value).toBe(0.4);
-    expect(derivedFollowing?.showValue).toBe(true);
     expect(derivedFollowing?.valueText).toBe("40%");
+    if (!derivedFollowing) throw new Error("Following slider was not rendered");
+    expect(labelValue(derivedFollowing).textContent).toBe("40%");
 
-    derivedFollowing?.dispatchEvent(
+    derivedFollowing.dispatchEvent(
       new CustomEvent("slider-change", {
         bubbles: true,
         composed: true,
@@ -1103,11 +1133,11 @@ describe("SettingsPage", () => {
   });
 
   it.each([
-    { value: 0, label: "0 · Min Politics" },
-    { value: 0.5, label: "0.5 · Less Politics" },
-    { value: 1, label: "1.0 · Neutral" },
-    { value: 1.5, label: "1.5 · More Politics" },
-    { value: 2, label: "2.0 · Max Politics" },
+    { value: 0, label: "Far less politics" },
+    { value: 0.5, label: "Less politics" },
+    { value: 1, label: "No change" },
+    { value: 1.5, label: "More politics" },
+    { value: 2, label: "Far more politics" },
   ])(
     "shows saved Politics $value with its label in the slider and explanation",
     async ({ value, label }) => {
@@ -1141,23 +1171,24 @@ describe("SettingsPage", () => {
 
       const author = penaltySlider(element, "Same person again");
       const topic = penaltySlider(element, "Same topic again");
-      expect(author.value).toBe(0.2);
+      // The sliders run the other way from the saved values.
+      expect(author.value).toBe(0.8);
       expect(author.min).toBe(0);
       expect(author.max).toBe(1);
       expect(author.step).toBe(0.1);
-      expect(topic.value).toBe(0.8);
+      expect(topic.value).toBe(0.2);
 
       changeSlider(author, 0.4, "slider-preview");
       await element.updateComplete;
       expect(author.value).toBe(0.4);
-      expect(topic.value).toBe(0.8);
+      expect(topic.value).toBe(0.2);
       expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
 
       changeSlider(author, 0.4);
       await Promise.resolve();
       expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledExactlyOnceWith(
         feedName,
-        { authorPenalty: 0.4 },
+        { authorPenalty: 0.6 },
         {},
       );
     },
@@ -1426,7 +1457,7 @@ describe("SettingsPage", () => {
     },
   );
 
-  it("uses one continuous percentage balance for Ranking and enables Preview", async () => {
+  it("uses one continuous Tone slider for Ranking and enables Preview", async () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
@@ -1437,31 +1468,21 @@ describe("SettingsPage", () => {
       max: 1,
       step: 0.01,
       value: 0.5,
-      valueText: "50% engaging, 50% constructive",
-      showValue: false,
+      valueText: "A mix",
     });
-    expect(balance.ariaLabel).toBe("Engaging to constructive balance");
-    expect(
-      element.shadowRoot?.querySelectorAll(".purpose-balance-card icon-range-slider"),
-    ).toHaveLength(1);
+    await balance.updateComplete;
+    expect(balance.shadowRoot?.querySelector(".value")).toBeNull();
+    expect(balance.ariaLabel).toBe("Tone");
+    expect(labelValue(balance).textContent).toBe("A mix");
+    expect(labelValue(balance).getAttribute("aria-hidden")).toBe("true");
+    expect(element.shadowRoot?.querySelectorAll(".tone-card icon-range-slider")).toHaveLength(1);
+    expect(element.shadowRoot?.querySelectorAll(".tone-card .component-title")).toHaveLength(1);
+    expect(element.shadowRoot?.querySelector(".tone-card")?.textContent).not.toContain("%");
 
     changeSlider(balance, 0.63, "slider-preview");
     await element.updateComplete;
-    expect(element.shadowRoot?.querySelector(".purpose-balance-value")?.textContent).toContain(
-      "37% vs 63%",
-    );
-    expect(
-      element.shadowRoot?.querySelector(".purpose-endpoint-engaging")?.textContent,
-    ).not.toContain("%");
-    expect(
-      element.shadowRoot?.querySelector(".purpose-endpoint-constructive")?.textContent,
-    ).not.toContain("%");
-    expect(
-      element.shadowRoot?.querySelector(
-        ".purpose-endpoint-constructive .question-icon + .component-title-text",
-      )?.textContent,
-    ).toBe("Constructive");
-    expect(purposeSlider(element).valueText).toBe("37% engaging, 63% constructive");
+    expect(labelValue(purposeSlider(element)).textContent).toBe("Leans constructive");
+    expect(purposeSlider(element).valueText).toBe("Leans constructive");
 
     changeSlider(purposeSlider(element), 0.63);
     await Promise.resolve();
@@ -2037,16 +2058,154 @@ describe("SettingsPage", () => {
     );
   });
 
-  it("uses question icons and removes the combined Ranking explanation button", async () => {
+  it("uses info icons and removes the combined Ranking explanation button", async () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
+    const icons = () =>
+      Array.from(element.shadowRoot?.querySelectorAll(".component-title .info-icon") ?? []);
 
-    expect(element.shadowRoot?.querySelectorAll(".component-title .question-icon").length).toBe(8);
+    expect(icons()).toHaveLength(7);
+    expect(icons().every((icon) => icon.textContent === "i")).toBe(true);
+    expect(icons().every((icon) => icon.getAttribute("aria-hidden") === "true")).toBe(true);
     expect(element.shadowRoot?.textContent).not.toContain("Engaging vs. Constructive");
     expect(element.shadowRoot?.querySelector(".master-label")).toBeNull();
     await openVarietyView(element);
-    expect(element.shadowRoot?.querySelectorAll(".component-title .question-icon").length).toBe(3);
+    expect(icons()).toHaveLength(3);
+  });
+
+  it("updates each label-row value while dragging and hides it from screen readers", async () => {
+    const element = await mountSettings();
+    const drag = async (label: string, value: number, shown: string): Promise<void> => {
+      const target = slider(element, label);
+      changeSlider(target, value, "slider-preview");
+      await element.updateComplete;
+      expect(labelValue(target).textContent).toBe(shown);
+      expect(labelValue(target).getAttribute("aria-hidden")).toBe("true");
+    };
+
+    await drag("Following amount", 0.5, "50%");
+    await drag("Tone", 0.9, "Most constructive");
+    await drag("Politics multiplier", 1.5, "More politics");
+    await openVarietyView(element);
+    await drag("Show posts from", 2, "Past 24 hours");
+    await drag("Same person again", 0.2, "Rarely");
+    await drag("Same topic again", 0.9, "Often");
+    expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [0.1249, "Most engaging"],
+    [0.125, "Leans engaging"],
+    [0.3749, "Leans engaging"],
+    [0.375, "A mix"],
+    [0.6249, "A mix"],
+    [0.625, "Leans constructive"],
+    [0.8749, "Leans constructive"],
+    [0.875, "Most constructive"],
+  ])("shows a saved Tone of %s as %s", async (purpose, word) => {
+    testState.values.purpose = purpose;
+    const element = await mountSettings();
+
+    expect(purposeSlider(element).valueText).toBe(word);
+    expect(labelValue(purposeSlider(element)).textContent).toBe(word);
+  });
+
+  it.each([
+    [0.2, "Far less politics"],
+    [0.7, "Less politics"],
+    [1.2, "No change"],
+    [1.3, "More politics"],
+    [1.8, "Far more politics"],
+  ])("shows an off-stop Politics value of %s as %s", async (politics, word) => {
+    testState.values.politics = politics;
+    const element = await mountSettings();
+
+    expect(politicsSlider(element).value).toBe(politics);
+    expect(politicsSlider(element).valueText).toBe(word);
+  });
+
+  it.each([
+    [0, "As often as they post", 1],
+    [0.04, "As often as they post", 0.96],
+    [0.25, "Often", 0.75],
+    [0.45, "Sometimes", 0.55],
+    [0.75, "Rarely", 0.25],
+    [0.96, "Almost never", 0.04],
+    [1, "Almost never", 0],
+  ])("shows a saved penalty of %s as %s on both sliders", async (penalty, word, position) => {
+    testState.values.authorPenalty = penalty;
+    testState.values.topicPenalty = penalty;
+    const element = await mountSettings();
+    await openVarietyView(element);
+
+    for (const label of ["Same person again", "Same topic again"]) {
+      const target = slider(element, label);
+      expect(target.value).toBe(position);
+      expect(target.valueText).toBe(word);
+      expect(labelValue(target).textContent).toBe(word);
+    }
+  });
+
+  it("saves nothing when Settings opens with values between stops", async () => {
+    testState.values.purpose = 0.63;
+    testState.values.politics = 0.7;
+    testState.values.authorPenalty = 0.75;
+    testState.values.topicPenalty = 0.333;
+    const element = await mountSettings();
+    await openVarietyView(element);
+    await Promise.all(
+      Array.from(
+        element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
+        (target) => target.updateComplete,
+      ),
+    );
+    await closeVarietyView(element);
+
+    expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    expect(testState.rootStore.preferencesStore.save).not.toHaveBeenCalled();
+    expect(testState.values).toMatchObject({
+      purpose: 0.63,
+      politics: 0.7,
+      authorPenalty: 0.75,
+      topicPenalty: 0.333,
+    });
+  });
+
+  it.each([
+    ["Same person again", "authorPenalty"],
+    ["Same topic again", "topicPenalty"],
+  ])("saves the unflipped value from the %s slider", async (label, key) => {
+    const element = await mountSettings();
+    await openVarietyView(element);
+
+    // 0.3 on the slider is the saved default of 0.7, so there is nothing to save.
+    changeSlider(slider(element, label), 0.3);
+    await Promise.resolve();
+    expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+
+    changeSlider(slider(element, label), 1);
+    await Promise.resolve();
+    expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledExactlyOnceWith(
+      "your-feed",
+      { [key]: 0 },
+      {},
+    );
+  });
+
+  it("dims the label-row value of a locked source", async () => {
+    const element = await mountSettings();
+    const card = slider(element, "Popular amount").closest(".source-slider-card");
+    // happy-dom does not evaluate :has(), so check its two halves.
+    expect(card?.querySelector("icon-range-slider[disabled]")).toBeNull();
+
+    await clickAndSettle(element, '[aria-label="Lock Popular weight"]');
+
+    expect(card?.querySelector("icon-range-slider[disabled]")).not.toBeNull();
+    expect(card?.querySelector(".control-value")).not.toBeNull();
+    expect(settingsPageStyles.cssText).toMatch(
+      /\.source-slider-card:has\(icon-range-slider\[disabled\]\) \.control-value\s*\{[^}]*opacity:\s*0\.42/,
+    );
   });
 
   it("opens Liked by Following details with its current weight", async () => {
@@ -2059,7 +2218,7 @@ describe("SettingsPage", () => {
       ?.click();
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelector('[role="dialog"]')?.textContent).toContain(
+    expect(element.shadowRoot?.querySelector("dialog")?.textContent).toContain(
       "liked by accounts you follow",
     );
     expect(element.shadowRoot?.querySelector(".popup-metric-value")?.textContent).toBe("0.20");
@@ -2124,9 +2283,7 @@ describe("SettingsPage", () => {
       ?.click();
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelector('[role="dialog"]')?.textContent).toContain(
-      "Trending posts",
-    );
+    expect(element.shadowRoot?.querySelector("dialog")?.textContent).toContain("Trending posts");
     expect(testState.rootStore.services.analyticsService.capture).toHaveBeenCalledWith(
       "howItWorksComponentClicked",
       expect.objectContaining({ component_id: "popular", feed_name: "your-feed" }),
@@ -2204,21 +2361,21 @@ describe("SettingsPage", () => {
         max: 5,
         step: 1,
         value: 2,
-        valueText: "24h",
+        valueText: "Past 24 hours",
       });
       expect(slider(element, "Same person again")).toMatchObject({
         min: 0,
         max: 1,
         step: 0.1,
-        value: 0.3,
-        valueText: "0.3",
+        value: 0.7,
+        valueText: "Often",
       });
       expect(slider(element, "Same topic again")).toMatchObject({
         min: 0,
         max: 1,
         step: 0.1,
-        value: 0.9,
-        valueText: "0.9",
+        value: 0.1,
+        valueText: "Rarely",
       });
       const view = element.shadowRoot?.querySelector(".variety-view");
       expect(view?.getAttribute("aria-label")).toBe("Variety & time window");
@@ -2244,11 +2401,11 @@ describe("SettingsPage", () => {
       ],
       [
         "Same person again",
-        "How often you see posts from the same person close together. Higher values spread them further apart; 0 turns this off.",
+        "How often you see posts from the same person close together. Almost never spreads them out the most.",
       ],
       [
         "Same topic again",
-        "How often you see posts on the same topic close together. Higher values spread them further apart; 0 turns this off.",
+        "How often you see posts on the same topic close together. Almost never spreads them out the most.",
       ],
     ])("explains %s in its info dialog", async (label, description) => {
       const element = await mountSettings();
@@ -2278,6 +2435,18 @@ describe("SettingsPage", () => {
       expect(element.shadowRoot?.querySelector(".section-ranking")).not.toBeNull();
       expect(element.shadowRoot?.activeElement).toBe(
         element.shadowRoot?.querySelector(".variety-edit-btn"),
+      );
+    });
+
+    it("shows the current time window as words in its info dialog", async () => {
+      testState.values.freshness = 3;
+      const element = await mountSettings();
+      await openVarietyView(element);
+
+      await clickAndSettle(element, '[aria-label="Learn more about Show posts from"]');
+
+      expect(element.shadowRoot?.querySelector(".popup-metric-value")?.textContent).toBe(
+        "Past 2 days",
       );
     });
 
@@ -2349,7 +2518,7 @@ describe("SettingsPage", () => {
         { source_weights: "reset_defaults" },
       );
       expect(element.shadowRoot?.querySelector(".variety-view")).not.toBeNull();
-      expect(slider(element, "Same topic again").value).toBe(0.7);
+      expect(slider(element, "Same topic again").value).toBe(0.3);
       expect(resetLink(element).disabled).toBe(true);
       await closeVarietyView(element);
       expect(purposeSlider(element).value).toBe(0.5);
@@ -2375,6 +2544,165 @@ describe("SettingsPage", () => {
       await element.updateComplete;
       expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
       expect(element.shadowRoot?.querySelector(".variety-row")).not.toBeNull();
+    });
+  });
+
+  describe("help sheet", () => {
+    const TONE_INFO = '[aria-label="Learn more about Tone"]';
+
+    function query(element: SettingsElement, selector: string): HTMLElement {
+      const found = element.shadowRoot?.querySelector<HTMLElement>(selector);
+      if (!found) throw new Error(`${selector} was not rendered`);
+      return found;
+    }
+
+    async function settle(element: SettingsElement): Promise<void> {
+      await element.updateComplete;
+      await Promise.resolve();
+    }
+
+    async function openSheet(element: SettingsElement, selector: string) {
+      const trigger = query(element, selector);
+      await clickAndSettle(element, selector);
+      return { trigger, dialog: query(element, "dialog") as HTMLDialogElement };
+    }
+
+    function expectClosedWithFocusOn(element: SettingsElement, trigger: HTMLElement): void {
+      expect(element.shadowRoot?.querySelector("dialog")).toBeNull();
+      expect(element.shadowRoot?.activeElement).toBe(trigger);
+    }
+
+    it("explains Politics", async () => {
+      const element = await mountSettings();
+
+      await openSheet(element, '[aria-label="Learn more about Politics"]');
+
+      expect(query(element, ".popup-description").textContent).toBe(
+        "Moves political posts down or up in your feed. No change leaves them where they are. Even at Far less politics, an important political post can still appear.",
+      );
+    });
+
+    it("opens as a labelled modal with focus on Got it", async () => {
+      const showModal = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+      const element = await mountSettings();
+
+      const { dialog } = await openSheet(element, TONE_INFO);
+
+      expect(showModal).toHaveBeenCalledOnce();
+      expect(dialog.open).toBe(true);
+      expect(dialog.getAttribute("aria-labelledby")).toBe("settings-popup-title");
+      expect(dialog.getAttribute("aria-describedby")).toBe(
+        query(element, ".popup-description").id,
+      );
+      expect(query(element, ".popup-grab").getAttribute("aria-hidden")).toBe("true");
+      const confirm = query(element, ".popup-confirm");
+      expect(confirm.textContent).toBe("Got it");
+      expect(element.shadowRoot?.activeElement).toBe(confirm);
+      showModal.mockRestore();
+    });
+
+    it("has Got it as its only button, with no ×", async () => {
+      const element = await mountSettings();
+
+      const { dialog } = await openSheet(element, TONE_INFO);
+
+      expect(
+        Array.from(dialog.querySelectorAll("button")).map((button) => button.textContent),
+      ).toEqual(["Got it"]);
+      expect(dialog.textContent).not.toContain("×");
+    });
+
+    it("closes on Got it and returns focus to the i", async () => {
+      const element = await mountSettings();
+      const { trigger } = await openSheet(element, TONE_INFO);
+
+      await clickAndSettle(element, ".popup-confirm");
+
+      expectClosedWithFocusOn(element, trigger);
+    });
+
+    it("closes on cancel, and a following close event does not focus twice", async () => {
+      const element = await mountSettings();
+      const { trigger, dialog } = await openSheet(element, TONE_INFO);
+      const focus = vi.spyOn(trigger, "focus");
+
+      dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+      dialog.dispatchEvent(new Event("close"));
+      await settle(element);
+
+      expectClosedWithFocusOn(element, trigger);
+      expect(focus).toHaveBeenCalledOnce();
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    });
+
+    it("closes on a click on the dialog itself and returns focus to the i", async () => {
+      const element = await mountSettings();
+      const { trigger, dialog } = await openSheet(element, TONE_INFO);
+
+      dialog.click();
+      await settle(element);
+
+      expectClosedWithFocusOn(element, trigger);
+    });
+
+    it("stays open on a click inside the content", async () => {
+      const element = await mountSettings();
+      const { dialog } = await openSheet(element, TONE_INFO);
+
+      for (const selector of [".popup-content", ".popup-title", ".popup-description"]) {
+        query(element, selector).click();
+        await settle(element);
+      }
+
+      expect(element.shadowRoot?.querySelector("dialog")).toBe(dialog);
+      expect(dialog.open).toBe(true);
+    });
+
+    it("returns focus to the Features in progress button", async () => {
+      const element = await mountSettings();
+      const { trigger } = await openSheet(
+        element,
+        '[aria-label="Learn more about features in progress"]',
+      );
+
+      await clickAndSettle(element, ".popup-confirm");
+
+      expectClosedWithFocusOn(element, trigger);
+    });
+
+    it("returns focus to an unsupported-penalty pill", async () => {
+      testState.rootStore.preferencesStore.supportsControl.mockImplementation(
+        (_feedName, control) => control !== "author_penalty" && control !== "topic_penalty",
+      );
+      const element = await mountSettings();
+      await openVarietyView(element);
+      const { trigger } = await openSheet(element, ".penalty-pill");
+
+      await clickAndSettle(element, ".popup-confirm");
+
+      expectClosedWithFocusOn(element, trigger);
+    });
+
+    it("closes on a feed switch without returning focus", async () => {
+      const element = await mountSettings();
+      const { trigger } = await openSheet(element, TONE_INFO);
+      const focus = vi.spyOn(trigger, "focus");
+
+      element.selectedAlgorithm = "best-of-friends";
+      await element.updateComplete;
+      await settle(element);
+
+      expect(element.shadowRoot?.querySelector("dialog")).toBeNull();
+      expect(focus).not.toHaveBeenCalled();
+    });
+
+    it("is a bottom sheet, and a centred dialog from 1024px", () => {
+      expect(settingsPageStyles.cssText).toMatch(
+        /\.popup-card\s*\{[^}]*position:\s*fixed;\s*inset:\s*auto 0 0;[^}]*max-width:\s*600px;[^}]*border-radius:\s*26px 26px 0 0/,
+      );
+      expect(settingsPageStyles.cssText).toMatch(
+        /@media \(min-width: 1024px\)\s*\{\s*\.popup-card\s*\{\s*inset:\s*0;\s*width:\s*min\(420px,[^}]*margin:\s*auto;[^}]*border-radius:\s*18px/,
+      );
     });
   });
 });
