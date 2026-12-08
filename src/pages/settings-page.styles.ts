@@ -715,7 +715,8 @@ export const settingsPageStyles = css`
     display: grid;
     grid-template-columns: minmax(0, 1fr) 38px;
     grid-template-rows: auto auto;
-    column-gap: 0.125rem;
+    /* The track ends 3px inside its column, so the lock has 8px on each side. */
+    column-gap: 0.3125rem;
     align-items: center;
     min-width: 0;
     padding: 0.375rem 0.5rem;
@@ -1060,7 +1061,6 @@ export const settingsPageStyles = css`
     place-items: center;
     width: 38px;
     height: 38px;
-    transform: translateX(-7px);
     padding: 0;
     border: 1.5px solid var(--color-border-default);
     border-radius: 9px;
@@ -1640,7 +1640,7 @@ export const settingsPageStyles = css`
     }
 
     .source-slider-card {
-      padding-inline: 0.25rem;
+      padding-left: 0.25rem;
     }
   }
 

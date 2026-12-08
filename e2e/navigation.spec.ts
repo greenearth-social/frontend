@@ -525,14 +525,17 @@ test.describe("feed-scoped navigation", () => {
     const cardBox = await firstSourceCard.boundingBox();
     const sliderBox = await firstSourceCard.locator("icon-range-slider").boundingBox();
     const trackBox = await firstSourceCard.locator(".range-shell").boundingBox();
+    // The drawn track runs past the range shell, under the thumb.
+    const visibleTrackBox = await firstSourceCard.locator(".range-shell .track").boundingBox();
     const lockBox = await firstSourceCard.locator(".source-lock-btn").boundingBox();
     expect(cardBox).not.toBeNull();
     expect(sliderBox).not.toBeNull();
     expect(trackBox).not.toBeNull();
+    expect(visibleTrackBox).not.toBeNull();
     expect(lockBox).not.toBeNull();
     expect(lockBox).toMatchObject({ width: 38, height: 38 });
     expect((trackBox?.width ?? 0) / (sliderBox?.width ?? 1)).toBeGreaterThan(0.75);
-    if (cardBox && sliderBox && trackBox && lockBox) {
+    if (cardBox && sliderBox && trackBox && visibleTrackBox && lockBox) {
       const narrowThumbRadius = 12;
       expect(trackBox.x - narrowThumbRadius).toBeGreaterThanOrEqual(sliderBox.x);
       expect(trackBox.x + trackBox.width + narrowThumbRadius).toBeLessThanOrEqual(
@@ -541,8 +544,9 @@ test.describe("feed-scoped navigation", () => {
       expect(
         Math.abs(lockBox.y + lockBox.height / 2 - (cardBox.y + cardBox.height / 2)),
       ).toBeLessThan(1);
-      const sliderToLockGap = lockBox.x - (trackBox.x + trackBox.width);
+      const sliderToLockGap = lockBox.x - (visibleTrackBox.x + visibleTrackBox.width);
       const lockToRightBorder = cardBox.x + cardBox.width - (lockBox.x + lockBox.width);
+      expect(sliderToLockGap).toBeGreaterThanOrEqual(6);
       expect(Math.abs(sliderToLockGap - lockToRightBorder)).toBeLessThanOrEqual(2);
     }
 
