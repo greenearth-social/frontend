@@ -115,7 +115,9 @@ function slider(element: HTMLElement, ariaLabel: string): IconRangeSlider {
 
 // The visible value in the label row above a slider.
 function labelValue(target: IconRangeSlider): HTMLElement {
-  const value = target.closest(".control-card, .politics-card")?.querySelector(".control-value");
+  const value = target
+    .closest(".control-card, .politics-card, .source-row")
+    ?.querySelector(".control-value");
   if (!(value instanceof HTMLElement)) throw new Error(`${target.ariaLabel} has no label value`);
   return value;
 }
@@ -154,6 +156,46 @@ async function openVarietyView(element: SettingsElement): Promise<void> {
 
 async function closeVarietyView(element: SettingsElement): Promise<void> {
   await clickAndSettle(element, ".variety-back-btn");
+}
+
+async function openSourcesView(element: SettingsElement): Promise<void> {
+  if (element.shadowRoot?.querySelector(".sources-view")) return;
+  await clickAndSettle(element, ".source-value-link");
+}
+
+async function closeSourcesView(element: SettingsElement): Promise<void> {
+  await clickAndSettle(element, ".sources-view .variety-back-btn");
+}
+
+// The four rows on "Where posts come from", by their slider names.
+const SOURCE_ROW_NAMES = [
+  "People you follow",
+  "Liked by them",
+  "Your interests",
+  "Popular",
+] as const;
+
+function sourceShares(element: HTMLElement): number[] {
+  return SOURCE_ROW_NAMES.map((name) => slider(element, `${name} amount`).value);
+}
+
+function mix(
+  following: number,
+  networkLikes: number,
+  authorsTopics: number,
+  popular: number,
+  llm = 0,
+) {
+  return { following, networkLikes, authorsTopics, popular, llm };
+}
+
+// What the mock store's savePatch was last asked to save for source weights.
+function lastSavedWeights(): Record<string, number> {
+  const calls = testState.rootStore.preferencesStore.savePatch.mock.calls;
+  const call = calls[calls.length - 1] as [string, { sourceWeights?: Record<string, number> }];
+  const weights = call[1].sourceWeights;
+  if (!weights) throw new Error("The last save had no source weights");
+  return weights;
 }
 
 describe("SettingsPage", () => {
@@ -285,34 +327,27 @@ describe("SettingsPage", () => {
     const sliders = Array.from(
       element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
     );
-    const sources = sliders.filter((slider) => slider.ariaLabel.endsWith(" amount"));
-    expect(sources).toHaveLength(5);
-    expect(sources.every((slider) => slider.min === 0 && slider.max === 1)).toBe(true);
-    // The Prompt source renders last, inside the Features in progress box.
-    expect(sources.map((slider) => slider.valueText)).toEqual(["30%", "20%", "25%", "25%", "0%"]);
-    expect(sources.map((slider) => labelValue(slider).textContent)).toEqual([
-      "30%",
-      "20%",
-      "25%",
-      "25%",
-      "0%",
-    ]);
-    expect(element.shadowRoot?.querySelectorAll(".source-lock-btn")).toHaveLength(5);
-    const sourceCards = element.shadowRoot?.querySelectorAll(".source-slider-card");
-    expect(sourceCards).toHaveLength(5);
-    for (const card of sourceCards ?? []) {
-      expect(
-        Array.from(card.children).some((child) => child.classList.contains("source-lock-btn")),
-      ).toBe(true);
-      const row = Array.from(card.children).find((child) =>
-        child.classList.contains("control-label-row"),
-      );
-      expect(Array.from(row?.children ?? [], (child) => child.className)).toEqual([
-        "component-title",
-        "control-value",
-      ]);
-      expect(card.querySelector(".source-slider-main icon-range-slider")).not.toBeNull();
-    }
+    // One Source dial in Sources; the only per-source slider left on the main
+    // page is Prompt, inside the Features in progress box.
+    const dial = slider(element, "Source");
+    expect([dial.min, dial.max, dial.step]).toEqual([0, 4, 1]);
+    expect(dial.value).toBeCloseTo(3, 6);
+    expect(dial.valueText).toBe("Mostly new voices");
+    expect(sliders.filter((candidate) => candidate.ariaLabel.endsWith(" amount"))).toHaveLength(1);
+    const promptSlider = slider(element, "Prompt amount");
+    expect(promptSlider.min === 0 && promptSlider.max === 1).toBe(true);
+    expect(promptSlider.valueText).toBe("0%");
+    expect(labelValue(promptSlider).textContent).toBe("0%");
+    expect(element.shadowRoot?.querySelectorAll(".source-slider-card")).toHaveLength(1);
+    expect(element.shadowRoot?.querySelector(".source-lock-btn")).toBeNull();
+    expect(
+      element.shadowRoot?.querySelector(".source-dial-card .component-title")?.textContent,
+    ).toContain("Source");
+    const link = element.shadowRoot?.querySelector<HTMLButtonElement>(".source-value-link");
+    expect(link?.textContent.replace(/\s+/g, " ").trim()).toBe("Mostly new voices ›");
+    expect(link?.getAttribute("aria-label")).toBe(
+      "Where posts come from, currently Mostly new voices",
+    );
 
     expect(sliders.find((slider) => slider.ariaLabel === "Show posts from")).toBeUndefined();
     await Promise.all(sliders.map((slider) => slider.updateComplete));
@@ -324,8 +359,8 @@ describe("SettingsPage", () => {
     }
     expect(sliders.find((slider) => slider.ariaLabel === "Source rank")).toBeUndefined();
     expect(element.shadowRoot?.querySelector(".source-master-column")).toBeNull();
-    expect(element.shadowRoot?.textContent).toContain("Liked by Following");
-    expect(element.shadowRoot?.textContent).toContain("Liked Authors/Topics");
+    expect(element.shadowRoot?.textContent).not.toContain("Liked by Following");
+    expect(element.shadowRoot?.textContent).not.toContain("Liked Authors/Topics");
     expect(element.shadowRoot?.querySelector("h1")?.getAttribute("aria-label")).toBe(
       "MySky Settings",
     );
@@ -377,10 +412,12 @@ describe("SettingsPage", () => {
     await Promise.resolve();
     await element.updateComplete;
 
-    const sliders = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    );
-    expect(sliders.find((slider) => slider.ariaLabel === "Following amount")?.value).toBe(0.55);
+    // 55% following sits between "Mostly people you follow" and "Balanced".
+    expect(slider(element, "Source").value).toBeCloseTo(1.83, 2);
+    expect(slider(element, "Source").valueText).toBe("Balanced");
+    await openSourcesView(element);
+    expect(slider(element, "People you follow amount").value).toBe(0.55);
+    await closeSourcesView(element);
     expect(purposeSlider(element).value).toBe(0.65);
     expect(labelValue(purposeSlider(element)).textContent).toBe("Leans constructive");
     await openVarietyView(element);
@@ -470,11 +507,12 @@ describe("SettingsPage", () => {
     await element.updateComplete;
     await closeVarietyView(element);
 
-    const following = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Following amount");
-    expect(following?.value).toBe(0.3);
-    expect(following?.disabled).toBe(false);
+    const dial = slider(element, "Source");
+    expect(dial.value).toBeCloseTo(3, 6);
+    expect(dial.valueText).toBe("Mostly new voices");
+    expect(dial.disabled).toBe(false);
+    await openSourcesView(element);
+    expect(sourceShares(element)).toEqual([0.3, 0.2, 0.25, 0.25]);
 
     finishReset?.(true);
     await Promise.resolve();
@@ -565,35 +603,17 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const following = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Following amount");
-    expect(following).toBeDefined();
+    await openSourcesView(element);
+    const following = slider(element, "People you follow amount");
 
-    following?.dispatchEvent(
-      new CustomEvent("slider-preview", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0.53 },
-      }),
-    );
+    changeSlider(following, 0.53, "slider-preview");
     await element.updateComplete;
-    following?.dispatchEvent(
-      new CustomEvent("slider-preview", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0.6 },
-      }),
-    );
+    changeSlider(following, 0.6, "slider-preview");
     await element.updateComplete;
-    expect(following?.valueText).toBe("60%");
-    following?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0.6 },
-      }),
-    );
+    expect(following.valueText).toBe("Most, 60%");
+    expect(labelValue(following).textContent).toBe("Most");
+    expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    changeSlider(following, 0.6);
 
     expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
       "your-feed",
@@ -615,24 +635,12 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const following = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Following amount");
-    following?.dispatchEvent(
-      new CustomEvent("slider-preview", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0 },
-      }),
-    );
+    await openSourcesView(element);
+    const following = slider(element, "People you follow amount");
+    changeSlider(following, 0, "slider-preview");
     await element.updateComplete;
-    following?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0 },
-      }),
-    );
+    expect(following.valueText).toBe("None, 0%");
+    changeSlider(following, 0);
 
     expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
       "your-feed",
@@ -662,7 +670,7 @@ describe("SettingsPage", () => {
       element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
     ).map((slider) => slider.ariaLabel);
     expect(labels).not.toContain("Prompt amount");
-    expect(labels).toContain("Following amount");
+    expect(labels).toContain("Source");
   });
 
   it("puts the Prompt card in the Features in progress box, not under Sources", async () => {
@@ -672,15 +680,12 @@ describe("SettingsPage", () => {
 
     expect(element.shadowRoot?.querySelector(".section-features .prompt-card")).not.toBeNull();
     expect(element.shadowRoot?.querySelector(".section-candidate .prompt-card")).toBeNull();
-    const sourceLabels = Array.from(
-      element.shadowRoot?.querySelectorAll(".section-candidate .source-slider-card") ?? [],
-    ).map((card) => card.querySelector(".component-title-text")?.textContent);
-    expect(sourceLabels).toEqual([
-      "Following",
-      "Liked by Following",
-      "Liked Authors/Topics",
-      "Popular",
-    ]);
+    expect(
+      element.shadowRoot?.querySelectorAll(".section-candidate .source-slider-card"),
+    ).toHaveLength(0);
+    expect(
+      element.shadowRoot?.querySelector(".section-candidate .source-dial-card"),
+    ).not.toBeNull();
   });
 
   it("hides the Features in progress box on feeds without the Prompt source", async () => {
@@ -704,10 +709,7 @@ describe("SettingsPage", () => {
     ).find((candidate) => candidate.ariaLabel === "Prompt amount");
     expect(slider?.disabled).toBe(true);
     expect(slider?.value).toBe(0);
-    expect(
-      element.shadowRoot?.querySelector<HTMLButtonElement>('[aria-label="Lock Prompt weight"]')
-        ?.disabled,
-    ).toBe(true);
+    expect(element.shadowRoot?.querySelector(".source-lock-btn")).toBeNull();
   });
 
   it("wakes the Prompt slider at 20% only after the fit succeeds", async () => {
@@ -863,10 +865,6 @@ describe("SettingsPage", () => {
     const send = reopened.shadowRoot?.querySelector<HTMLButtonElement>(".prompt-send-btn");
     expect(send?.textContent).toContain("Thinking…");
     expect(send?.disabled).toBe(true);
-    reopened.shadowRoot
-      ?.querySelector<HTMLButtonElement>('[aria-label="Lock Following weight"]')
-      ?.click();
-    await reopened.updateComplete;
 
     finishFit();
     await Promise.resolve();
@@ -881,7 +879,7 @@ describe("SettingsPage", () => {
     expect(store.savePatch).toHaveBeenCalledWith(
       "your-feed",
       expect.objectContaining({
-        sourceWeights: expect.objectContaining({ following: 0.3, llm: 0.2 }) as unknown,
+        sourceWeights: expect.objectContaining({ following: 0.24, llm: 0.2 }) as unknown,
       }),
       { source_weights: "llm" },
     );
@@ -921,7 +919,7 @@ describe("SettingsPage", () => {
     expect(store.llmPromptFresh).toBe(true);
   });
 
-  it("wakes a Prompt slider locked at zero when the prompt is replaced", async () => {
+  it("wakes a Prompt slider at zero when the prompt is replaced", async () => {
     const store = testState.rootStore.preferencesStore;
     store.llmPromptFitted = true;
     store.llmPrompt = { promptKey: "v1", prompt: "old", createdAt: "2026-09-17T10:00:00Z" };
@@ -932,10 +930,6 @@ describe("SettingsPage", () => {
     });
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
-    await element.updateComplete;
-    element.shadowRoot
-      ?.querySelector<HTMLButtonElement>('[aria-label="Lock Prompt weight"]')
-      ?.click();
     await element.updateComplete;
 
     const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
@@ -1014,122 +1008,447 @@ describe("SettingsPage", () => {
     expect(preview?.disabled).toBe(false);
   });
 
-  it("lets four of five sources be locked once a prompt is fitted", async () => {
-    const store = testState.rootStore.preferencesStore;
-    testState.values.sourceWeights = {
-      following: 0.24,
-      networkLikes: 0.16,
-      authorsTopics: 0.2,
-      popular: 0.2,
-      llm: 0.2,
-    };
-    store.llmPromptFitted = true;
-    store.llmPrompt = { promptKey: "v1", prompt: "old", createdAt: "2026-09-17T10:00:00Z" };
-    const element = document.createElement("settings-page");
-    document.body.appendChild(element);
-    await element.updateComplete;
-    const lock = (label: string) =>
-      element.shadowRoot?.querySelector<HTMLButtonElement>(`[aria-label="Lock ${label} weight"]`);
+  describe("Source dial", () => {
+    const FITTED_MIX = mix(0.24, 0.16, 0.2, 0.2, 0.2);
 
-    for (const label of ["Prompt", "Following", "Liked by Following"]) {
-      lock(label)?.click();
-      await element.updateComplete;
+    function fitPrompt(): void {
+      const store = testState.rootStore.preferencesStore;
+      store.llmPromptFitted = true;
+      store.llmPrompt = { promptKey: "v1", prompt: "old", createdAt: "2026-09-17T10:00:00Z" };
     }
-    expect(lock("Popular")?.disabled).toBe(false);
 
-    lock("Popular")?.click();
-    await element.updateComplete;
-    expect(lock("Liked Authors/Topics")?.disabled).toBe(true);
-    expect(element.shadowRoot?.querySelectorAll('[aria-pressed="true"]')).toHaveLength(4);
+    it.each([
+      { position: 0, label: "People you follow", shares: mix(1, 0, 0, 0) },
+      { position: 1, label: "Mostly people you follow", shares: mix(0.7, 0.1, 0.1, 0.1) },
+      { position: 2, label: "Balanced", shares: mix(0.5, 0.2, 0.15, 0.15) },
+      { position: 4, label: "New voices", shares: mix(0, 0.1, 0.45, 0.45) },
+    ])(
+      "sets the $position stop's mix, $label, and saves it with source_mix_master",
+      async ({ position, label, shares }) => {
+        const element = await mountSettings();
+        const dial = slider(element, "Source");
+
+        changeSlider(dial, position, "slider-preview");
+        await element.updateComplete;
+        expect(dial.valueText).toBe(label);
+        expect(element.shadowRoot?.querySelector(".source-value-link")?.textContent).toContain(
+          label,
+        );
+        expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+
+        changeSlider(dial, position);
+        expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledTimes(1);
+        expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
+          "your-feed",
+          { sourceWeights: shares },
+          { source_weights: "source_mix_master" },
+        );
+      },
+    );
+
+    it("saves nothing when the dial is released on the mix it already has", async () => {
+      const element = await mountSettings();
+      changeSlider(slider(element, "Source"), 3, "slider-preview");
+      await element.updateComplete;
+      changeSlider(slider(element, "Source"), 3);
+      expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { shares: mix(0.62, 0.14, 0.12, 0.12), position: 1.4, label: "Mostly people you follow" },
+      { shares: mix(0.58, 0.16, 0.13, 0.13), position: 1.6, label: "Balanced" },
+      { shares: mix(0.42, 0.2, 0.19, 0.19), position: 2.4, label: "Balanced" },
+      { shares: mix(0.38, 0.2, 0.21, 0.21), position: 2.6, label: "Mostly new voices" },
+    ])("shows the nearest label for a mix at $position", async ({ shares, position, label }) => {
+      testState.values.sourceWeights = shares;
+      const element = await mountSettings();
+      const dial = slider(element, "Source");
+      expect(dial.value).toBeCloseTo(position, 1);
+      expect(dial.valueText).toBe(label);
+      expect(element.shadowRoot?.querySelector(".source-value-link")?.textContent).toContain(label);
+    });
+
+    it("keeps a Prompt share and fits the stop's mix around it", async () => {
+      fitPrompt();
+      testState.values.sourceWeights = FITTED_MIX;
+      const element = await mountSettings();
+      const dial = slider(element, "Source");
+      // The Prompt share doesn't move the dial: the other four are still the default mix.
+      expect(dial.value).toBeCloseTo(3, 6);
+
+      changeSlider(dial, 0, "slider-preview");
+      await element.updateComplete;
+      changeSlider(dial, 0);
+
+      expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
+        "your-feed",
+        { sourceWeights: mix(0.8, 0, 0, 0, 0.2) },
+        { source_weights: "source_mix_master" },
+      );
+    });
+
+    // What the store holds is what the sliders show, on any fresh render (a
+    // reload, or another device that loads the same saved shares).
+    it("reads each saved stop back as the same position after a fresh render", async () => {
+      const presets = [
+        mix(1, 0, 0, 0),
+        mix(0.7, 0.1, 0.1, 0.1),
+        mix(0.5, 0.2, 0.15, 0.15),
+        mix(0.3, 0.2, 0.25, 0.25),
+        mix(0, 0.1, 0.45, 0.45),
+      ];
+      for (const [index, preset] of presets.entries()) {
+        testState.values.sourceWeights = preset;
+        for (let render = 0; render < 2; render++) {
+          document.body.replaceChildren();
+          const element = await mountSettings();
+          expect(slider(element, "Source").value).toBeCloseTo(index, 6);
+          await openSourcesView(element);
+          expect(sourceShares(element)).toEqual([
+            preset.following,
+            preset.networkLikes,
+            preset.authorsTopics,
+            preset.popular,
+          ]);
+        }
+      }
+    });
   });
 
-  it("edits source percentages while preserving locked sources", async () => {
-    const element = document.createElement("settings-page");
-    document.body.appendChild(element);
-    await element.updateComplete;
+  describe("Where posts come from", () => {
+    it("opens from the value link, then closes with focus back on the link", async () => {
+      const element = await mountSettings();
+      expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
 
-    const networkLock = element.shadowRoot?.querySelector<HTMLButtonElement>(
-      '[aria-label="Lock Liked by Following weight"]',
-    );
-    networkLock?.click();
-    await element.updateComplete;
-    expect(networkLock?.getAttribute("aria-pressed")).toBe("true");
-    const slidersAfterLock = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    );
-    expect(
-      slidersAfterLock.find((slider) => slider.ariaLabel === "Liked by Following amount")?.disabled,
-    ).toBe(true);
-    expect(slidersAfterLock.find((slider) => slider.ariaLabel === "Source rank")).toBeUndefined();
-    const cappedFollowing = slidersAfterLock.find(
-      (slider) => slider.ariaLabel === "Following amount",
-    );
-    expect(cappedFollowing?.max).toBe(0.8);
-    expect(cappedFollowing?.scaleMin).toBe(0);
-    expect(cappedFollowing?.scaleMax).toBe(1);
-    cappedFollowing?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0.4 },
-      }),
-    );
+      await openSourcesView(element);
+      expect(element.shadowRoot?.querySelector(".source-dial-card")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".section-ranking")).toBeNull();
+      const back = element.shadowRoot?.querySelector<HTMLButtonElement>(
+        ".sources-view .variety-back-btn",
+      );
+      expect(back?.textContent.replace(/\s+/g, " ").trim()).toBe("Where posts come from");
+      expect(element.shadowRoot?.activeElement).toBe(back);
+      expect(element.shadowRoot?.querySelector(".variety-subtitle")?.textContent.trim()).toBe(
+        "Move one and the others make room. The bar shows what your feed holds now.",
+      );
+      expect(element.shadowRoot?.querySelector(".mix-panel-title")?.textContent).toBe(
+        "In your feed now",
+      );
 
-    expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
-      "your-feed",
+      await closeSourcesView(element);
+      expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+      expect(element.shadowRoot?.activeElement).toBe(
+        element.shadowRoot?.querySelector(".source-value-link"),
+      );
+      expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    });
+
+    it("has four bare rows with a dot, name, description, words and a slider", async () => {
+      const element = await mountSettings();
+      await openSourcesView(element);
+
+      const rows = Array.from(element.shadowRoot?.querySelectorAll(".source-row") ?? []);
+      expect(rows.map((row) => row.querySelector(".source-row-name")?.textContent.trim())).toEqual([
+        "People you follow",
+        "Liked by them",
+        "Your interests",
+        "Popular",
+      ]);
+      expect(
+        rows.map((row) => row.querySelector(".source-row-description")?.textContent.trim()),
+      ).toEqual([
+        "Posts from accounts you follow",
+        "Posts the people you follow liked",
+        "Authors and topics you've liked before",
+        "Trending across all of Bluesky",
+      ]);
+      expect(rows.every((row) => row.querySelector(".source-dot") !== null)).toBe(true);
+      expect(rows.some((row) => row.classList.contains("control-card"))).toBe(false);
+      expect(rows.map((row) => row.getAttribute("style"))).toEqual([
+        "--source-color: var(--bluesky-brand);",
+        "--source-color: var(--color-data-liked);",
+        "--source-color: var(--color-data-interests);",
+        "--source-color: var(--color-data-popular);",
+      ]);
+      expect(rows.map((row) => row.querySelector(".control-value")?.textContent)).toEqual([
+        "Some",
+        "Some",
+        "Some",
+        "Some",
+      ]);
+      for (const name of SOURCE_ROW_NAMES) {
+        const row = slider(element, `${name} amount`);
+        expect([row.min, row.max, row.step]).toEqual([0, 1, 0.01]);
+        expect([row.scaleMin, row.scaleMax]).toEqual([0, 1]);
+      }
+      expect(slider(element, "People you follow amount").valueText).toBe("Some, 30%");
+      expect(slider(element, "Your interests amount").valueText).toBe("Some, 25%");
+      expect(element.shadowRoot?.querySelector(".prompt-card")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".mix-bar")?.nextElementSibling).toBeNull();
+    });
+
+    it("draws a bar that matches the saved shares, with a text alternative", async () => {
+      testState.values.sourceWeights = mix(0.55, 0.15, 0.2, 0.1);
+      const element = await mountSettings();
+      await openSourcesView(element);
+
+      const bar = element.shadowRoot?.querySelector<HTMLElement>(".mix-bar");
+      expect(bar?.getAttribute("role")).toBe("img");
+      expect(bar?.getAttribute("aria-label")).toBe(
+        "In your feed now: People you follow 55%, Liked by them 15%, Your interests 20%, Popular 10%",
+      );
+      // Segments are sized by flex-grow (share times 100) from a zero basis.
+      const grows = Array.from(bar?.querySelectorAll<HTMLElement>(".mix-segment") ?? []).map(
+        (segment) => Number.parseFloat(segment.style.flexGrow),
+      );
+      expect(grows).toHaveLength(4);
+      grows.forEach((grow, index) => {
+        expect(grow).toBeCloseTo([55, 15, 20, 10][index] ?? -1, 6);
+      });
+      expect(grows.reduce((sum, grow) => sum + grow, 0)).toBeCloseTo(100, 6);
+      expect(
+        Array.from(bar?.querySelectorAll<HTMLElement>(".mix-segment") ?? []).some(
+          (segment) => segment.style.width !== "",
+        ),
+      ).toBe(false);
+      expect(settingsPageStyles.cssText).toMatch(
+        /\.mix-segment\s*\{[^}]*flex:\s*0 0 0[^}]*transition:\s*flex-grow/s,
+      );
+      expect(bar?.querySelector("legend, .legend")).toBeNull();
+    });
+
+    it("adds a Prompt segment only while its share is above zero", async () => {
+      const store = testState.rootStore.preferencesStore;
+      store.llmPromptFitted = true;
+      store.llmPrompt = { promptKey: "v1", prompt: "old", createdAt: "2026-09-17T10:00:00Z" };
+      testState.values.sourceWeights = mix(0.24, 0.16, 0.2, 0.2, 0.2);
+      const element = await mountSettings();
+      await openSourcesView(element);
+
+      const bar = element.shadowRoot?.querySelector<HTMLElement>(".mix-bar");
+      expect(bar?.querySelectorAll(".mix-segment")).toHaveLength(5);
+      expect(bar?.getAttribute("aria-label")).toBe(
+        "In your feed now: People you follow 24%, Liked by them 16%, Your interests 20%, Popular 20%, Prompt 20%",
+      );
+      expect(bar?.lastElementChild?.getAttribute("style")).toContain("var(--color-data-prompt)");
+      // Prompt has no row here: its slider stays in Features in progress.
+      expect(element.shadowRoot?.querySelectorAll(".source-row")).toHaveLength(4);
+
+      document.body.replaceChildren();
+      testState.values.sourceWeights = mix(0.3, 0.2, 0.25, 0.25);
+      const without = await mountSettings();
+      await openSourcesView(without);
+      expect(without.shadowRoot?.querySelectorAll(".mix-segment")).toHaveLength(4);
+      expect(
+        without.shadowRoot?.querySelector(".mix-bar")?.getAttribute("aria-label"),
+      ).not.toContain("Prompt");
+    });
+
+    it.each([
+      { share: 0, word: "None" },
+      { share: 0.01, word: "Very few" },
+      { share: 0.09, word: "Very few" },
+      { share: 0.1, word: "A few" },
+      { share: 0.19, word: "A few" },
+      { share: 0.2, word: "Some" },
+      { share: 0.34, word: "Some" },
+      { share: 0.35, word: "A lot" },
+      { share: 0.49, word: "A lot" },
+      { share: 0.5, word: "Most" },
+      { share: 0.99, word: "Most" },
+      { share: 1, word: "All" },
+    ])("says $word for a share of $share", async ({ share, word }) => {
+      testState.values.sourceWeights = mix(share, Math.round((1 - share) * 100) / 100, 0, 0);
+      const element = await mountSettings();
+      await openSourcesView(element);
+
+      const following = slider(element, "People you follow amount");
+      expect(labelValue(following).textContent).toBe(word);
+      expect(following.valueText).toBe(`${word}, ${String(Math.round(share * 100))}%`);
+      // The visible words are hidden from screen readers; the slider says them.
+      expect(labelValue(following).getAttribute("aria-hidden")).toBe("true");
+    });
+
+    it.each([
       {
-        sourceWeights: {
-          following: 0.4,
-          networkLikes: 0.2,
-          authorsTopics: 0.2,
-          popular: 0.2,
-          llm: 0,
-        },
+        name: "People you follow",
+        origin: "following",
+        expected: mix(0.5, 0.14, 0.18, 0.18),
       },
-      { source_weights: "following" },
+      {
+        name: "Liked by them",
+        origin: "network_likes",
+        expected: mix(0.19, 0.5, 0.16, 0.15),
+      },
+      {
+        name: "Your interests",
+        origin: "authors_topics",
+        expected: mix(0.2, 0.13, 0.5, 0.17),
+      },
+      {
+        name: "Popular",
+        origin: "popular",
+        expected: mix(0.2, 0.13, 0.17, 0.5),
+      },
+    ])(
+      "moving $name to 50% shares what is left among the others and saves with $origin",
+      async ({ name, origin, expected }) => {
+        const element = await mountSettings();
+        await openSourcesView(element);
+        const row = slider(element, `${name} amount`);
+
+        changeSlider(row, 0.5, "slider-preview");
+        await element.updateComplete;
+        // The words, the other rows and the bar follow the drag before anything is saved.
+        expect(row.valueText).toBe("Most, 50%");
+        expect(sourceShares(element)).toEqual([
+          expected.following,
+          expected.networkLikes,
+          expected.authorsTopics,
+          expected.popular,
+        ]);
+        const label = element.shadowRoot?.querySelector(".mix-bar")?.getAttribute("aria-label");
+        expect(label).toContain(`${name} 50%`);
+        expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+
+        changeSlider(row, 0.5);
+        expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledTimes(1);
+        expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
+          "your-feed",
+          { sourceWeights: expected },
+          { source_weights: origin },
+        );
+      },
     );
 
-    element.shadowRoot
-      ?.querySelector<HTMLButtonElement>('[aria-label="Lock Liked Authors/Topics weight"]')
-      ?.click();
-    element.shadowRoot
-      ?.querySelector<HTMLButtonElement>('[aria-label="Lock Popular weight"]')
-      ?.click();
-    await element.updateComplete;
-    expect(
-      element.shadowRoot?.querySelector<HTMLButtonElement>('[aria-label="Lock Following weight"]')
-        ?.disabled,
-    ).toBe(true);
-    const derivedFollowing = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Following amount");
-    expect(derivedFollowing?.disabled).toBe(true);
-    expect(derivedFollowing?.min).toBe(0);
-    expect(derivedFollowing?.max).toBe(1);
-    expect(derivedFollowing?.value).toBe(0.4);
-    expect(derivedFollowing?.valueText).toBe("40%");
-    if (!derivedFollowing) throw new Error("Following slider was not rendered");
-    expect(labelValue(derivedFollowing).textContent).toBe("40%");
+    it("keeps the others in proportion to what they had", async () => {
+      const element = await mountSettings();
+      await openSourcesView(element);
+      changeSlider(slider(element, "People you follow amount"), 0.58, "slider-preview");
+      await element.updateComplete;
 
-    derivedFollowing.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0.9 },
-      }),
+      // 0.2 : 0.25 : 0.25 before; 0.42 shared out after.
+      const [, networkLikes, authorsTopics, popular] = sourceShares(element);
+      expect(networkLikes).toBeCloseTo(0.12, 2);
+      expect(authorsTopics).toBeCloseTo(0.15, 2);
+      expect(popular).toBeCloseTo(0.15, 2);
+      expect((networkLikes ?? 0) + (authorsTopics ?? 0) + (popular ?? 0) + 0.58).toBeCloseTo(1, 10);
+    });
+
+    it("lets a source go to None, and gives the mix back when dragged home in one drag", async () => {
+      const element = await mountSettings();
+      await openSourcesView(element);
+      const following = slider(element, "People you follow amount");
+
+      changeSlider(following, 0, "slider-preview");
+      await element.updateComplete;
+      expect(sourceShares(element)).toEqual([0, 0.28, 0.36, 0.36]);
+      expect(labelValue(following).textContent).toBe("None");
+
+      changeSlider(following, 0.3, "slider-preview");
+      await element.updateComplete;
+      expect(sourceShares(element)).toEqual([0.3, 0.2, 0.25, 0.25]);
+      expect(labelValue(following).textContent).toBe("Some");
+
+      // Released where it started: the mix is unchanged, so nothing is saved.
+      changeSlider(following, 0.3);
+      expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    });
+
+    it("starts the next drag from the saved mix, not from the last preview", async () => {
+      const element = await mountSettings();
+      await openSourcesView(element);
+      const following = slider(element, "People you follow amount");
+      changeSlider(following, 0.6, "slider-preview");
+      await element.updateComplete;
+      changeSlider(following, 0.6);
+      expect(lastSavedWeights().following).toBe(0.6);
+      await element.updateComplete;
+
+      // The mock store keeps what was saved, as the real one does.
+      expect(sourceShares(element)[0]).toBeCloseTo(0.6, 6);
+    });
+
+    it("closes when the feed changes and does not come back", async () => {
+      const element = await mountSettings();
+      await openSourcesView(element);
+      expect(element.shadowRoot?.querySelector(".sources-view")).not.toBeNull();
+
+      element.selectedAlgorithm = "best-of-friends";
+      await element.updateComplete;
+      await element.updateComplete;
+      expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+
+      element.selectedAlgorithm = "your-feed";
+      await element.updateComplete;
+      await element.updateComplete;
+      expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".source-dial-card")).not.toBeNull();
+    });
+  });
+
+  describe("source locks are gone", () => {
+    it.each([
+      { feed: "your-feed", fitted: false },
+      { feed: "your-feed", fitted: true },
+      { feed: "best-of-friends", fitted: false },
+      { feed: "random", fitted: false },
+    ] as const)(
+      "has no lock button on $feed (prompt fitted: $fitted)",
+      async ({ feed, fitted }) => {
+        const store = testState.rootStore.preferencesStore;
+        if (fitted) {
+          store.llmPromptFitted = true;
+          store.llmPrompt = { promptKey: "v1", prompt: "old", createdAt: "2026-09-17T10:00:00Z" };
+          testState.values.sourceWeights = mix(0.24, 0.16, 0.2, 0.2, 0.2);
+        }
+        const element = await mountSettings(feed);
+        const noLocks = (): void => {
+          expect(element.shadowRoot?.querySelector(".source-lock-btn")).toBeNull();
+          expect(
+            element.shadowRoot?.querySelector('[aria-pressed]:not([aria-pressed="false"])'),
+          ).toBeNull();
+          const labels = Array.from(element.shadowRoot?.querySelectorAll("button") ?? []).map(
+            (button) => button.getAttribute("aria-label") ?? "",
+          );
+          expect(labels.filter((label) => /lock/i.test(label))).toEqual([]);
+        };
+        noLocks();
+        if (feed === "your-feed") {
+          await openSourcesView(element);
+          noLocks();
+        }
+      },
     );
-    expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledTimes(1);
 
-    expect(
-      element.shadowRoot
-        ?.querySelector('[aria-label="Unlock Liked by Following weight"] svg path')
-        ?.getAttribute("d"),
-    ).toContain("M256 160L256 224");
-    expect(
-      element.shadowRoot
-        ?.querySelector('[aria-label="Lock Following weight"] svg path')
-        ?.getAttribute("d"),
-    ).toContain("M416 160C416 124.7");
+    it("lets every source be moved, including all but one at zero", async () => {
+      testState.values.sourceWeights = mix(0, 0, 0, 1);
+      const element = await mountSettings();
+      await openSourcesView(element);
+      for (const name of SOURCE_ROW_NAMES) {
+        const row = slider(element, `${name} amount`);
+        expect(row.disabled).toBe(false);
+        expect(row.max).toBe(1);
+      }
+    });
+  });
+
+  describe("Best of Friends and Random", () => {
+    it.each(["best-of-friends", "random"] as const)(
+      "keep the fixed source card and have no Source dial on %s",
+      async (feed) => {
+        const element = await mountSettings(feed);
+        expect(element.shadowRoot?.querySelector(".source-dial-card")).toBeNull();
+        expect(element.shadowRoot?.querySelector(".source-value-link")).toBeNull();
+        expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+        const fixed = element.shadowRoot?.querySelector(".fixed-source");
+        expect(fixed?.textContent).toContain(feed === "random" ? "Random" : "Following");
+        const labels = Array.from(
+          element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
+        ).map((candidate) => candidate.ariaLabel);
+        expect(labels).not.toContain("Source");
+      },
+    );
   });
 
   it.each([
@@ -2065,7 +2384,8 @@ describe("SettingsPage", () => {
     const icons = () =>
       Array.from(element.shadowRoot?.querySelectorAll(".component-title .info-icon") ?? []);
 
-    expect(icons()).toHaveLength(7);
+    // Source, Tone, Politics and Prompt.
+    expect(icons()).toHaveLength(4);
     expect(icons().every((icon) => icon.textContent === "i")).toBe(true);
     expect(icons().every((icon) => icon.getAttribute("aria-hidden") === "true")).toBe(true);
     expect(element.shadowRoot?.textContent).not.toContain("Engaging vs. Constructive");
@@ -2084,13 +2404,21 @@ describe("SettingsPage", () => {
       expect(labelValue(target).getAttribute("aria-hidden")).toBe("true");
     };
 
-    await drag("Following amount", 0.5, "50%");
+    // The Source dial's value is a link to the screen, so it is read by its text.
+    changeSlider(slider(element, "Source"), 1, "slider-preview");
+    await element.updateComplete;
+    expect(element.shadowRoot?.querySelector(".source-value-link")?.textContent).toContain(
+      "Mostly people you follow",
+    );
     await drag("Tone", 0.9, "Most constructive");
     await drag("Politics multiplier", 1.5, "More politics");
     await openVarietyView(element);
     await drag("Show posts from", 2, "Past 24 hours");
     await drag("Same person again", 0.2, "Rarely");
     await drag("Same topic again", 0.9, "Often");
+    await closeVarietyView(element);
+    await openSourcesView(element);
+    await drag("Your interests amount", 0.5, "Most");
     expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
   });
 
@@ -2193,14 +2521,11 @@ describe("SettingsPage", () => {
     );
   });
 
-  it("dims the label-row value of a locked source", async () => {
+  it("dims the label-row value of the Prompt source while its slider is disabled", async () => {
     const element = await mountSettings();
-    const card = slider(element, "Popular amount").closest(".source-slider-card");
-    // happy-dom does not evaluate :has(), so check its two halves.
-    expect(card?.querySelector("icon-range-slider[disabled]")).toBeNull();
-
-    await clickAndSettle(element, '[aria-label="Lock Popular weight"]');
-
+    const card = slider(element, "Prompt amount").closest(".source-slider-card");
+    // happy-dom does not evaluate :has(), so check its two halves: the card
+    // holds a disabled slider (no prompt is fitted yet) and has a value to dim.
     expect(card?.querySelector("icon-range-slider[disabled]")).not.toBeNull();
     expect(card?.querySelector(".control-value")).not.toBeNull();
     expect(settingsPageStyles.cssText).toMatch(
@@ -2208,18 +2533,19 @@ describe("SettingsPage", () => {
     );
   });
 
-  it("opens Liked by Following details with its current weight", async () => {
+  it("opens Prompt details with its current weight", async () => {
+    testState.values.sourceWeights = mix(0.24, 0.16, 0.2, 0.2, 0.2);
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
 
     element.shadowRoot
-      ?.querySelector<HTMLButtonElement>('[aria-label="Learn more about Liked by Following"]')
+      ?.querySelector<HTMLButtonElement>('[aria-label="Learn more about Prompt"]')
       ?.click();
     await element.updateComplete;
 
     expect(element.shadowRoot?.querySelector("dialog")?.textContent).toContain(
-      "liked by accounts you follow",
+      "Posts that match a prompt you write",
     );
     expect(element.shadowRoot?.querySelector(".popup-metric-value")?.textContent).toBe("0.20");
   });
@@ -2279,15 +2605,21 @@ describe("SettingsPage", () => {
     await element.updateComplete;
 
     element.shadowRoot
-      ?.querySelector<HTMLButtonElement>('[aria-label="Learn more about Popular"]')
+      ?.querySelector<HTMLButtonElement>('[aria-label="Learn more about Source"]')
       ?.click();
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelector("dialog")?.textContent).toContain("Trending posts");
+    expect(element.shadowRoot?.querySelector("dialog")?.textContent).toContain(
+      "One dial that moves your sources from people you follow toward new voices",
+    );
+    expect(element.shadowRoot?.querySelector(".popup-metric-value")).toBeNull();
     expect(testState.rootStore.services.analyticsService.capture).toHaveBeenCalledWith(
       "howItWorksComponentClicked",
-      expect.objectContaining({ component_id: "popular", feed_name: "your-feed" }),
+      expect.objectContaining({ component_id: "source", feed_name: "your-feed" }),
     );
+    expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    // Opening the explanation doesn't open the screen behind the value link.
+    expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
   });
 
   describe("Variety & time window screen", () => {

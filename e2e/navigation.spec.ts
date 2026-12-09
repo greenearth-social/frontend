@@ -1,6 +1,39 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { ALGORITHMS } from "../src/constants/algorithms";
 import type { RootStore } from "../src/stores/root-store";
+
+const SOURCE_ROW_NAMES = [
+  "People you follow",
+  "Liked by them",
+  "Your interests",
+  "Popular",
+] as const;
+
+/** Opens "Where posts come from" from the Source dial's value link. */
+async function openSourcesView(page: Page): Promise<void> {
+  const view = page.locator("settings-page .sources-view");
+  if ((await view.count()) === 0) {
+    await page.locator("settings-page .source-value-link").click();
+  }
+  await expect(view).toBeVisible();
+}
+
+/** Moves one source slider on the screen and releases it. `share` is 0–1. */
+async function setSourceShare(page: Page, name: string, share: string): Promise<void> {
+  await page
+    .getByRole("slider", { name: `${name} amount`, exact: true })
+    .evaluate((input, next) => {
+      if (!(input instanceof HTMLInputElement)) throw new Error("Expected a range input");
+      input.value = next;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }, share);
+}
+
+/** Reads each source row's value in words, top to bottom. */
+async function expectSourceWords(page: Page, words: string[]): Promise<void> {
+  await expect(page.locator("settings-page .source-row .control-value")).toHaveText(words);
+}
 
 test.describe("feed-scoped navigation", () => {
   test.beforeEach(async ({ page }) => {
@@ -449,25 +482,18 @@ test.describe("feed-scoped navigation", () => {
       window.location.hash = "/settings/your-feed";
     });
     await expect(page).toHaveURL(/#\/settings\/your-feed$/);
-    for (const name of [
-      "Following amount",
-      "Liked by Following amount",
-      "Liked Authors/Topics amount",
-      "Popular amount",
-    ]) {
-      await expect(page.getByRole("slider", { name, exact: true })).toBeVisible();
-    }
+    // One Source dial on the main page; the four sources live on their own screen.
+    const dial = page.getByRole("slider", { name: "Source", exact: true });
+    await expect(dial).toBeVisible();
+    await expect(dial).toHaveAttribute("aria-valuetext", "Mostly new voices");
     await expect(page.getByRole("slider", { name: "Source rank" })).toHaveCount(0);
-    const following = page.getByRole("slider", {
-      name: "Following amount",
-      exact: true,
-    });
-    await following.evaluate((input) => {
-      if (!(input instanceof HTMLInputElement)) throw new Error("Expected a range input");
-      input.value = "0.6";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await openSourcesView(page);
+    for (const name of SOURCE_ROW_NAMES) {
+      await expect(page.getByRole("slider", { name: `${name} amount`, exact: true })).toBeVisible();
+    }
+    await setSourceShare(page, "People you follow", "0.6");
+    await page.getByRole("button", { name: "Back to settings from Where posts come from" }).click();
+    await expect(dial).not.toHaveAttribute("aria-valuetext", "Mostly new voices");
     const tone = page.getByRole("slider", { name: "Tone", exact: true });
     await expect(tone).toHaveAttribute("min", "0");
     await expect(tone).toHaveAttribute("max", "1");
@@ -487,158 +513,145 @@ test.describe("feed-scoped navigation", () => {
 
     await expect(tone).toHaveValue("0.5");
     await expect(tone).toHaveAttribute("aria-valuetext", "A mix");
-    await expect(following).toHaveValue("0.3");
+    await expect(dial).toHaveAttribute("aria-valuetext", "Mostly new voices");
+    await openSourcesView(page);
     await expect(
-      page.getByRole("slider", {
-        name: "Liked by Following amount",
-        exact: true,
-      }),
+      page.getByRole("slider", { name: "People you follow amount", exact: true }),
+    ).toHaveValue("0.3");
+    await expect(
+      page.getByRole("slider", { name: "Liked by them amount", exact: true }),
     ).toHaveValue("0.2");
     await expect(page.getByRole("dialog", { name: "Review this change" })).toHaveCount(0);
   });
 
-  test("keeps the four-source Settings rail usable at 320px", async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 640 });
-    await page.evaluate(() => {
-      window.location.hash = "/settings/your-feed";
-    });
-    await expect(page).toHaveURL(/#\/settings\/your-feed$/);
-
-    const settings = page.locator("settings-page");
-    await expect(page.getByRole("slider", { name: "Source rank" })).toHaveCount(0);
-
-    for (const label of ["Following", "Liked by Following", "Liked Authors/Topics", "Popular"]) {
-      // A `has` locator must start from the page, not from settings-page.
-      const title = page.getByRole("button", {
-        name: `Learn more about ${label}`,
-        exact: true,
+  for (const width of [320, 960, 1600]) {
+    test(`keeps the Source dial and the Where posts come from screen usable at ${String(width)}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 720 });
+      await page.evaluate(() => {
+        window.location.hash = "/settings/your-feed";
       });
-      const card = settings.locator(".source-slider-card").filter({ has: title });
-      const titleBox = await title.boundingBox();
-      const ownSliderBox = await card.locator("icon-range-slider").boundingBox();
-      if (!titleBox || !ownSliderBox) throw new Error(`Expected the ${label} title and slider`);
-      // The name starts at the thumb's outer edge, 3px inside the slider.
-      expect(Math.abs(titleBox.x - (ownSliderBox.x + 3))).toBeLessThanOrEqual(1);
-    }
+      await expect(page).toHaveURL(/#\/settings\/your-feed$/);
 
-    const firstSourceCard = settings.locator(".source-slider-card:not(.prompt-card)").first();
-    const cardBox = await firstSourceCard.boundingBox();
-    const sliderBox = await firstSourceCard.locator("icon-range-slider").boundingBox();
-    const trackBox = await firstSourceCard.locator(".range-shell").boundingBox();
-    // The drawn track runs past the range shell, under the thumb.
-    const visibleTrackBox = await firstSourceCard.locator(".range-shell .track").boundingBox();
-    const lockBox = await firstSourceCard.locator(".source-lock-btn").boundingBox();
-    expect(cardBox).not.toBeNull();
-    expect(sliderBox).not.toBeNull();
-    expect(trackBox).not.toBeNull();
-    expect(visibleTrackBox).not.toBeNull();
-    expect(lockBox).not.toBeNull();
-    expect(lockBox).toMatchObject({ width: 38, height: 38 });
-    expect((trackBox?.width ?? 0) / (sliderBox?.width ?? 1)).toBeGreaterThan(0.75);
-    if (cardBox && sliderBox && trackBox && visibleTrackBox && lockBox) {
-      const narrowThumbRadius = 12;
-      expect(trackBox.x - narrowThumbRadius).toBeGreaterThanOrEqual(sliderBox.x);
-      expect(trackBox.x + trackBox.width + narrowThumbRadius).toBeLessThanOrEqual(
-        sliderBox.x + sliderBox.width,
-      );
-      expect(
-        Math.abs(lockBox.y + lockBox.height / 2 - (cardBox.y + cardBox.height / 2)),
-      ).toBeLessThan(1);
-      const sliderToLockGap = lockBox.x - (visibleTrackBox.x + visibleTrackBox.width);
-      const lockToRightBorder = cardBox.x + cardBox.width - (lockBox.x + lockBox.width);
-      expect(sliderToLockGap).toBeGreaterThanOrEqual(6);
-      expect(Math.abs(sliderToLockGap - lockToRightBorder)).toBeLessThanOrEqual(2);
-    }
+      const settings = page.locator("settings-page");
+      const horizontalOverflow = (): Promise<number> =>
+        settings
+          .locator(".controls-column")
+          .evaluate((column) =>
+            Math.max(
+              column.scrollWidth - column.clientWidth,
+              document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            ),
+          );
 
-    const lockBoxes = await settings.locator(".source-lock-btn").evaluateAll((locks) =>
-      locks.map((lock) => {
-        const box = lock.getBoundingClientRect();
-        return { top: box.top, bottom: box.bottom };
-      }),
-    );
-    for (let index = 1; index < lockBoxes.length; index += 1) {
-      const current = lockBoxes[index];
-      const previous = lockBoxes[index - 1];
-      if (!current || !previous) throw new Error("Expected adjacent source lock buttons");
-      expect(current.top - previous.bottom).toBeGreaterThanOrEqual(16);
-    }
+      // Main page: one dial, no lock buttons, no per-source cards under Sources.
+      const dial = settings.getByRole("slider", { name: "Source", exact: true });
+      await expect(dial).toBeVisible();
+      await expect(dial).toHaveAttribute("aria-valuemax", "4");
+      await expect(dial).toHaveAttribute("aria-valuetext", "Mostly new voices");
+      await expect(settings.locator(".source-lock-btn")).toHaveCount(0);
+      await expect(settings.locator(".section-candidate .source-slider-card")).toHaveCount(0);
+      const link = settings.locator(".source-value-link");
+      await expect(link).toHaveText(/Mostly new voices\s*›/);
+      const linkBox = await link.boundingBox();
+      const dialRowBox = await settings.locator(".source-dial-card").boundingBox();
+      if (!linkBox || !dialRowBox) throw new Error("Expected the value link and the dial card");
+      expect(linkBox.x + linkBox.width).toBeLessThanOrEqual(dialRowBox.x + dialRowBox.width);
+      expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
 
-    const following = page.getByRole("slider", {
-      name: "Following amount",
-      exact: true,
-    });
-    const followingCard = settings.locator(".source-slider-card").filter({ has: following });
-    await expect(followingCard.locator(".control-value")).toHaveText("30%");
-    const networkLock = page.getByRole("button", {
-      name: "Lock Liked by Following weight",
-    });
-    await expect(
-      networkLock.locator("xpath=ancestor::*[contains(@class, 'source-slider-card')]"),
-    ).toHaveCount(1);
-    await networkLock.click();
-    await expect(
-      page.getByRole("button", {
-        name: "Unlock Liked by Following weight",
-      }),
-    ).toHaveAttribute("aria-pressed", "true");
-    await expect(
-      page.getByRole("button", {
-        name: "Unlock Liked by Following weight",
-      }),
-    ).toHaveCSS("background-color", "rgb(76, 123, 244)");
-    await expect(following).toHaveAttribute("aria-valuemax", "0.8");
-    await following.evaluate((input) => {
-      if (!(input instanceof HTMLInputElement)) throw new Error("Expected a range input");
-      input.value = "0.4";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await expect(followingCard.locator(".control-value")).toHaveText("40%");
-    const networkCard = settings.locator(".source-slider-card").filter({
-      has: page.getByRole("slider", { name: "Liked by Following amount", exact: true }),
-    });
-    await expect(networkCard.locator(".control-value")).toHaveText("20%");
-
-    await page
-      .getByRole("button", {
-        name: "Lock Liked Authors/Topics weight",
-      })
-      .click();
-    await page.getByRole("button", { name: "Lock Popular weight" }).click();
-    await expect(following).toBeDisabled();
-    await expect(followingCard.locator(".control-value")).toHaveText("40%");
-    await expect(
-      page.getByRole("button", {
-        name: "Lock Following weight",
-      }),
-    ).toBeDisabled();
-    await expect(page.getByRole("spinbutton")).toHaveCount(0);
-    await expect(settings.locator(".source-controls-help, .percentage-suffix")).toHaveCount(0);
-    const sliderGeometry = await firstSourceCard.locator("icon-range-slider").evaluate((slider) => {
-      const root = slider.shadowRoot;
-      const shell = root?.querySelector(".range-shell")?.getBoundingClientRect();
-      const thumb = root?.querySelector(".icon-thumb")?.getBoundingClientRect();
-      const input = root?.querySelector('input[type="range"]')?.getBoundingClientRect();
-      return {
-        shellHeight: shell?.height ?? 0,
-        thumbWidth: thumb?.width ?? 0,
-        inputHeight: input?.height ?? 0,
+      // The screen: bar on top, four rows, each name and value on one line.
+      await openSourcesView(page);
+      await expect(settings.locator(".mix-bar")).toBeVisible();
+      await expect(settings.locator(".mix-bar")).toHaveAttribute("role", "img");
+      await expect(settings.locator(".mix-segment")).toHaveCount(4);
+      await expect(settings.locator(".source-lock-btn")).toHaveCount(0);
+      await expect(settings.getByRole("spinbutton")).toHaveCount(0);
+      await expect(settings.locator(".source-row-name")).toHaveText(SOURCE_ROW_NAMES.slice());
+      const expectRowsOnOneLine = async (): Promise<void> => {
+        const rows = await settings.locator(".source-row").evaluateAll((elements) =>
+          elements.map((row) => {
+            const lines = (selector: string): number => {
+              const target = row.querySelector(selector);
+              if (!target) throw new Error(`Expected ${selector}`);
+              const range = document.createRange();
+              range.selectNodeContents(target);
+              return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top)))
+                .size;
+            };
+            const name = row.querySelector(".source-row-name")?.getBoundingClientRect();
+            const value = row.querySelector(".control-value")?.getBoundingClientRect();
+            const slider = row.querySelector("icon-range-slider")?.getBoundingClientRect();
+            if (!name || !value || !slider) throw new Error("Expected a name, value and slider");
+            return {
+              // Only the text span: the dot and the name's box sit at other heights.
+              nameLines: lines(".source-row-name > span:not(.source-dot)"),
+              valueLines: lines(".control-value"),
+              centreOffset: Math.abs(name.top + name.height / 2 - (value.top + value.height / 2)),
+              gap: value.left - name.right,
+              rightOffset: Math.abs(slider.right - 3 - value.right),
+            };
+          }),
+        );
+        expect(rows).toHaveLength(4);
+        for (const row of rows) {
+          expect(row.nameLines).toBe(1);
+          expect(row.valueLines).toBe(1);
+          expect(row.centreOffset).toBeLessThanOrEqual(1);
+          expect(row.gap).toBeGreaterThanOrEqual(0);
+          expect(row.rightOffset).toBeLessThanOrEqual(1);
+        }
       };
+      await expectRowsOnOneLine();
+      for (const name of SOURCE_ROW_NAMES) {
+        const row = settings.getByRole("slider", { name: `${name} amount`, exact: true });
+        await expect(row).toHaveAttribute("min", "0");
+        await expect(row).toHaveAttribute("max", "1");
+        await expect(row).toHaveAttribute("step", "0.01");
+      }
+      const geometry = await settings
+        .locator(".source-row icon-range-slider")
+        .first()
+        .evaluate((slider) => {
+          const root = slider.shadowRoot;
+          return {
+            shellHeight: root?.querySelector(".range-shell")?.getBoundingClientRect().height ?? 0,
+            thumbWidth: root?.querySelector(".icon-thumb")?.getBoundingClientRect().width ?? 0,
+            inputHeight:
+              root?.querySelector('input[type="range"]')?.getBoundingClientRect().height ?? 0,
+          };
+        });
+      expect(geometry).toEqual({ shellHeight: 32, thumbWidth: 24, inputHeight: 44 });
+      expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
+
+      // Moving one source makes the others give room, in words and in the bar.
+      await setSourceShare(page, "People you follow", "0.6");
+      await expectSourceWords(page, ["Most", "A few", "A few", "A few"]);
+      await expect(settings.locator(".mix-bar")).toHaveAttribute(
+        "aria-label",
+        /^In your feed now: People you follow 60%, Liked by them \d+%, Your interests \d+%, Popular \d+%$/,
+      );
+      await setSourceShare(page, "Popular", "1");
+      await expectSourceWords(page, ["None", "None", "None", "All"]);
+      await expect(settings.locator(".mix-bar")).toHaveAttribute(
+        "aria-label",
+        "In your feed now: People you follow 0%, Liked by them 0%, Your interests 0%, Popular 100%",
+      );
+      await expectRowsOnOneLine();
+      expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
+      if (width >= 1024) await expect(settings.locator(".feed-column")).toBeVisible();
+
+      // Back: focus returns to the link, and the dial reads the new mix.
+      await settings
+        .getByRole("button", { name: "Back to settings from Where posts come from" })
+        .click();
+      await expect(link).toBeFocused();
+      await expect(link).toHaveText(/New voices\s*›/);
+      await expect(dial).toHaveAttribute("aria-valuetext", "New voices");
+      await expect(settings.getByRole("slider", { name: "Tone", exact: true })).toBeVisible();
+      expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
     });
-    expect(sliderGeometry).toEqual({ shellHeight: 32, thumbWidth: 24, inputHeight: 44 });
-
-    const tone = settings.getByRole("slider", { name: "Tone", exact: true });
-    await expect(tone).toBeVisible();
-    await expect(tone).toHaveAttribute("step", "0.01");
-    await expect(tone).toHaveAttribute("aria-valuetext", "A mix");
-    await expect(settings.locator(".tone-card .control-value")).toHaveText("A mix");
-
-    const overflow = await settings.evaluate((element) => ({
-      clientWidth: element.clientWidth,
-      scrollWidth: element.scrollWidth,
-    }));
-    expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
-  });
+  }
 
   test("uses the mobile drawer as the feed switcher and gives snapshots the full strip", async ({
     page,

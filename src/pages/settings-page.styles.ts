@@ -713,17 +713,14 @@ export const settingsPageStyles = css`
 
   .source-slider-card {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 38px;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto;
-    /* The track ends 3px inside its column, so the lock has 8px on each side. */
-    column-gap: 0.3125rem;
     align-items: center;
     min-width: 0;
     padding: 0.375rem 0.5rem;
   }
 
-  .source-slider-card.inactive .source-slider-main,
-  .source-slider-card.inactive .source-lock-btn {
+  .source-slider-card.inactive .source-slider-main {
     opacity: 0.45;
   }
 
@@ -914,8 +911,7 @@ export const settingsPageStyles = css`
     padding: 0 0.5rem 0.5rem 0.75rem;
   }
 
-  .prompt-card .source-slider-main,
-  .prompt-card .source-lock-btn {
+  .prompt-card .source-slider-main {
     grid-row: 3;
   }
 
@@ -1054,48 +1050,152 @@ export const settingsPageStyles = css`
     grid-row: 1;
   }
 
-  .source-lock-btn {
-    grid-column: 2;
-    grid-row: 1 / 3;
-    display: grid;
-    place-items: center;
-    width: 38px;
-    height: 38px;
+  /* The Source dial: label row, then the slider, in one card. */
+  .source-dial-card {
+    padding: 0.375rem 0.5rem;
+  }
+
+  .source-dial-card > .control-label-row .control-value {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  /* Keeps the slider's z-index: 2 input inside the slider, below the value link's tap area. */
+  .source-dial-card icon-range-slider {
+    isolation: isolate;
+  }
+
+  .source-value-link {
+    position: relative;
+    /* Above the dial's slider, which overlaps the lower part of the tap area. */
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
     padding: 0;
-    border: 1.5px solid var(--color-border-default);
-    border-radius: 9px;
-    background: var(--color-background-input);
-    color: var(--color-text-default);
-    font-family: inherit;
+    border: 0;
+    background: none;
+    color: var(--color-text-link);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: right;
     cursor: pointer;
-    transition:
-      opacity 150ms ease,
-      background-color 150ms ease,
-      border-color 150ms ease;
   }
 
-  .source-lock-btn[aria-pressed="true"] {
-    border-color: var(--color-background-selected);
-    background: var(--color-background-selected);
-    color: var(--color-text-on-accent);
+  .source-value-text {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
   }
 
-  .source-lock-btn:focus-visible {
+  .source-value-chevron {
+    margin-left: 0.3125rem;
+  }
+
+  /* 44px tap area around the smaller link. */
+  .source-value-link::before {
+    position: absolute;
+    top: 50%;
+    right: -0.25rem;
+    left: -0.25rem;
+    height: 44px;
+    content: "";
+    transform: translateY(-50%);
+  }
+
+  .source-value-link:focus-visible {
+    border-radius: 0.25rem;
     outline: var(--focus-ring);
     outline-offset: var(--focus-ring-offset);
   }
 
-  .source-lock-btn:disabled {
-    cursor: not-allowed;
-    border-color: var(--color-background-chip);
-    background: var(--color-background-chip);
-    color: var(--color-text-disabled);
+  /* "Where posts come from": the bar on top, then one row per source. */
+  .mix-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    margin-inline: 0.25rem;
+    padding: 0.75rem;
+    border-radius: 14px;
+    box-sizing: border-box;
+    background: var(--color-background-surface);
   }
 
-  .source-lock-btn svg {
-    width: 17px;
-    height: 17px;
-    fill: currentColor;
+  .mix-panel-title {
+    margin: 0;
+    color: var(--color-text-link);
+    font-size: var(--text-xs);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .mix-bar {
+    display: flex;
+    height: 12px;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+
+  .mix-segment {
+    display: block;
+    /* Sized by flex-grow (the share times 100) from a zero basis, so the
+       segments always fill the bar, even while fast drags restart their
+       transitions. */
+    flex: 0 0 0;
+    height: 100%;
+    transition: flex-grow 0.25s ease;
+  }
+
+  .source-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+    margin: 0.75rem 0.25rem 0;
+  }
+
+  /* Bare on the screen, as in the prototype: the row's edges line up with the
+     panel's, and the label row's own 3px inset lines the text up with the thumb. */
+  .source-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .source-row-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    min-height: 32px;
+    font-size: var(--text-base);
+    font-weight: 700;
+  }
+
+  .source-dot {
+    flex: none;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--source-color);
+  }
+
+  .source-row-description {
+    margin: 0 3px 0.125rem;
+    color: var(--color-text-muted);
+    font-size: var(--text-xs);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  .source-row icon-range-slider {
+    --icon-fill-color: var(--source-color);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mix-segment {
+      transition: none;
+    }
   }
 
   .fixed-source {
@@ -1637,10 +1737,6 @@ export const settingsPageStyles = css`
 
     .control-card {
       padding-inline: 0.5rem;
-    }
-
-    .source-slider-card {
-      padding-left: 0.25rem;
     }
   }
 

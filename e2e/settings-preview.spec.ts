@@ -29,7 +29,17 @@ async function releaseFreshness(page: Page, value: string): Promise<void> {
   }, value);
 }
 
+/** Opens "Where posts come from" from the Source dial's value link. */
+async function openSourcesView(page: Page): Promise<void> {
+  const view = page.locator("settings-page .sources-view");
+  if ((await view.count()) === 0) {
+    await page.locator("settings-page .source-value-link").click();
+  }
+  await expect(view).toBeVisible();
+}
+
 async function setSourcePercentage(page: Page, label: string, value: string): Promise<void> {
+  await openSourcesView(page);
   await page
     .getByRole("slider", { name: `${label} amount`, exact: true })
     .evaluate((input, next) => {
@@ -252,9 +262,7 @@ for (const width of [1280, 320]) {
   });
 }
 
-test("100% Liked by Following reaches Preview and preserves ranked fallback cards", async ({
-  page,
-}) => {
+test("100% Liked by them reaches Preview and preserves ranked fallback cards", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await openSettings(page);
   await page.evaluate(async () => {
@@ -323,7 +331,7 @@ test("100% Liked by Following reaches Preview and preserves ranked fallback card
     };
   });
 
-  await setSourcePercentage(page, "Liked by Following", "100");
+  await setSourcePercentage(page, "Liked by them", "100");
   const preview = page.getByRole("button", { name: "Preview", exact: true });
   await expect(preview).toBeEnabled();
   await preview.click();
@@ -351,7 +359,7 @@ test("100% Liked by Following reaches Preview and preserves ranked fallback card
   });
 });
 
-test("100% Following reaches persistence and Preview with every other source at zero", async ({
+test("100% People you follow reaches persistence and Preview with every other source at zero", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -388,7 +396,7 @@ test("100% Following reaches persistence and Preview with every other source at 
     };
   });
 
-  await setSourcePercentage(page, "Following", "100");
+  await setSourcePercentage(page, "People you follow", "100");
   const preview = page.getByRole("button", { name: "Preview", exact: true });
   await expect(preview).toBeEnabled();
   await preview.click();
@@ -1159,15 +1167,7 @@ for (const width of [320, 960, 1600]) {
       expect(overflow).toBeLessThanOrEqual(0);
     };
 
-    await expectLabelRows([
-      "Following",
-      "Liked by Following",
-      "Liked Authors/Topics",
-      "Popular",
-      "Tone",
-      "Politics",
-      "Prompt",
-    ]);
+    await expectLabelRows(["Source", "Tone", "Politics", "Prompt"]);
     await openVarietyView(page);
     await expectLabelRows(["Show posts from", "Same person again", "Same topic again"]);
   });

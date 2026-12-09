@@ -354,13 +354,12 @@ describe("SettingsPage prompt fit with the real stores", () => {
     expect(root.preferencesStore.valuesFor("your-feed").sourceWeights.llm).toBe(0);
   });
 
-  it("removes the prompt, keeps the draft and clears obsolete history and locks", async () => {
+  it("removes the prompt, keeps the draft and clears obsolete history", async () => {
     const { root, finishFit, finishRemoval, removeLlmPrompt } = await makeRoot();
     const page = await openSettings();
     await sendPrompt(page, "saved prompt");
     finishFit();
     await settle(page);
-    page.shadowRoot?.querySelector<HTMLButtonElement>('[aria-label="Lock Prompt weight"]')?.click();
     const input = page.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
     if (!input) throw new Error("Expected input");
     input.value = "unsent replacement";
@@ -399,7 +398,7 @@ describe("SettingsPage prompt fit with the real stores", () => {
       page.shadowRoot?.querySelector<HTMLButtonElement>('[aria-label="Undo last settings change"]')
         ?.disabled,
     ).toBe(true);
-    expect(page.shadowRoot?.querySelectorAll('[aria-pressed="true"]').length).toBe(0);
+    expect(page.shadowRoot?.querySelector(".source-lock-btn")).toBeNull();
     expect(page.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.disabled).toBe(
       false,
     );

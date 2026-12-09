@@ -1,9 +1,3 @@
-export const UNLOCKED_ICON_PATH =
-  "M416 160C416 124.7 444.7 96 480 96C515.3 96 544 124.7 544 160L544 192C544 209.7 558.3 224 576 224C593.7 224 608 209.7 608 192L608 160C608 89.3 550.7 32 480 32C409.3 32 352 89.3 352 160L352 224L192 224C156.7 224 128 252.7 128 288L128 512C128 547.3 156.7 576 192 576L448 576C483.3 576 512 547.3 512 512L512 288C512 252.7 483.3 224 448 224L416 224L416 160z";
-
-export const LOCKED_ICON_PATH =
-  "M256 160L256 224L384 224L384 160C384 124.7 355.3 96 320 96C284.7 96 256 124.7 256 160zM192 224L192 160C192 89.3 249.3 32 320 32C390.7 32 448 89.3 448 160L448 224C483.3 224 512 252.7 512 288L512 512C512 547.3 483.3 576 448 576L192 576C156.7 576 128 547.3 128 512L128 288C128 252.7 156.7 224 192 224z";
-
 // Same limit as the api's fit route.
 export const MAX_PROMPT_CHARS = 2000;
 
@@ -16,11 +10,17 @@ export interface SettingsNode {
 }
 
 export const SETTINGS_NODES: Record<string, SettingsNode> = {
-  sources: {
-    label: "Sources",
+  source: {
+    label: "Source",
+    type: "source",
+    description:
+      "One dial that moves your sources from people you follow toward new voices. Tap the value to set each source yourself.",
+  },
+  where_posts_come_from: {
+    label: "Where posts come from",
     type: "config",
     description:
-      "Percentages control how much each source contributes to your feed. Lock a source to keep its percentage fixed while adjusting the others.",
+      "Each source brings candidate posts into your feed. The sliders share your feed between them: raise one and the others make room. The bar on top shows the resulting mix.",
   },
   time_window: {
     label: "Show posts from",
@@ -101,6 +101,32 @@ export function formatWeight(value: number): string {
 function nearestWord(words: readonly string[], position: number): string {
   const index = Math.min(words.length - 1, Math.max(0, Math.round(position)));
   return words[index] ?? "";
+}
+
+const SOURCE_DIAL_WORDS = [
+  "People you follow",
+  "Mostly people you follow",
+  "Balanced",
+  "Mostly new voices",
+  "New voices",
+];
+
+// The dial runs 0–4. A mix between two stops shows the nearer word; halfway
+// takes the higher one.
+export function formatSourceDial(position: number): string {
+  return nearestWord(SOURCE_DIAL_WORDS, position);
+}
+
+// A source's share of the feed, 0–1, in words.
+export function formatSourceShare(share: number): string {
+  const percent = Math.round(share * 100);
+  if (percent <= 0) return "None";
+  if (percent < 10) return "Very few";
+  if (percent < 20) return "A few";
+  if (percent < 35) return "Some";
+  if (percent < 50) return "A lot";
+  if (percent < 100) return "Most";
+  return "All";
 }
 
 const TONE_WORDS = [
