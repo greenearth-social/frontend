@@ -532,7 +532,7 @@ test.describe("feed-scoped navigation", () => {
       await expect(dial).toHaveAttribute("aria-valuemax", "4");
       await expect(dial).toHaveAttribute("aria-valuetext", "Mostly new voices");
       await expect(settings.locator(".source-lock-btn")).toHaveCount(0);
-      await expect(settings.locator(".source-slider-card")).toHaveCount(0);
+      await expect(settings.locator(".source-slider-card:not(.prompt-card)")).toHaveCount(0);
       const link = settings.locator(".source-value-link");
       await expect(link).toHaveText(/Mostly new voices\s*›/);
       const linkBox = await link.boundingBox();

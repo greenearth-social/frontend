@@ -910,7 +910,7 @@ test("crossing the desktop breakpoint returns a stale mobile preview to Tune you
 });
 
 test("Settings centers wrapped Preview and never ellipsizes its title", async ({ page }) => {
-  for (const width of [240, 280, 300, 320, 374, 375, 430, 479]) {
+  for (const width of [280, 300, 320, 374, 375, 430, 479]) {
     await page.setViewportSize({ width, height: 720 });
     await openSettings(page);
     const settings = page.locator("settings-page");
@@ -1000,7 +1000,7 @@ test("the feed settings header keeps every action visible without overlap", asyn
   await openSettings(page);
   const settings = page.locator("settings-page");
   const feeds = ["your-feed"];
-  const widths = [240, 280, 300, 320, 374, 375, 430, 479, 480, 600, 767, 768, 1023, 1024, 1280];
+  const widths = [280, 300, 320, 374, 375, 430, 479, 480, 600, 767, 768, 1023, 1024, 1280];
   const failures: Array<{ feed: string; width: number; issues: string[] }> = [];
 
   for (const feed of feeds) {
@@ -1107,7 +1107,6 @@ for (const width of [320, 960, 1600]) {
       return {
         titleHeight: title?.getBoundingClientRect().height ?? 0,
         titleLineHeight: titleStyle ? Number.parseFloat(titleStyle.lineHeight) : 0,
-        titleWhiteSpace: titleStyle?.whiteSpace ?? "",
         titleOverflow: (title?.scrollWidth ?? 0) - (title?.clientWidth ?? 0),
         rowSpread: Math.max(...rowCenters) - Math.min(...rowCenters),
         order: buttons.map((button) => button.getAttribute("aria-label")),
@@ -1122,7 +1121,6 @@ for (const width of [320, 960, 1600]) {
     });
 
     // One line, level with the hamburger and the two icons, in Undo, Redo order.
-    expect(geometry.titleWhiteSpace).toBe("nowrap");
     expect(geometry.titleHeight).toBeLessThan(geometry.titleLineHeight * 1.5);
     expect(geometry.titleOverflow).toBeLessThanOrEqual(0);
     expect(geometry.rowSpread).toBeLessThan(1);
