@@ -267,7 +267,7 @@ for (const failure of [
   });
 }
 
-test("HTTP removal preserves the draft and survives leaving and reopening Settings", async ({
+test("HTTP removal preserves the draft and survives leaving and reopening Tune your feed", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 900 });

@@ -125,7 +125,7 @@ test("desktop keeps posts visible at 1280px with the divider chevron", async ({ 
   const sidebar = page.locator(".left-sidebar-desktop");
   const sidebarToggle = sidebar.getByRole("button", { name: "Collapse navigation" });
   await expect(sidebarToggle).toBeVisible();
-  await expect(sidebar.locator('.algo-btn[aria-label="MySky"]')).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: "Tune your feed" })).toBeVisible();
   await expect(sidebarToggle.locator('wa-icon[name="chevron-left"]')).toBeVisible();
   const dividerGeometry = await sidebarToggle.evaluate((element) => {
     const sidebarBox = element.closest("aside")?.getBoundingClientRect();
@@ -484,9 +484,10 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   await expect(freshness).toHaveValue("2");
   await expect(preview).toBeEnabled();
   await expect(settings.getByRole("button", { name: "Undo last settings change" })).toBeEnabled();
-  await expect(
-    settings.getByRole("button", { name: "Undo last settings change" }).getByText("Undo"),
-  ).toBeVisible();
+  // Two icon buttons: only the one that applies is on, and neither has visible text.
+  await expect(settings.getByRole("button", { name: "Redo last settings change" })).toBeDisabled();
+  await expect(settings.getByRole("button", { name: "Undo last settings change" })).toHaveText("");
+  await expect(settings.getByRole("button", { name: "Redo last settings change" })).toHaveText("");
 
   await preview.click();
   await expect(settings.locator("#update-preview")).toHaveText("Generating preview");
@@ -523,6 +524,7 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   await settings.getByRole("button", { name: "Undo last settings change" }).click();
   await expect(freshness).toHaveValue("5");
   await expect(settings.getByRole("button", { name: "Redo last settings change" })).toBeEnabled();
+  await expect(settings.getByRole("button", { name: "Undo last settings change" })).toBeDisabled();
   await expect(preview).toBeEnabled();
   await expect(settings.locator(".preview-movement-help")).toBeVisible();
 
@@ -537,6 +539,7 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   await settings.getByRole("button", { name: "Redo last settings change" }).click();
   await expect(freshness).toHaveValue("2");
   await expect(settings.getByRole("button", { name: "Undo last settings change" })).toBeEnabled();
+  await expect(settings.getByRole("button", { name: "Redo last settings change" })).toBeDisabled();
   await expect(preview).toBeEnabled();
   const acceptanceCalls = await page.evaluate(
     () =>
@@ -642,7 +645,7 @@ test("a new edit after Undo replaces Redo and Reset is one undoable action", asy
   await settings.getByRole("button", { name: "Undo last settings change" }).click();
   await expect(freshness).toHaveValue("5");
   await releaseFreshness(page, "4");
-  await expect(settings.getByRole("button", { name: "Redo last settings change" })).toHaveCount(0);
+  await expect(settings.getByRole("button", { name: "Redo last settings change" })).toBeDisabled();
   await expect(settings.getByRole("button", { name: "Undo last settings change" })).toBeEnabled();
 
   await settings.getByRole("button", { name: "Reset everything to defaults" }).click();
@@ -693,10 +696,7 @@ test("375px uses the compact Preview/Back overlay while keeping the feed mounted
 
   await expect(feed).toBeAttached();
   await expect(feed).not.toBeVisible();
-  await expect(settings.getByRole("heading", { name: "MySky Settings" })).toBeVisible();
-  await expect(settings.locator(".page-title-full")).toBeHidden();
-  await expect(settings.locator(".page-title-short")).toHaveText("Settings");
-  await expect(settings.locator(".page-title-short")).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "Tune your feed" })).toBeVisible();
   const actionOrder = await settings.locator(".header-row").evaluate((header) => {
     const titleBox = header.querySelector("h1")?.getBoundingClientRect();
     const previewBox = header.querySelector(".mobile-preview-btn")?.getBoundingClientRect();
@@ -728,10 +728,12 @@ test("375px uses the compact Preview/Back overlay while keeping the feed mounted
   const undoPaths = settings
     .getByRole("button", { name: "Undo last settings change" })
     .locator('wa-icon[name="undo"] path');
-  await expect(settings.getByRole("button", { name: "Undo last settings change" })).toHaveCSS(
-    "border-top-width",
-    "1px",
-  );
+  // 1.5px border in the CSS; the browser may round it down to a whole pixel.
+  const undoBorder = await settings
+    .getByRole("button", { name: "Undo last settings change" })
+    .evaluate((button) => Number.parseFloat(getComputedStyle(button).borderTopWidth));
+  expect(undoBorder).toBeGreaterThanOrEqual(1);
+  expect(undoBorder).toBeLessThanOrEqual(1.5);
   await expect(undoPaths).toHaveCount(2);
   await expect(undoPaths.nth(0)).toHaveAttribute("fill", "none");
   await expect(undoPaths.nth(1)).toHaveAttribute("fill", "none");
@@ -748,7 +750,7 @@ test("375px uses the compact Preview/Back overlay while keeping the feed mounted
     "Back to settings",
   );
   await expect(mobileActions.locator("button")).toHaveCount(1);
-  await expect(mobileActions.getByRole("heading", { name: "Settings" })).toHaveCount(0);
+  await expect(mobileActions.getByRole("heading", { name: "Tune your feed" })).toHaveCount(0);
   await expect(mobileActions.locator(".mobile-preview-status")).toHaveText("New Feed", {
     timeout: 12_000,
   });
@@ -845,17 +847,15 @@ test("mobile opens Preview on the first tap and keeps generation status in the S
   expect(desktopGeometry.butterflyRight).toBeLessThanOrEqual(desktopGeometry.buttonRight);
 });
 
-test("320px visually shortens the accessible title and wraps header controls cleanly", async ({
-  page,
-}) => {
+test("320px keeps the full title and wraps header controls cleanly", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await openSettings(page);
   const settings = page.locator("settings-page");
-  await expect(settings.getByRole("heading", { name: "MySky Settings" })).toBeVisible();
-  await expect(settings.locator(".page-title-full")).toBeHidden();
-  await expect(settings.locator(".page-title-short")).toHaveText("Settings");
-  await expect(settings.locator(".page-title-short")).toBeVisible();
-  await expect(settings.locator(".history-btn span")).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "Tune your feed" })).toBeVisible();
+  await expect(settings.locator("h1")).toHaveText("Tune your feed");
+  // Two icon buttons, no text inside them.
+  await expect(settings.locator(".history-btn")).toHaveCount(2);
+  await expect(settings.locator(".history-btn span")).toHaveCount(0);
 
   const headerGeometry = await settings.locator(".header-row").evaluate((header) => {
     const title = header.querySelector("h1");
@@ -890,7 +890,7 @@ test("320px visually shortens the accessible title and wraps header controls cle
   expect(headerGeometry.height).toBeLessThanOrEqual(128);
 });
 
-test("crossing the desktop breakpoint returns a stale mobile preview to Settings", async ({
+test("crossing the desktop breakpoint returns a stale mobile preview to Tune your feed", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 667 });
@@ -914,9 +914,8 @@ test("Settings centers wrapped Preview and never ellipsizes its title", async ({
     await page.setViewportSize({ width, height: 720 });
     await openSettings(page);
     const settings = page.locator("settings-page");
-    await expect(settings.getByRole("heading", { name: "MySky Settings" })).toBeVisible();
-    await expect(settings.locator(".page-title-full")).toBeHidden();
-    await expect(settings.locator(".page-title-short")).toBeVisible();
+    await expect(settings.getByRole("heading", { name: "Tune your feed" })).toBeVisible();
+    await expect(settings.locator("h1")).toHaveText("Tune your feed");
     const geometry = await settings.locator("h1").evaluate((element) => {
       const header = element.closest(".header-row");
       const undo = header?.querySelector(".history-btn");
@@ -955,9 +954,8 @@ test("Settings centers wrapped Preview and never ellipsizes its title", async ({
     await page.setViewportSize({ width, height: 720 });
     await openSettings(page);
     const settings = page.locator("settings-page");
-    await expect(settings.getByRole("heading", { name: "MySky Settings" })).toBeVisible();
-    await expect(settings.locator(".page-title-full")).toBeHidden();
-    await expect(settings.locator(".page-title-short")).toBeVisible();
+    await expect(settings.getByRole("heading", { name: "Tune your feed" })).toBeVisible();
+    await expect(settings.locator("h1")).toHaveText("Tune your feed");
     const geometry = await settings.locator("h1").evaluate((element) => {
       const header = element.closest(".header-row");
       const rects = [
@@ -984,9 +982,8 @@ test("Settings centers wrapped Preview and never ellipsizes its title", async ({
     await page.setViewportSize({ width, height: 720 });
     await openSettings(page);
     const settings = page.locator("settings-page");
-    await expect(settings.getByRole("heading", { name: "MySky Settings" })).toBeVisible();
-    await expect(settings.locator(".page-title-full")).toBeVisible();
-    await expect(settings.locator(".page-title-short")).toBeHidden();
+    await expect(settings.getByRole("heading", { name: "Tune your feed" })).toBeVisible();
+    await expect(settings.locator("h1")).toHaveText("Tune your feed");
     const header = await settings.locator(".header-row").evaluate((element) => ({
       clientWidth: element.clientWidth,
       scrollWidth: element.scrollWidth,
@@ -1049,12 +1046,9 @@ test("the feed settings header keeps every action visible without overlap", asyn
           }
         }
 
-        const visibleTitle = Array.from(
-          header.querySelectorAll<HTMLElement>(".page-title-full, .page-title-short"),
-        ).find((title) => getComputedStyle(title).display !== "none");
-        if (visibleTitle && visibleTitle.scrollWidth > visibleTitle.clientWidth) {
-          found.push("title clipped");
-        }
+        const title = header.querySelector<HTMLElement>("h1");
+        if (title && title.scrollWidth > title.clientWidth) found.push("title clipped");
+        if (title && title.textContent.trim() !== "Tune your feed") found.push("wrong title");
         return found;
       });
       if (issues.length > 0) failures.push({ feed, width, issues });
@@ -1063,6 +1057,97 @@ test("the feed settings header keeps every action visible without overlap", asyn
 
   expect(failures).toEqual([]);
 });
+
+for (const width of [320, 960, 1600]) {
+  test(`Tune your feed lays out its header, icons and columns at ${String(width)}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openSettings(page);
+    const settings = page.locator("settings-page");
+    await expect(settings.getByRole("heading", { name: "Tune your feed", level: 1 })).toBeVisible();
+    await expect(settings.locator(".page-title-full, .page-title-short")).toHaveCount(0);
+
+    const geometry = await settings.evaluate((host) => {
+      const root = host.shadowRoot;
+      const header = root?.querySelector(".header-row");
+      const title = header?.querySelector("h1");
+      const buttons = Array.from(header?.querySelectorAll<HTMLElement>(".history-btn") ?? []);
+      const hamburger = header?.querySelector<HTMLElement>(".hamburger-btn");
+      const visible = (element: Element | null | undefined) =>
+        !!element && element.getBoundingClientRect().width > 0;
+      const centerY = (element: Element | null | undefined) => {
+        const rect = element?.getBoundingClientRect();
+        return rect ? rect.top + rect.height / 2 : 0;
+      };
+      const rowCenters = [title, ...buttons, ...(visible(hamburger) ? [hamburger] : [])].map(
+        centerY,
+      );
+      const titleStyle = title ? getComputedStyle(title) : null;
+      const hit = buttons.map((button) => {
+        const before = getComputedStyle(button, "::before");
+        const rect = button.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        // 21px, not 22: the two 44px areas meet in the 8px gap.
+        const probes = [
+          [cx - 21, cy],
+          [cx + 21, cy],
+          [cx, cy - 21],
+          [cx, cy + 21],
+        ] as const;
+        return {
+          width: Number.parseFloat(before.width),
+          height: Number.parseFloat(before.height),
+          probesHit: probes.map(([x, y]) => root?.elementFromPoint(x, y) === button),
+        };
+      });
+      const controls = root?.querySelector(".controls-column")?.getBoundingClientRect();
+      const feed = root?.querySelector(".feed-column")?.getBoundingClientRect();
+      return {
+        titleHeight: title?.getBoundingClientRect().height ?? 0,
+        titleLineHeight: titleStyle ? Number.parseFloat(titleStyle.lineHeight) : 0,
+        titleWhiteSpace: titleStyle?.whiteSpace ?? "",
+        titleOverflow: (title?.scrollWidth ?? 0) - (title?.clientWidth ?? 0),
+        rowSpread: Math.max(...rowCenters) - Math.min(...rowCenters),
+        order: buttons.map((button) => button.getAttribute("aria-label")),
+        pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        headerOverflow: (header?.scrollWidth ?? 0) - (header?.clientWidth ?? 0),
+        hit,
+        controlsRight: controls?.right ?? 0,
+        feedLeft: feed?.left ?? 0,
+        controlsTop: controls?.top ?? 0,
+        feedTop: feed?.top ?? 0,
+      };
+    });
+
+    // One line, level with the hamburger and the two icons, in Undo, Redo order.
+    expect(geometry.titleWhiteSpace).toBe("nowrap");
+    expect(geometry.titleHeight).toBeLessThan(geometry.titleLineHeight * 1.5);
+    expect(geometry.titleOverflow).toBeLessThanOrEqual(0);
+    expect(geometry.rowSpread).toBeLessThan(1);
+    expect(geometry.order).toEqual(["Undo last settings change", "Redo last settings change"]);
+    expect(geometry.headerOverflow).toBeLessThanOrEqual(0);
+    expect(geometry.pageOverflow).toBeLessThanOrEqual(0);
+
+    // Each icon keeps a 44px tap area that really answers to taps.
+    expect(geometry.hit).toHaveLength(2);
+    for (const button of geometry.hit) {
+      expect(button.width).toBeGreaterThanOrEqual(44);
+      expect(button.height).toBeGreaterThanOrEqual(44);
+      expect(button.probesHit).toEqual([true, true, true, true]);
+    }
+
+    if (width >= 1024) {
+      // Two columns: controls on the left, the feed preview beside them.
+      await expect(settings.locator(".feed-column")).toBeVisible();
+      expect(geometry.feedLeft).toBeGreaterThanOrEqual(geometry.controlsRight - 1);
+      expect(Math.abs(geometry.feedTop - geometry.controlsTop)).toBeLessThan(1);
+    } else {
+      await expect(settings.locator(".feed-column")).not.toBeVisible();
+    }
+  });
+}
 
 for (const width of [1280, 320]) {
   test(`the Variety & time window screen works from the keyboard at ${String(width)}px`, async ({
@@ -1089,10 +1174,11 @@ for (const width of [1280, 320]) {
         );
 
     await expect(edit).toBeVisible();
-    const rankingBox = await settings.locator(".section-ranking").boundingBox();
+    // Politics is the row above Variety; the flat list keeps rows 16px apart.
+    const politicsBox = await settings.locator(".politics-card").boundingBox();
     const rowBox = await settings.locator(".variety-row").boundingBox();
-    if (!rankingBox || !rowBox) throw new Error("Expected the Ranking section and the row");
-    expect(rowBox.y - (rankingBox.y + rankingBox.height)).toBeCloseTo(12, 0);
+    if (!politicsBox || !rowBox) throw new Error("Expected the Politics row and the Variety row");
+    expect(rowBox.y - (politicsBox.y + politicsBox.height)).toBeCloseTo(16, 0);
     expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
 
     await edit.focus();

@@ -322,9 +322,13 @@ export class SettingsPage extends MobxLitElement {
           : hasGeneratedPreview
             ? "Update preview"
             : "Preview";
-    const historyAction = this.historyEntry?.mode === "redo" ? "Redo" : "Undo";
-    const historyLabel = `${historyAction} last settings change`;
-    const settingsTitle = `${ALGORITHMS[this.selectedAlgorithm].label} Settings`;
+    const historyBlocked = this.#settingsBusy() || this.isApplyingHistory;
+    const canUndo = !historyBlocked && this.historyEntry?.mode === "undo";
+    const canRedo = !historyBlocked && this.historyEntry?.mode === "redo";
+    const tuneTitle =
+      this.selectedAlgorithm === "your-feed"
+        ? "Tune your feed"
+        : `Tune ${ALGORITHMS[this.selectedAlgorithm].label}`;
 
     return html`
       <div class="settings-layout ${this.mobilePreviewOpen ? "mobile-preview-open" : ""}">
@@ -345,10 +349,7 @@ export class SettingsPage extends MobxLitElement {
                   <line x1="3" y1="18" x2="21" y2="18"></line>
                 </svg>
               </button>
-              <h1 aria-label=${settingsTitle}>
-                <span class="page-title-full">${settingsTitle}</span>
-                <span class="page-title-short" aria-hidden="true">Settings</span>
-              </h1>
+              <h1>${tuneTitle}</h1>
               <div class="mobile-preview-row">
                 <button
                   class="mobile-preview-btn"
@@ -361,22 +362,32 @@ export class SettingsPage extends MobxLitElement {
                   Preview
                 </button>
               </div>
-              <button
-                class="history-btn"
-                type="button"
-                aria-label=${historyLabel}
-                title=${historyLabel}
-                ?disabled=${this.#settingsBusy() || this.isApplyingHistory || this.historyEntry === null}
-                @click=${() => {
-                  void this.#toggleHistory();
-                }}
-              >
-                <wa-icon
-                  library="app"
-                  name=${this.historyEntry?.mode === "redo" ? "redo" : "undo"}
-                ></wa-icon>
-                <span>${historyAction}</span>
-              </button>
+              <div class="history-actions">
+                <button
+                  class="history-btn"
+                  type="button"
+                  aria-label="Undo last settings change"
+                  title="Undo last settings change"
+                  ?disabled=${!canUndo}
+                  @click=${() => {
+                    void this.#toggleHistory();
+                  }}
+                >
+                  <wa-icon library="app" name="undo" aria-hidden="true"></wa-icon>
+                </button>
+                <button
+                  class="history-btn"
+                  type="button"
+                  aria-label="Redo last settings change"
+                  title="Redo last settings change"
+                  ?disabled=${!canRedo}
+                  @click=${() => {
+                    void this.#toggleHistory();
+                  }}
+                >
+                  <wa-icon library="app" name="redo" aria-hidden="true"></wa-icon>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -408,18 +419,12 @@ export class SettingsPage extends MobxLitElement {
                                 ${
                                   this.selectedAlgorithm === "random"
                                     ? ""
-                                    : html`
-                                        ${this.#renderArrow()}
-                                        ${this.#renderRankingSection(purpose, politics)}
-                                      `
+                                    : this.#renderRankingRows(purpose, politics)
                                 }
                                 ${this.#renderVarietyRow()}
                                 ${
                                   this.#showFeaturesInProgress()
-                                    ? html`
-                                        ${this.#renderArrow()}
-                                        ${this.#renderFeaturesInProgressSection(weights)}
-                                      `
+                                    ? this.#renderFeaturesInProgressSection(weights)
                                     : ""
                                 }
                               `
@@ -555,24 +560,14 @@ export class SettingsPage extends MobxLitElement {
   }
 
   #renderCandidateSection(weights: SourceWeights): TemplateResult {
+    if (this.selectedAlgorithm === "your-feed") return this.#renderSourceDial(weights);
     return html`
-      <section class="section section-candidate">
-        <div class="section-heading">
-          <h2 class="section-title">Sources</h2>
-        </div>
-        ${
-          this.selectedAlgorithm === "your-feed"
-            ? this.#renderSourceDial(weights)
-            : html`
-                <div class="control-card source-card fixed-source">
-                  ${this.#titleButton(
-                    this.selectedAlgorithm === "random" ? "random" : "following",
-                    this.selectedAlgorithm === "random" ? "Random" : "Following",
-                  )}
-                </div>
-              `
-        }
-      </section>
+      <div class="control-card source-card fixed-source">
+        ${this.#titleButton(
+          this.selectedAlgorithm === "random" ? "random" : "following",
+          this.selectedAlgorithm === "random" ? "Random" : "Following",
+        )}
+      </div>
     `;
   }
 
@@ -580,7 +575,7 @@ export class SettingsPage extends MobxLitElement {
     const position = this.previewDialPosition ?? sourceDialPosition(weights);
     const label = formatSourceDial(position);
     return html`
-      <div class="control-card source-dial-card">
+      <div class="tune-row source-dial-card">
         <div class="control-label-row">
           ${this.#titleButton("source", "Source")}
           <span class="control-value">
@@ -1030,38 +1025,34 @@ export class SettingsPage extends MobxLitElement {
     `;
   }
 
-  #renderRankingSection(purpose: number, politics: number): TemplateResult {
+  // Tone and Politics sit in the flat list as two plain rows, no box or heading.
+  #renderRankingRows(purpose: number, politics: number): TemplateResult {
     return html`
-      <section class="section section-ranking">
-        <h2 class="section-title">Ranking</h2>
-        <div class="ranking-grid">
-          <div class="control-card tone-card">
-            ${this.#labelRow("tone", "Tone", formatTone(purpose))}
-            <icon-range-slider
-              min="0"
-              max="1"
-              step="0.01"
-              .value=${purpose}
-              .valueText=${formatTone(purpose)}
-              ariaLabel="Tone"
-              ?disabled=${this.#settingsBusy()}
-              @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-                this.previewPurpose = event.detail.value;
-              }}
-              @slider-change=${(event: CustomEvent<{ value: number }>) => {
-                this.#commitPurpose(event.detail.value);
-              }}
-            ></icon-range-slider>
-          </div>
-          ${this.#supportsPolitics() ? this.#renderPolitics(politics) : ""}
-        </div>
-      </section>
+      <div class="tune-row tone-card">
+        ${this.#labelRow("tone", "Tone", formatTone(purpose))}
+        <icon-range-slider
+          min="0"
+          max="1"
+          step="0.01"
+          .value=${purpose}
+          .valueText=${formatTone(purpose)}
+          ariaLabel="Tone"
+          ?disabled=${this.#settingsBusy()}
+          @slider-preview=${(event: CustomEvent<{ value: number }>) => {
+            this.previewPurpose = event.detail.value;
+          }}
+          @slider-change=${(event: CustomEvent<{ value: number }>) => {
+            this.#commitPurpose(event.detail.value);
+          }}
+        ></icon-range-slider>
+      </div>
+      ${this.#supportsPolitics() ? this.#renderPolitics(politics) : ""}
     `;
   }
 
   #renderVarietyRow(): TemplateResult {
     return html`
-      <div class="variety-row">
+      <div class="tune-row variety-row">
         <span class="variety-row-label">Variety &amp; time window</span>
         <button
           class="variety-edit-btn"
@@ -1240,7 +1231,7 @@ export class SettingsPage extends MobxLitElement {
 
   #renderPolitics(politics: number): TemplateResult {
     return html`
-      <div class="politics-card">
+      <div class="tune-row politics-card">
         ${this.#labelRow("politics", "Politics", formatPolitics(politics))}
         <div class="politics-control">
           <icon-range-slider
@@ -1287,17 +1278,6 @@ export class SettingsPage extends MobxLitElement {
         <span class="component-title-text">${label}</span>
         <span class="info-icon" aria-hidden="true">i</span>
       </button>
-    `;
-  }
-
-  #renderArrow(): TemplateResult {
-    return html`
-      <div class="arrow-connector" aria-hidden="true">
-        <svg viewBox="0 0 24 40">
-          <line class="arrow-line" x1="12" y1="0" x2="12" y2="32"></line>
-          <polygon class="arrow-head" points="6,30 12,40 18,30"></polygon>
-        </svg>
-      </div>
     `;
   }
 

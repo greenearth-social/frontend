@@ -116,7 +116,7 @@ function slider(element: HTMLElement, ariaLabel: string): IconRangeSlider {
 // The visible value in the label row above a slider.
 function labelValue(target: IconRangeSlider): HTMLElement {
   const value = target
-    .closest(".control-card, .politics-card, .source-row")
+    .closest(".control-card, .tune-row, .source-row")
     ?.querySelector(".control-value");
   if (!(value instanceof HTMLElement)) throw new Error(`${target.ariaLabel} has no label value`);
   return value;
@@ -300,18 +300,13 @@ describe("SettingsPage", () => {
     const sectionTitles = Array.from(
       element.shadowRoot?.querySelectorAll(".section-title") ?? [],
     ).map((title) => title.textContent.trim());
-    expect(sectionTitles).toEqual([
-      "Sources",
-      "Ranking",
-      "Features in progress (visible to team only)",
-    ]);
+    // No "Sources" or "Ranking" heading: only the team box keeps one.
+    expect(sectionTitles).toEqual(["Features in progress (visible to team only)"]);
     expect(element.shadowRoot?.querySelector(".politics-card .coming-soon")).toBeNull();
     expect(
-      element.shadowRoot?.querySelector(".section-ranking .ranking-grid > .politics-card"),
+      element.shadowRoot?.querySelector(".diagram-wrapper > .tune-row.politics-card"),
     ).not.toBeNull();
-    expect(settingsPageStyles.cssText).toMatch(
-      /\.politics-card\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s,
-    );
+    expect(element.shadowRoot?.querySelector(".ranking-grid")).toBeNull();
     const politics = Array.from(
       element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
     ).find((slider) => slider.ariaLabel.startsWith("Politics"));
@@ -361,9 +356,7 @@ describe("SettingsPage", () => {
     expect(element.shadowRoot?.querySelector(".source-master-column")).toBeNull();
     expect(element.shadowRoot?.textContent).not.toContain("Liked by Following");
     expect(element.shadowRoot?.textContent).not.toContain("Liked Authors/Topics");
-    expect(element.shadowRoot?.querySelector("h1")?.getAttribute("aria-label")).toBe(
-      "MySky Settings",
-    );
+    expect(element.shadowRoot?.querySelector("h1")?.textContent.trim()).toBe("Tune your feed");
     expect(
       element.shadowRoot?.querySelector<HTMLButtonElement>('[aria-label="Refresh current feed"]'),
     ).toBeNull();
@@ -528,12 +521,8 @@ describe("SettingsPage", () => {
     expect(element.shadowRoot?.querySelector(".politics-card")).toBeNull();
     expect(element.shadowRoot?.textContent).toContain("Random");
     expect(element.shadowRoot?.textContent).not.toContain("Fixed source");
-    expect(element.shadowRoot?.querySelector("h1")?.getAttribute("aria-label")).toBe(
-      "Random Settings",
-    );
-    expect(element.shadowRoot?.querySelector(".page-title-full")?.textContent).toBe(
-      "Random Settings",
-    );
+    expect(element.shadowRoot?.querySelector("h1")?.textContent.trim()).toBe("Tune Random");
+    expect(element.shadowRoot?.querySelector(".page-title-full, .page-title-short")).toBeNull();
 
     await openVarietyView(element);
     const timeWindow = slider(element, "Show posts from");
@@ -550,8 +539,8 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelector("h1")?.getAttribute("aria-label")).toBe(
-      "Best of Friends Settings",
+    expect(element.shadowRoot?.querySelector("h1")?.textContent.trim()).toBe(
+      "Tune Best of Friends",
     );
     expect(politicsSlider(element).disabled).toBe(false);
     expect(politicsSlider(element).value).toBe(0.5);
@@ -679,12 +668,12 @@ describe("SettingsPage", () => {
     await element.updateComplete;
 
     expect(element.shadowRoot?.querySelector(".section-features .prompt-card")).not.toBeNull();
-    expect(element.shadowRoot?.querySelector(".section-candidate .prompt-card")).toBeNull();
+    expect(element.shadowRoot?.querySelector(".diagram-wrapper > .prompt-card")).toBeNull();
     expect(
-      element.shadowRoot?.querySelectorAll(".section-candidate .source-slider-card"),
+      element.shadowRoot?.querySelectorAll(".diagram-wrapper > .source-slider-card"),
     ).toHaveLength(0);
     expect(
-      element.shadowRoot?.querySelector(".section-candidate .source-dial-card"),
+      element.shadowRoot?.querySelector(".diagram-wrapper > .source-dial-card"),
     ).not.toBeNull();
   });
 
@@ -1122,7 +1111,7 @@ describe("SettingsPage", () => {
 
       await openSourcesView(element);
       expect(element.shadowRoot?.querySelector(".source-dial-card")).toBeNull();
-      expect(element.shadowRoot?.querySelector(".section-ranking")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".tone-card")).toBeNull();
       const back = element.shadowRoot?.querySelector<HTMLButtonElement>(
         ".sources-view .variety-back-btn",
       );
@@ -1823,11 +1812,14 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const settingsHistory = element.shadowRoot?.querySelector<HTMLButtonElement>(
-      ".header-row > .history-btn",
+    const historyButtons = Array.from(
+      element.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+        ".header-row > .history-actions > .history-btn",
+      ) ?? [],
     );
-    expect(settingsHistory?.textContent.trim()).toBe("Undo");
-    expect(settingsHistory?.querySelector("wa-icon")?.getAttribute("name")).toBe("undo");
+    expect(
+      historyButtons.map((button) => button.querySelector("wa-icon")?.getAttribute("name")),
+    ).toEqual(["undo", "redo"]);
     expect(settingsPageStyles.cssText).toMatch(/\.history-btn\s*\{[^}]*background:\s*transparent/s);
     expect(settingsPageStyles.cssText).toMatch(
       /\.history-btn\s*\{[^}]*border-color:\s*var\(--color-border-default\)/s,
@@ -1844,10 +1836,10 @@ describe("SettingsPage", () => {
     expect(
       Array.from(element.shadowRoot?.querySelector(".header-row")?.children ?? [])
         .filter((child) =>
-          ["mobile-preview-row", "history-btn", "reset-defaults-btn"].includes(child.className),
+          ["mobile-preview-row", "history-actions", "reset-defaults-btn"].includes(child.className),
         )
         .map((child) => child.className),
-    ).toEqual(["mobile-preview-row", "history-btn"]);
+    ).toEqual(["mobile-preview-row", "history-actions"]);
     expect(
       element.shadowRoot?.querySelector(".mobile-preview-row > .mobile-preview-btn"),
     ).not.toBeNull();
@@ -1867,7 +1859,7 @@ describe("SettingsPage", () => {
     expect(element.shadowRoot?.querySelector(".percentage-suffix")).toBeNull();
     expect(element.shadowRoot?.textContent).not.toContain("Enter a whole percentage");
     expect(settingsPageStyles.cssText).toMatch(
-      /@media \(max-width: 767px\)[\s\S]*grid-template-columns:\s*36px max-content minmax\(0, 1fr\) repeat\(2, minmax\(0, 6\.25rem\)\)/s,
+      /@media \(max-width: 767px\)[\s\S]*grid-template-columns:\s*36px max-content minmax\(0, 1fr\) minmax\(0, 6\.25rem\) auto/s,
     );
     expect(settingsPageStyles.cssText).toMatch(
       /@media \(max-width: 479px\)[\s\S]*\.mobile-preview-row\s*\{[^}]*grid-row:\s*2[^}]*grid-column:\s*1 \/ -1[^}]*justify-content:\s*center/s,
@@ -1884,15 +1876,19 @@ describe("SettingsPage", () => {
     expect(settingsPageStyles.cssText).toMatch(/\.component-title\s*\{[^}]*min-height:\s*32px/s);
   });
 
-  it("does not show an info control beside the Sources heading", async () => {
+  it("has no Sources heading or info control", async () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
 
     expect(element.shadowRoot?.querySelector('[aria-label="Learn more about Sources"]')).toBeNull();
+    expect(element.shadowRoot?.querySelector(".section-candidate")).toBeNull();
+    // The team-only box is the only boxed section left, with the only heading.
     expect(
-      element.shadowRoot?.querySelector(".section-candidate .section-heading")?.textContent.trim(),
-    ).toBe("Sources");
+      Array.from(element.shadowRoot?.querySelectorAll(".section-heading") ?? []).map((heading) =>
+        heading.textContent.trim().replace(/\s+/g, " "),
+      ),
+    ).toEqual(["Features in progress (visible to team only) i"]);
   });
 
   it("keeps Preview available during baseline loading and background refresh", async () => {
@@ -2599,6 +2595,129 @@ describe("SettingsPage", () => {
     expect(testState.rootStore.settingsPreviewStore.acceptGeneratedPreview).not.toHaveBeenCalled();
   });
 
+  describe("Undo and Redo icon buttons", () => {
+    const historyButton = (element: HTMLElement, action: "Undo" | "Redo") =>
+      element.shadowRoot?.querySelector<HTMLButtonElement>(
+        `[aria-label="${action} last settings change"]`,
+      );
+
+    it("are two icon buttons with no text, labels and tooltips", async () => {
+      const element = document.createElement("settings-page");
+      document.body.appendChild(element);
+      await element.updateComplete;
+
+      for (const action of ["Undo", "Redo"] as const) {
+        const button = historyButton(element, action);
+        expect(button?.classList.contains("history-btn")).toBe(true);
+        expect(button?.title).toBe(`${action} last settings change`);
+        expect(button?.textContent.trim()).toBe("");
+        expect(button?.querySelector("wa-icon")?.getAttribute("name")).toBe(action.toLowerCase());
+      }
+      expect(element.shadowRoot?.querySelectorAll(".history-btn")).toHaveLength(2);
+    });
+
+    it("start with both off, then enable Undo only, then Redo only, then Undo only", async () => {
+      const element = document.createElement("settings-page");
+      document.body.appendChild(element);
+      await element.updateComplete;
+
+      expect(historyButton(element, "Undo")?.disabled).toBe(true);
+      expect(historyButton(element, "Redo")?.disabled).toBe(true);
+
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
+      await Promise.resolve();
+      await element.updateComplete;
+      await closeVarietyView(element);
+      expect(historyButton(element, "Undo")?.disabled).toBe(false);
+      expect(historyButton(element, "Redo")?.disabled).toBe(true);
+
+      historyButton(element, "Undo")?.click();
+      await Promise.resolve();
+      await element.updateComplete;
+      expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenLastCalledWith(
+        "your-feed",
+        { freshness: 5 },
+        {},
+      );
+      expect(historyButton(element, "Undo")?.disabled).toBe(true);
+      expect(historyButton(element, "Redo")?.disabled).toBe(false);
+
+      historyButton(element, "Redo")?.click();
+      await Promise.resolve();
+      await element.updateComplete;
+      expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenLastCalledWith(
+        "your-feed",
+        { freshness: 2 },
+        {},
+      );
+      expect(historyButton(element, "Undo")?.disabled).toBe(false);
+      expect(historyButton(element, "Redo")?.disabled).toBe(true);
+    });
+
+    it("both stay off while the saved settings are loading", async () => {
+      const element = document.createElement("settings-page");
+      document.body.appendChild(element);
+      await element.updateComplete;
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
+      await Promise.resolve();
+      await element.updateComplete;
+      await closeVarietyView(element);
+      expect(historyButton(element, "Undo")?.disabled).toBe(false);
+
+      Reflect.set(element, "isLoading", true);
+      await element.updateComplete;
+      expect(historyButton(element, "Undo")?.disabled).toBe(true);
+      expect(historyButton(element, "Redo")?.disabled).toBe(true);
+    });
+
+    it("both stay off while a history change is applying", async () => {
+      const element = document.createElement("settings-page");
+      document.body.appendChild(element);
+      await element.updateComplete;
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
+      await Promise.resolve();
+      await element.updateComplete;
+      await closeVarietyView(element);
+      expect(historyButton(element, "Undo")?.disabled).toBe(false);
+
+      let finishUndo: (saved: boolean) => void = () => {};
+      testState.rootStore.preferencesStore.savePatch.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finishUndo = resolve;
+          }),
+      );
+      historyButton(element, "Undo")?.click();
+      await Promise.resolve();
+      await element.updateComplete;
+      expect(Reflect.get(element, "isApplyingHistory")).toBe(true);
+      expect(historyButton(element, "Undo")?.disabled).toBe(true);
+      expect(historyButton(element, "Redo")?.disabled).toBe(true);
+
+      finishUndo(true);
+      await Promise.resolve();
+      await Promise.resolve();
+      await element.updateComplete;
+      expect(Reflect.get(element, "isApplyingHistory")).toBe(false);
+      expect(historyButton(element, "Undo")?.disabled).toBe(true);
+      expect(historyButton(element, "Redo")?.disabled).toBe(false);
+    });
+
+    it("have a 44px tap area and sit in one group in the header", () => {
+      expect(settingsPageStyles.cssText).toMatch(
+        /\.history-btn::before\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/s,
+      );
+      expect(settingsPageStyles.cssText).toMatch(/\.history-actions\s*\{[^}]*gap:\s*0\.5rem/s);
+      // 15px icon, as in the prototype.
+      expect(settingsPageStyles.cssText).toMatch(
+        /\.history-btn wa-icon\s*\{[^}]*width:\s*0\.9375rem[^}]*height:\s*0\.9375rem[^}]*font-size:\s*0\.9375rem/s,
+      );
+    });
+  });
+
   it("keeps explanations clickable independently from controls", async () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
@@ -2645,33 +2764,69 @@ describe("SettingsPage", () => {
       [
         "your-feed",
         true,
-        [
-          "section-candidate",
-          "arrow-connector",
-          "section-ranking",
-          "variety-row",
-          "arrow-connector",
-          "section-features",
-        ],
+        ["source-dial-card", "tone-card", "politics-card", "variety-row", "section-features"],
       ],
-      [
-        "your-feed",
-        false,
-        ["section-candidate", "arrow-connector", "section-ranking", "variety-row"],
-      ],
-      ["random", true, ["section-candidate", "variety-row"]],
+      ["your-feed", false, ["source-dial-card", "tone-card", "politics-card", "variety-row"]],
+      ["best-of-friends", false, ["fixed-source", "tone-card", "politics-card", "variety-row"]],
+      ["random", true, ["fixed-source", "variety-row"]],
     ] as const)(
-      "orders the main page for %s with the team flag %s",
+      "lists the main page rows for %s with the team flag %s in one flat order",
       async (feedName, flag, expected) => {
         testState.rootStore.preferencesStore.llmCgEnabled = flag;
         const element = await mountSettings(feedName);
 
-        const order = Array.from(
-          element.shadowRoot?.querySelector(".diagram-wrapper")?.children ?? [],
-        ).map((child) => Array.from(child.classList).find((name) => name !== "section"));
+        const wrapper = element.shadowRoot?.querySelector(".diagram-wrapper");
+        const order = Array.from(wrapper?.children ?? []).map((child) =>
+          Array.from(child.classList).find(
+            (name) => !["section", "tune-row", "control-card", "source-card"].includes(name),
+          ),
+        );
         expect(order).toEqual(expected);
+        // No boxes, headings or arrows between the rows.
+        expect(wrapper?.querySelector(".section-candidate, .section-ranking")).toBeNull();
+        expect(wrapper?.querySelector(".arrow-connector")).toBeNull();
+        expect(wrapper?.textContent).not.toMatch(/\bSources\b|\bRanking\b/);
       },
     );
+
+    it("keeps the rows bare: no card behind Source, Tone, Politics or Variety", async () => {
+      const element = await mountSettings();
+
+      for (const selector of [
+        ".source-dial-card",
+        ".tone-card",
+        ".politics-card",
+        ".variety-row",
+      ]) {
+        const row = element.shadowRoot?.querySelector(selector);
+        expect(row?.classList.contains("tune-row")).toBe(true);
+        expect(row?.classList.contains("control-card")).toBe(false);
+        expect(row?.parentElement?.classList.contains("diagram-wrapper")).toBe(true);
+      }
+      const css = settingsPageStyles.cssText;
+      // One column, 16px apart.
+      expect(css).toMatch(
+        /\.diagram-wrapper\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*gap:\s*1rem/s,
+      );
+      // No surface, border or radius on a row.
+      for (const rule of [".tune-row", ".variety-row", ".source-dial-card"]) {
+        const body = new RegExp(`${rule.replace(".", "\\.")}\\s*\\{([^}]*)\\}`, "s").exec(css)?.[1];
+        expect(body).toBeDefined();
+        expect(body).not.toMatch(/background|border-radius|border:/);
+      }
+      expect(css).not.toMatch(
+        /\.ranking-grid|\.arrow-connector|\.section-candidate|\.section-ranking/,
+      );
+    });
+
+    it("keeps the 44px tap area on the Edit pill after the row lost its card", () => {
+      expect(settingsPageStyles.cssText).toMatch(
+        /\.variety-edit-btn::before\s*\{[^}]*height:\s*44px/s,
+      );
+      expect(settingsPageStyles.cssText).toMatch(
+        /\.variety-edit-btn\s*\{[^}]*padding:\s*0\.25rem 0\.75rem[^}]*border:\s*1\.5px solid var\(--color-border-action\)[^}]*border-radius:\s*999px/s,
+      );
+    });
 
     it("shows both sections and the three sliders while the preview stays mounted", async () => {
       testState.values.freshness = 2;
@@ -2764,7 +2919,7 @@ describe("SettingsPage", () => {
 
       await closeVarietyView(element);
       expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
-      expect(element.shadowRoot?.querySelector(".section-ranking")).not.toBeNull();
+      expect(element.shadowRoot?.querySelector(".tone-card")).not.toBeNull();
       expect(element.shadowRoot?.activeElement).toBe(
         element.shadowRoot?.querySelector(".variety-edit-btn"),
       );
