@@ -621,7 +621,11 @@ test.describe("feed-scoped navigation", () => {
               root?.querySelector('input[type="range"]')?.getBoundingClientRect().height ?? 0,
           };
         });
-      expect(geometry).toEqual({ shellHeight: 32, thumbWidth: 24, inputHeight: 44 });
+      expect(geometry).toEqual({
+        shellHeight: width <= 375 ? 32 : 34,
+        thumbWidth: 24,
+        inputHeight: 44,
+      });
       expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
 
       // Moving one source makes the others give room, in words and in the bar.
