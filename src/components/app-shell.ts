@@ -1,16 +1,12 @@
+import "@awesome.me/webawesome/dist/components/avatar/avatar.js";
 import "@awesome.me/webawesome/dist/components/callout/callout.js";
 import "@awesome.me/webawesome/dist/components/spinner/spinner.js";
 
 import { MobxLitElement } from "@adobe/lit-mobx";
-import { html, css, nothing } from "lit";
+import { html, css } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { getRootStore } from "../main";
-import {
-  ALGORITHMS,
-  PANEL_FEED_IDS,
-  feedAnalyticsProperties,
-  type AlgorithmId,
-} from "../constants/algorithms";
+import { ALGORITHMS, feedAnalyticsProperties, type AlgorithmId } from "../constants/algorithms";
 import type { RootStore } from "../stores/root-store";
 import { feedScopedPath, resolveFeedScopedRoute, type AppPage } from "../utils/app-route";
 import "../pages/feed-page";
@@ -18,10 +14,12 @@ import "../pages/settings-page";
 import "../pages/feedback-page";
 import "../pages/not-found-page";
 
-const NAV_ITEMS = [
-  { icon: "activity", label: "Why Am I Seeing This?", page: "feed" },
-  { icon: "controls", label: "Settings", page: "settings" },
-  { icon: "chat", label: "Feedback", page: "feedback" },
+// The menu is one flat list for your feed; the panel never lists another feed.
+const MENU_FEED: AlgorithmId = "your-feed";
+const MENU_ITEMS = [
+  { icon: "controls", label: "Tune your feed", page: "settings" },
+  { icon: "activity", label: "Why am I seeing these posts?", page: "feed" },
+  { icon: "chat", label: "Send feedback", page: "feedback" },
 ] satisfies { icon: string; label: string; page: AppPage }[];
 
 type AuthFailureCategory =
@@ -41,10 +39,7 @@ export class AppShell extends MobxLitElement {
   private _currentFeed: AlgorithmId = "your-feed";
   private _drawerOpen = false;
   @state() private _desktopSidebarCollapsed = false;
-  @state() private _showLogoutMenu = false;
-  @state() private _expandedAlgorithms = new Set<AlgorithmId>();
   @state() private _authFailureMessage = "";
-  private _lastRouteFeed: AlgorithmId | null = null;
   private _lastSettingsViewedFeed: AlgorithmId | null = null;
   private _settingsVisitReportedForUser: string | null = null;
   private _settingsVisitInFlightForUser: string | null = null;
@@ -124,118 +119,13 @@ export class AppShell extends MobxLitElement {
       display: block;
     }
 
-    /* ── Feed-scoped navigation ── */
-    .feed-groups {
-      display: flex;
-      flex-direction: column;
-      gap: 0.625rem;
-      min-width: 0;
-      width: 100%;
-    }
-    .feed-group {
-      box-sizing: border-box;
-      min-width: 0;
-      width: 100%;
-      padding: 0.25rem;
-      border: 1px solid var(--bluesky-border);
-      border-radius: 0.875rem;
-      background: transparent;
-      transition:
-        border-color 0.15s,
-        background-color 0.15s;
-    }
-    .feed-group.active-feed {
-      border-color: var(--color-border-default);
-      background: transparent;
-    }
-    .algo-row {
-      display: flex;
-      align-items: center;
-      min-height: 44px;
-      border-radius: 0.6875rem;
-      background: transparent;
-      color: var(--bluesky-text);
-      transition: background-color 0.15s;
-      min-width: 0;
-      width: 100%;
-    }
-    .algo-row:hover {
-      background: var(--color-background-nav-hover);
-    }
-    .algo-row.active {
-      background: var(--color-background-nav-current);
-      color: var(--color-text-default);
-    }
-    .algo-row.active .algo-label {
-      font-weight: 700;
-    }
-    .algo-btn {
-      display: flex;
-      align-items: center;
-      gap: 0.375rem;
-      min-width: 0;
-      flex: 1;
-      padding: 0.625rem 0 0.625rem 0.375rem;
-      border: none;
-      background: transparent;
-      color: inherit;
-      text-decoration: none;
-      font-family: inherit;
-      font-size: 1.0625rem;
-      cursor: pointer;
-      text-align: left;
-    }
-    .algo-btn wa-icon {
-      font-size: 1.5rem;
-      flex-shrink: 0;
-    }
-    .algo-btn wa-icon[name^="algo-"] {
-      width: 2.25rem;
-      height: 2.25rem;
-      font-size: 2.25rem;
-    }
-    .algo-label {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .algo-toggle {
-      width: 44px;
-      height: 44px;
-      flex: 0 0 44px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border: none;
-      border-radius: 9999px;
-      background: transparent;
-      color: inherit;
-      font-family: inherit;
-      cursor: pointer;
-    }
-    .algo-toggle:hover {
-      background: var(--color-background-nav-hover);
-    }
-    .algo-toggle wa-icon {
-      font-size: 1rem;
-      transition: transform 0.15s ease;
-    }
-    .algo-toggle[aria-expanded="true"] wa-icon {
-      transform: rotate(180deg);
-    }
-
-    .feed-subnav {
+    /* ── Menu ── */
+    .menu-items {
       display: flex;
       flex-direction: column;
       gap: 0.25rem;
       min-width: 0;
-      margin: 0.25rem 0 0;
-      padding: 0.125rem 0;
-    }
-    .feed-subnav[hidden] {
-      display: none;
+      width: 100%;
     }
 
     .sidebar-nav-wrapper {
@@ -304,7 +194,7 @@ export class AppShell extends MobxLitElement {
     .nav-link {
       display: flex;
       align-items: center;
-      gap: 0.625rem;
+      gap: 0.75rem;
       min-height: 44px;
       min-width: 0;
       box-sizing: border-box;
@@ -313,6 +203,7 @@ export class AppShell extends MobxLitElement {
       color: var(--bluesky-text);
       text-decoration: none;
       font-size: 0.9375rem;
+      font-weight: 500;
       transition: background-color 0.15s;
     }
     .nav-link:hover {
@@ -326,14 +217,54 @@ export class AppShell extends MobxLitElement {
     .nav-link.active:hover {
       color: var(--color-text-default);
     }
-    .nav-link wa-icon {
-      font-size: 1.125rem;
+    .nav-link wa-icon,
+    .signout-btn wa-icon {
+      font-size: 1.25rem;
       flex-shrink: 0;
     }
 
-    .view-feed-link .external-link-icon {
-      margin-left: auto;
-      font-size: 1rem;
+    /* Sign out is an ordinary menu item: same text and icon colours, no red. */
+    .signout-section {
+      flex: 0 0 auto;
+      box-sizing: border-box;
+      width: 100%;
+      padding: 0.5rem 0.5rem 0.75rem;
+      border-top: 1px solid var(--bluesky-border);
+      background: transparent;
+    }
+    .signout-btn {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      width: 100%;
+      min-height: 44px;
+      min-width: 0;
+      box-sizing: border-box;
+      padding: 0.625rem;
+      border: none;
+      border-radius: 0.75rem;
+      background: transparent;
+      color: var(--bluesky-text);
+      font-family: inherit;
+      font-size: 0.9375rem;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 0.15s;
+    }
+    .signout-btn:hover {
+      background: var(--color-background-nav-hover);
+    }
+    .signout-note {
+      display: block;
+      color: var(--bluesky-text-secondary);
+      font-size: 0.75rem;
+      font-weight: 400;
+    }
+    @media (min-width: 1024px) {
+      .signout-section {
+        padding-inline: 1rem 1.25rem;
+      }
     }
 
     .nav-label {
@@ -343,16 +274,8 @@ export class AppShell extends MobxLitElement {
       overflow-wrap: anywhere;
     }
 
-    @media (min-width: 1024px) {
-      .nav-label {
-        white-space: nowrap;
-        overflow-wrap: normal;
-      }
-    }
-
-    .algo-btn:focus-visible,
-    .algo-toggle:focus-visible,
-    .nav-link:focus-visible {
+    .nav-link:focus-visible,
+    .signout-btn:focus-visible {
       outline: var(--focus-ring);
       outline-offset: var(--focus-ring-offset);
     }
@@ -365,10 +288,10 @@ export class AppShell extends MobxLitElement {
       flex: 0 0 auto;
       min-width: 0;
       width: 100%;
-      padding: 0.5rem 0.75rem;
-      border-top: 1px solid var(--bluesky-border);
+      padding: 0.75rem 0.75rem 0.5rem;
+      border-bottom: 1px solid var(--bluesky-border);
       box-sizing: border-box;
-      background: var(--bluesky-nav-bg);
+      background: transparent;
     }
     .user-btn {
       display: flex;
@@ -394,7 +317,7 @@ export class AppShell extends MobxLitElement {
 
     .user-details-name {
       font-weight: 700;
-      font-size: 0.875rem;
+      font-size: 0.9375rem;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -404,7 +327,7 @@ export class AppShell extends MobxLitElement {
     }
 
     .user-details-handle {
-      font-size: 0.75rem;
+      font-size: 0.8125rem;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -422,77 +345,6 @@ export class AppShell extends MobxLitElement {
       text-overflow: ellipsis;
       white-space: nowrap;
       color: var(--bluesky-text-secondary);
-    }
-
-    .more-btn {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 36px;
-      height: 36px;
-      border-radius: 9999px;
-      border: none;
-      background: transparent;
-      cursor: pointer;
-      font-family: inherit;
-      transition: background 0.15s;
-      color: var(--bluesky-text-secondary);
-      flex-shrink: 0;
-      position: relative;
-      z-index: 10;
-    }
-    .more-btn:hover {
-      background: var(--color-background-nav-hover);
-      color: var(--bluesky-text);
-    }
-    .more-btn:active {
-      background: var(--color-background-nav-hover);
-    }
-
-    .logout-menu {
-      position: absolute;
-      bottom: calc(100% + 0.5rem);
-      right: 0;
-      background: var(--color-navy-925);
-      border: 1px solid var(--color-border-default);
-      border-radius: 16px;
-      padding: 0.25rem;
-      min-width: 120px;
-      z-index: 100;
-      box-shadow: var(--shadow-menu);
-    }
-    .logout-menu.compact {
-      right: 50%;
-      min-width: 0;
-      transform: translateX(50%);
-    }
-    .logout-btn {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      width: 100%;
-      padding: 0.5rem 0.75rem;
-      border-radius: 0.375rem;
-      border: none;
-      background: transparent;
-      cursor: pointer;
-      color: var(--bluesky-danger);
-      font-family: inherit;
-      font-size: 0.875rem;
-      font-weight: 500;
-      transition: background 0.15s;
-    }
-    .logout-btn:hover {
-      background: var(--color-background-surface-hover);
-    }
-    .logout-btn wa-icon {
-      font-size: 1rem;
-    }
-    .logout-btn.compact {
-      justify-content: center;
-      width: 40px;
-      height: 40px;
-      padding: 0;
     }
 
     /* ── Center column ─ */
@@ -524,16 +376,17 @@ export class AppShell extends MobxLitElement {
         padding-inline: 0.5rem;
       }
 
-      .shell-container.sidebar-collapsed .algo-btn,
-      .shell-container.sidebar-collapsed .nav-link {
+      .shell-container.sidebar-collapsed .nav-link,
+      .shell-container.sidebar-collapsed .signout-btn {
         justify-content: center;
         padding-inline: 0.5rem;
       }
 
-      .shell-container.sidebar-collapsed .algo-label,
-      .shell-container.sidebar-collapsed .algo-toggle,
+      .shell-container.sidebar-collapsed .signout-section {
+        padding-inline: 0.5rem;
+      }
+
       .shell-container.sidebar-collapsed .nav-label,
-      .shell-container.sidebar-collapsed .external-link-icon,
       .shell-container.sidebar-collapsed .user-details {
         display: none;
       }
@@ -707,7 +560,6 @@ export class AppShell extends MobxLitElement {
   connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("hashchange", this.#onHashChange);
-    window.addEventListener("click", this.#onGlobalClick);
     this.addEventListener("wheel", this.#handleShellWheel, { passive: false });
     this.#updateRoute();
   }
@@ -715,7 +567,6 @@ export class AppShell extends MobxLitElement {
   disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener("hashchange", this.#onHashChange);
-    window.removeEventListener("click", this.#onGlobalClick);
     this.removeEventListener("wheel", this.#handleShellWheel);
   }
 
@@ -920,107 +771,13 @@ export class AppShell extends MobxLitElement {
     const store = getRootStore();
     if (!store) return html``;
 
+    const closeDrawerFor = () => {
+      if (surface === "drawer") this.#closeDrawer();
+    };
+    const blueskyUrl = ALGORITHMS[MENU_FEED].blueskyUrl;
+
     return html`
       <div class="sidebar-nav-wrapper">
-        <div class="sidebar-scroll">
-          <nav id="${surface}-feed-navigation" class="feed-groups" aria-label="Feed pages">
-            ${PANEL_FEED_IDS.map((id) => {
-              const algo = ALGORITHMS[id];
-              const isActiveFeed = this._currentFeed === id;
-              const isExpanded = this._expandedAlgorithms.has(id);
-              const subnavId = `${surface}-${id}-pages`;
-              const togglesCollapsedActiveFeed =
-                surface === "desktop" && this._desktopSidebarCollapsed && isActiveFeed;
-              return html`
-                <div
-                  class="feed-group ${isActiveFeed ? "active-feed" : ""} ${isExpanded ? "expanded" : ""}"
-                >
-                  <div class="algo-row ${isActiveFeed ? "active" : ""}">
-                    <button
-                      class="algo-btn"
-                      @click=${() => {
-                        if (isActiveFeed) {
-                          this.#toggleAlgorithmExpanded(id);
-                          return;
-                        }
-                        void this.#navigateTo(this._currentPage, id);
-                      }}
-                      aria-label=${
-                        togglesCollapsedActiveFeed
-                          ? `${isExpanded ? "Collapse" : "Expand"} ${algo.label} pages`
-                          : algo.label
-                      }
-                      aria-pressed=${isActiveFeed}
-                      aria-expanded=${togglesCollapsedActiveFeed ? isExpanded : nothing}
-                      aria-controls=${togglesCollapsedActiveFeed ? subnavId : nothing}
-                      title=${
-                        togglesCollapsedActiveFeed
-                          ? `${isExpanded ? "Collapse" : "Expand"} ${algo.label} pages`
-                          : nothing
-                      }
-                      type="button"
-                    >
-                      <wa-icon name=${algo.icon} library="app"></wa-icon>
-                      <span class="algo-label">${algo.label}</span>
-                    </button>
-                    <button
-                      class="algo-toggle"
-                      type="button"
-                      aria-label="${isExpanded ? "Collapse" : "Expand"} ${algo.label} pages"
-                      aria-expanded=${isExpanded}
-                      aria-controls=${subnavId}
-                      @click=${() => {
-                        this.#toggleAlgorithmExpanded(id);
-                      }}
-                    >
-                      <wa-icon name="chevron-down" library="app"></wa-icon>
-                    </button>
-                  </div>
-                  <div id=${subnavId} class="feed-subnav" ?hidden=${!isExpanded}>
-                    <a
-                      href=${algo.blueskyUrl}
-                      class="nav-link view-feed-link"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label=${`View ${algo.label} feed in Bluesky (opens in a new tab)`}
-                      title=${`View ${algo.label} feed in Bluesky`}
-                      @click=${() => {
-                        if (surface === "drawer") this.#closeDrawer();
-                      }}
-                    >
-                      <wa-icon name="bluesky" library="app"></wa-icon>
-                      <span class="nav-label">View Feed</span>
-                      <wa-icon
-                        class="external-link-icon"
-                        name="external-link"
-                        library="app"
-                      ></wa-icon>
-                    </a>
-                    ${NAV_ITEMS.map((item) => {
-                      const isActive = isActiveFeed && this._currentPage === item.page;
-                      const path = feedScopedPath(item.page, id);
-                      return html`
-                        <a
-                          href="#${path}"
-                          class="nav-link ${isActive ? "active" : ""}"
-                          aria-current=${isActive ? "page" : "false"}
-                          @click=${(event: MouseEvent) => {
-                            event.preventDefault();
-                            if (surface === "drawer") this.#closeDrawer();
-                            void this.#navigateTo(item.page, id);
-                          }}
-                        >
-                          <wa-icon name=${item.icon} library="app"></wa-icon>
-                          <span class="nav-label">${item.label}</span>
-                        </a>
-                      `;
-                    })}
-                  </div>
-                </div>
-              `;
-            })}
-          </nav>
-        </div>
         ${
           store.authStore.isSignedIn
             ? html`
@@ -1028,7 +785,7 @@ export class AppShell extends MobxLitElement {
                   <div class="user-btn">
                     <wa-avatar
                       initials=${authorInitial}
-                      style="--wa-avatar-size: 40px; flex-shrink: 0;"
+                      style="--size: 38px; flex-shrink: 0;"
                     ></wa-avatar>
                     <div class="user-details">
                       ${showDisplayName ? html`<div class="user-details-name">${authorName}</div>` : ""}
@@ -1039,47 +796,66 @@ export class AppShell extends MobxLitElement {
                       </div>
                     </div>
                   </div>
-                  <div style="position: relative; flex-shrink: 0;">
-                    <button
-                      class="more-btn"
-                      @click=${this.#toggleLogoutMenu}
-                      aria-label="More options"
-                      type="button"
-                    >
-                      <wa-icon name="more-horizontal" library="app"></wa-icon>
-                    </button>
-                    ${
-                      this._showLogoutMenu
-                        ? html`
-                            <div
-                              class="logout-menu ${
-                                surface === "desktop" && this._desktopSidebarCollapsed
-                                  ? "compact"
-                                  : ""
-                              }"
-                            >
-                              <button
-                                class="logout-btn ${
-                                  surface === "desktop" && this._desktopSidebarCollapsed
-                                    ? "compact"
-                                    : ""
-                                }"
-                                @click=${this.#handleLogout}
-                                aria-label="Log out"
-                                title="Log out"
-                                type="button"
-                              >
-                                ${
-                                  surface === "desktop" && this._desktopSidebarCollapsed
-                                    ? html`<wa-icon name="lock" library="app"></wa-icon>`
-                                    : "Log out"
-                                }
-                              </button>
-                            </div>
-                          `
-                        : ""
-                    }
-                  </div>
+                </div>
+              `
+            : ""
+        }
+        <div class="sidebar-scroll">
+          <nav id="${surface}-navigation" class="menu-items" aria-label="MySky menu">
+            ${MENU_ITEMS.map((item) => {
+              const isActive = this._currentPage === item.page;
+              return html`
+                <a
+                  href="#${feedScopedPath(item.page, MENU_FEED)}"
+                  class="nav-link ${isActive ? "active" : ""}"
+                  aria-label=${item.label}
+                  title=${item.label}
+                  aria-current=${isActive ? "page" : "false"}
+                  @click=${(event: MouseEvent) => {
+                    event.preventDefault();
+                    closeDrawerFor();
+                    this.#navigateTo(item.page, MENU_FEED);
+                  }}
+                >
+                  <wa-icon name=${item.icon} library="app"></wa-icon>
+                  <span class="nav-label">${item.label}</span>
+                </a>
+              `;
+            })}
+            <a
+              href=${blueskyUrl}
+              class="nav-link open-bluesky-link"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Open MySky in Bluesky (opens in a new tab)"
+              title="Open MySky in Bluesky"
+              @click=${closeDrawerFor}
+            >
+              <wa-icon name="external-link" library="app"></wa-icon>
+              <span class="nav-label">Open MySky in Bluesky</span>
+            </a>
+          </nav>
+        </div>
+        ${
+          store.authStore.isSignedIn
+            ? html`
+                <div class="signout-section">
+                  <button
+                    class="signout-btn"
+                    type="button"
+                    aria-label="Sign out"
+                    aria-describedby="${surface}-signout-note"
+                    title="Sign out"
+                    @click=${this.#handleLogout}
+                  >
+                    <wa-icon name="sign-out" library="app"></wa-icon>
+                    <span class="nav-label">
+                      Sign out
+                      <small class="signout-note" id="${surface}-signout-note"
+                        >Your settings stay saved</small
+                      >
+                    </span>
+                  </button>
                 </div>
               `
             : ""
@@ -1090,19 +866,6 @@ export class AppShell extends MobxLitElement {
 
   #onHashChange = () => {
     this.#updateRoute();
-  };
-
-  #onGlobalClick = (e: Event) => {
-    const clickedLogoutControl = e
-      .composedPath()
-      .some(
-        (target) =>
-          target instanceof HTMLElement &&
-          (target.matches(".more-btn") || target.matches(".logout-menu")),
-      );
-    if (!clickedLogoutControl) {
-      this._showLogoutMenu = false;
-    }
   };
 
   #updateRoute() {
@@ -1169,10 +932,6 @@ export class AppShell extends MobxLitElement {
     this._currentRoute = route.path;
     this._currentPage = route.page;
     this._currentFeed = route.feedName;
-    if (this._lastRouteFeed !== route.feedName) {
-      this._expandedAlgorithms = new Set([route.feedName]);
-      this._lastRouteFeed = route.feedName;
-    }
     this.#syncSelectedAlgorithm(route.feedName);
     this.requestUpdate();
 
@@ -1218,22 +977,8 @@ export class AppShell extends MobxLitElement {
     this._authFailureMessage = "";
   };
 
-  #toggleAlgorithmExpanded(id: AlgorithmId): void {
-    const expanded = new Set(this._expandedAlgorithms);
-    if (expanded.has(id)) {
-      expanded.delete(id);
-    } else {
-      expanded.add(id);
-    }
-    this._expandedAlgorithms = expanded;
-  }
-
-  #navigateTo(page: AppPage, id: AlgorithmId): Promise<void> {
-    this._expandedAlgorithms =
-      id === this._currentFeed ? new Set([...this._expandedAlgorithms, id]) : new Set([id]);
-    const path = feedScopedPath(page, id);
-    this.#commitNavigation(path);
-    return Promise.resolve();
+  #navigateTo(page: AppPage, id: AlgorithmId): void {
+    this.#commitNavigation(feedScopedPath(page, id));
   }
 
   #commitNavigation(path: string): void {
@@ -1265,14 +1010,7 @@ export class AppShell extends MobxLitElement {
     return store.uiStore.selectedAlgorithm ?? this._currentFeed;
   }
 
-  #toggleLogoutMenu = (e: Event) => {
-    e.stopPropagation();
-    this._showLogoutMenu = !this._showLogoutMenu;
-    this.requestUpdate();
-  };
-
   #handleLogout = async () => {
-    this._showLogoutMenu = false;
     this._drawerOpen = false;
     this.requestUpdate();
     await this.updateComplete;
@@ -1289,7 +1027,6 @@ export class AppShell extends MobxLitElement {
     this._currentRoute = "/feed";
     this._currentPage = "feed";
     this._currentFeed = "your-feed";
-    this._lastRouteFeed = null;
     this.requestUpdate();
   };
 

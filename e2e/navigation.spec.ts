@@ -1,6 +1,39 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { ALGORITHMS } from "../src/constants/algorithms";
 import type { RootStore } from "../src/stores/root-store";
+
+const SOURCE_ROW_NAMES = [
+  "People you follow",
+  "Liked by them",
+  "Your interests",
+  "Popular",
+] as const;
+
+/** Opens "Where posts come from" from the Source dial's value link. */
+async function openSourcesView(page: Page): Promise<void> {
+  const view = page.locator("settings-page .sources-view");
+  if ((await view.count()) === 0) {
+    await page.locator("settings-page .source-value-link").click();
+  }
+  await expect(view).toBeVisible();
+}
+
+/** Moves one source slider on the screen and releases it. `share` is 0–1. */
+async function setSourceShare(page: Page, name: string, share: string): Promise<void> {
+  await page
+    .getByRole("slider", { name: `${name} amount`, exact: true })
+    .evaluate((input, next) => {
+      if (!(input instanceof HTMLInputElement)) throw new Error("Expected a range input");
+      input.value = next;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }, share);
+}
+
+/** Reads each source row's value in words, top to bottom. */
+async function expectSourceWords(page: Page, words: string[]): Promise<void> {
+  await expect(page.locator("settings-page .source-row .control-value")).toHaveText(words);
+}
 
 test.describe("feed-scoped navigation", () => {
   test.beforeEach(async ({ page }) => {
@@ -8,9 +41,9 @@ test.describe("feed-scoped navigation", () => {
     await page.waitForURL(/#\/feed\/your-feed$/);
   });
 
-  test("navigates within feed groups and remembers the last feed", async ({ page }) => {
+  test("navigates within the menu and remembers the last page", async ({ page }) => {
     const desktop = page.locator(".left-sidebar-desktop");
-    await expect(desktop.locator("#desktop-your-feed-pages")).toBeVisible();
+    await expect(desktop.locator("#desktop-navigation")).toBeVisible();
     await desktop.locator('a[href="#/settings/your-feed"]').click();
 
     await expect(page).toHaveURL(/#\/settings\/your-feed$/);
@@ -18,10 +51,6 @@ test.describe("feed-scoped navigation", () => {
     await expect(desktop.locator('.nav-link[aria-current="page"]')).toHaveAttribute(
       "href",
       "#/settings/your-feed",
-    );
-    await expect(desktop.locator('.algo-btn[aria-label="MySky"]')).toHaveAttribute(
-      "aria-pressed",
-      "true",
     );
 
     await desktop.locator('a[href="#/feedback/your-feed"]').click();
@@ -32,34 +61,69 @@ test.describe("feed-scoped navigation", () => {
 
     await page.goto("/#/auth/finish?token=test-token&return_url=/settings");
     await expect(page).toHaveURL(/#\/settings\/your-feed$/);
-    await expect(page.locator('.left-sidebar-desktop .algo-btn[aria-label="MySky"]')).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await expect(
+      page.locator('.left-sidebar-desktop .nav-link[aria-current="page"]'),
+    ).toHaveAttribute("href", "#/settings/your-feed");
   });
 
-  test("shows only your feed in the left panel, expanded, collapsed and in the drawer", async ({
-    page,
-  }) => {
+  test("lists the menu in order, expanded, collapsed and in the drawer", async ({ page }) => {
+    const itemNames = [
+      "Tune your feed",
+      "Why am I seeing these posts?",
+      "Send feedback",
+      "Open MySky in Bluesky (opens in a new tab)",
+    ];
     const desktop = page.locator(".left-sidebar-desktop");
-    await expect(desktop.locator(".feed-group")).toHaveCount(1);
-    await expect(desktop.locator('.algo-btn[aria-label="MySky"]')).toBeVisible();
-    await expect(desktop.locator(".algo-btn")).toHaveCount(1);
+    // User first, then the four items, then Sign out last.
+    await expect(desktop.locator(".sidebar-nav-wrapper > *")).toHaveClass([
+      /user-section/,
+      /sidebar-scroll/,
+      /signout-section/,
+    ]);
+    await expect(desktop.locator(".user-section")).toContainText("@");
+    expect(
+      await desktop
+        .locator(".menu-items > a")
+        .evaluateAll((links) => links.map((link) => link.getAttribute("aria-label"))),
+    ).toEqual(itemNames);
+    await expect(desktop.locator(".feed-group, .algo-btn, .feed-subnav")).toHaveCount(0);
     await expect(desktop.getByText(/Best of Friends|Random/)).toHaveCount(0);
+    await expect(desktop.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await expect(desktop.getByText("Your settings stay saved")).toBeVisible();
 
     await desktop.getByRole("button", { name: "Collapse navigation" }).click();
     await expect(desktop).toHaveCSS("width", "72px");
-    await expect(desktop.locator(".algo-btn")).toHaveCount(1);
-    await expect(desktop.locator(".algo-btn")).toBeVisible();
+    // Icons only, but every item keeps its name.
+    await expect(desktop.locator(".menu-items > a")).toHaveCount(4);
+    expect(
+      await desktop
+        .locator(".nav-label")
+        .evaluateAll((labels) => labels.map((label) => getComputedStyle(label).display)),
+    ).toEqual(["none", "none", "none", "none", "none"]);
+    expect(
+      await desktop
+        .locator(".menu-items > a")
+        .evaluateAll((links) => links.map((link) => link.getAttribute("title"))),
+    ).toEqual([
+      "Tune your feed",
+      "Why am I seeing these posts?",
+      "Send feedback",
+      "Open MySky in Bluesky",
+    ]);
+    await expect(desktop.getByRole("button", { name: "Sign out" })).toBeVisible();
 
     await page.setViewportSize({ width: 320, height: 640 });
     await page.locator("feed-page").getByRole("button", { name: "Open navigation" }).click();
     const drawer = page.locator(".drawer.open");
     await expect(drawer).toBeVisible();
-    await expect(drawer.locator(".feed-group")).toHaveCount(1);
-    await expect(drawer.locator('.algo-btn[aria-label="MySky"]')).toBeVisible();
-    await expect(drawer.locator(".algo-btn")).toHaveCount(1);
+    expect(
+      await drawer
+        .locator(".menu-items > a")
+        .evaluateAll((links) => links.map((link) => link.getAttribute("aria-label"))),
+    ).toEqual(itemNames);
+    await expect(drawer.locator(".feed-group, .algo-btn, .feed-subnav")).toHaveCount(0);
     await expect(drawer.getByText(/Best of Friends|Random/)).toHaveCount(0);
+    await expect(drawer.getByRole("button", { name: "Sign out" })).toBeVisible();
   });
 
   test("replaces an old Random link with your feed", async ({ page }) => {
@@ -78,49 +142,38 @@ test.describe("feed-scoped navigation", () => {
     await expect(page.locator("settings-page")).toBeVisible();
   });
 
-  test("shows each Bluesky View Feed link before its internal pages", async ({ page }) => {
+  test("opens MySky in Bluesky from the last menu item, in a new tab", async ({ page }) => {
     const desktop = page.locator(".left-sidebar-desktop");
 
-    const subnav = desktop.locator("#desktop-your-feed-pages");
-    const viewFeed = subnav.locator(":scope > .view-feed-link");
-    await expect(viewFeed).toHaveAttribute("href", ALGORITHMS["your-feed"].blueskyUrl);
-    await expect(viewFeed).toHaveAttribute("target", "_blank");
-    await expect(viewFeed.locator('wa-icon[name="bluesky"]')).toHaveCount(1);
-    await expect(viewFeed.locator('wa-icon[name="external-link"]')).toHaveCount(1);
-    await expect(subnav.locator(":scope > a").first()).toHaveClass(/view-feed-link/);
-    await expect(subnav.locator(":scope > a").nth(1)).toContainText("Why Am I Seeing This?");
+    const items = desktop.locator(".menu-items > a");
+    const openInBluesky = items.last();
+    await expect(openInBluesky).toHaveClass(/open-bluesky-link/);
+    await expect(openInBluesky).toContainText("Open MySky in Bluesky");
+    await expect(openInBluesky).toHaveAttribute("href", ALGORITHMS["your-feed"].blueskyUrl);
+    await expect(openInBluesky).toHaveAttribute("target", "_blank");
+    await expect(openInBluesky).toHaveAttribute("rel", "noopener noreferrer");
+    await expect(openInBluesky.locator('wa-icon[name="external-link"]')).toHaveCount(1);
+    await expect(items.nth(1)).toContainText("Why am I seeing these posts?");
 
     await page.context().route("https://bsky.app/**", async (route) => {
       await route.fulfill({ status: 200, contentType: "text/html", body: "Bluesky feed" });
     });
     const popupPromise = page.waitForEvent("popup");
-    await desktop.locator("#desktop-your-feed-pages .view-feed-link").click();
+    await openInBluesky.click();
     const blueskyFeed = await popupPromise;
     await expect.poll(() => blueskyFeed.url()).toBe(ALGORITHMS["your-feed"].blueskyUrl);
     await blueskyFeed.close();
   });
 
-  test("selected feed titles collapse their pages on desktop and mobile", async ({ page }) => {
-    const desktop = page.locator(".left-sidebar-desktop");
-    const desktopPages = desktop.locator("#desktop-your-feed-pages");
-    await expect(desktopPages).toBeVisible();
-
-    await desktop.locator('.algo-btn[aria-label="MySky"]').click();
-    await expect(desktopPages).toBeHidden();
-    await expect(page).toHaveURL(/#\/feed\/your-feed$/);
-
+  test("the drawer closes when a menu item is chosen", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
     await page.locator("feed-page").getByRole("button", { name: "Open navigation" }).click();
     const drawer = page.locator(".drawer.open");
     await expect(drawer).toBeVisible();
 
-    await drawer.getByRole("button", { name: "Expand MySky pages" }).click();
-    const drawerPages = drawer.locator("#drawer-your-feed-pages");
-    await expect(drawerPages).toBeVisible();
-    await drawer.locator('.algo-btn[aria-label="MySky"]').click();
-    await expect(drawerPages).toBeHidden();
-    await expect(drawer).toBeVisible();
-    await expect(page).toHaveURL(/#\/feed\/your-feed$/);
+    await drawer.getByRole("link", { name: "Send feedback" }).click();
+    await expect(page).toHaveURL(/#\/feedback\/your-feed$/);
+    await expect(drawer).not.toBeVisible();
   });
 
   test("anchors the collapsible desktop navigation across every page", async ({ page }) => {
@@ -143,48 +196,22 @@ test.describe("feed-scoped navigation", () => {
     await expect(page).toHaveURL(/#\/feed\/your-feed$/);
     await expect(desktop.getByRole("button", { name: "Expand navigation" })).toBeVisible();
 
-    await desktop.getByRole("button", { name: "More options" }).click();
-    const logout = desktop.getByRole("button", { name: "Log out" });
-    await expect(logout.locator('wa-icon[name="lock"]')).toBeVisible();
-    await expect(desktop.locator(".logout-menu.compact")).not.toHaveCSS(
-      "background-color",
-      "rgba(0, 0, 0, 0)",
-    );
-    await expect(logout).toHaveCSS("color", "rgb(242, 109, 109)");
-    await expect
-      .poll(() =>
-        logout.locator('wa-icon[name="lock"]').evaluate((icon) => {
-          const lockBody = icon.shadowRoot?.querySelector("svg rect");
-          return lockBody ? getComputedStyle(lockBody).fill : null;
-        }),
-      )
-      .toBe("none");
-    const logoutBox = await logout.boundingBox();
-    expect(logoutBox).not.toBeNull();
-    expect((logoutBox?.y ?? -1) + (logoutBox?.height ?? 0)).toBeLessThanOrEqual(520);
-  });
-
-  test("active feed icon toggles its pages in the collapsed desktop rail", async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 720 });
-    const feedLabel = ALGORITHMS["your-feed"].label;
-    const desktop = page.locator(".left-sidebar-desktop");
-    await desktop.getByRole("button", { name: "Collapse navigation" }).click();
-
-    const pages = desktop.locator("#desktop-your-feed-pages");
-    const collapseFeed = desktop.getByRole("button", {
-      name: `Collapse ${feedLabel} pages`,
+    // Sign out stays in the collapsed rail: icon only, no pop-up, normal item colour.
+    const signOut = desktop.getByRole("button", { name: "Sign out" });
+    await expect(signOut.locator('wa-icon[name="sign-out"]')).toBeVisible();
+    await expect(desktop.locator(".more-btn, .logout-menu")).toHaveCount(0);
+    const colours = await desktop.evaluate((sidebar) => {
+      const colourOf = (selector: string) => {
+        const element = sidebar.querySelector(selector);
+        return element ? getComputedStyle(element).color : "";
+      };
+      return { signOut: colourOf(".signout-btn"), item: colourOf(".menu-items > a") };
     });
-    await expect(collapseFeed).toHaveAttribute("aria-expanded", "true");
-    await collapseFeed.click();
-    await expect(pages).toBeHidden();
-    await expect(page).toHaveURL(/#\/feed\/your-feed$/);
-
-    const expandFeed = desktop.getByRole("button", { name: `Expand ${feedLabel} pages` });
-    await expandFeed.click();
-    await expect(pages).toBeVisible();
-    await expect(
-      desktop.getByRole("button", { name: `Collapse ${feedLabel} pages` }),
-    ).toHaveAttribute("aria-expanded", "true");
+    expect(colours.signOut).toBe(colours.item);
+    expect(colours.signOut).not.toBe("rgb(242, 109, 109)");
+    const signOutBox = await signOut.boundingBox();
+    expect(signOutBox).not.toBeNull();
+    expect((signOutBox?.y ?? -1) + (signOutBox?.height ?? 0)).toBeLessThanOrEqual(520);
   });
 
   test("opens the same drawer from a nested Settings page", async ({ page }) => {
@@ -198,72 +225,69 @@ test.describe("feed-scoped navigation", () => {
     await expect(page.locator(".drawer.open")).toBeVisible();
   });
 
-  test("keeps desktop subpage labels on one line and shows logout", async ({ page }) => {
+  test("keeps desktop menu labels inside their items and shows Sign out", async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 720 });
     const desktop = page.locator(".left-sidebar-desktop");
     const whyLabel = desktop.locator('a[href="#/feed/your-feed"] .nav-label');
-    const labelStyle = await whyLabel.evaluate((element) => ({
-      clientHeight: element.clientHeight,
-      fontSize: Number.parseFloat(getComputedStyle(element).fontSize),
-      whiteSpace: getComputedStyle(element).whiteSpace,
-    }));
-    expect(labelStyle.whiteSpace).toBe("nowrap");
-    expect(labelStyle.clientHeight).toBeLessThan(labelStyle.fontSize * 1.75);
+    const labelGeometry = await whyLabel.evaluate((element) => {
+      const link = element.closest("a");
+      return {
+        whiteSpace: getComputedStyle(element).whiteSpace,
+        labelRight: element.getBoundingClientRect().right,
+        linkRight: link?.getBoundingClientRect().right ?? 0,
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+      };
+    });
+    // Labels wrap, as in the drawer, instead of running past the item.
+    expect(labelGeometry.whiteSpace).toBe("normal");
+    expect(labelGeometry.labelRight).toBeLessThanOrEqual(labelGeometry.linkRight);
+    expect(labelGeometry.scrollWidth).toBeLessThanOrEqual(labelGeometry.clientWidth);
 
-    await desktop.getByRole("button", { name: "More options" }).click();
-    await expect(desktop.getByRole("button", { name: "Log out" })).toBeVisible();
+    await expect(desktop.getByRole("button", { name: "Sign out" })).toBeVisible();
   });
 
-  test("visually separates the expanded feed group from its subpages", async ({ page }) => {
+  test("draws the menu as a flat list with a marked current item", async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 720 });
     const desktop = page.locator(".left-sidebar-desktop");
 
-    const groups = desktop.locator(".feed-group");
-    await expect(groups).toHaveCount(1);
-    await expect(desktop.locator(".feed-subnav:not([hidden])")).toHaveCount(1);
+    // Items are 44px tall at least; no box around the list.
+    const heights = await desktop
+      .locator(".menu-items > a")
+      .evaluateAll((links) => links.map((link) => link.getBoundingClientRect().height));
+    expect(heights).toHaveLength(4);
+    for (const height of heights) expect(height).toBeGreaterThanOrEqual(44);
+    await expect(desktop.locator(".menu-items")).toHaveCSS("border-top-style", "none");
 
-    const groupStyles = await groups.evaluateAll((elements) =>
-      elements.map((element) => ({
-        borderStyle: getComputedStyle(element).borderStyle,
-        borderRadius: getComputedStyle(element).borderRadius,
-      })),
-    );
-    expect(groupStyles).toEqual([{ borderStyle: "solid", borderRadius: "14px" }]);
+    // The current page is shaded; the others are not.
+    const current = desktop.locator('.menu-items > a[aria-current="page"]');
+    await expect(current).toHaveCount(1);
+    await expect(current).toHaveClass(/active/);
+    await expect(current).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(desktop.locator('.menu-items > a[aria-current="false"]')).toHaveCount(2);
 
-    const activeGroup = desktop.locator(".feed-group.active-feed");
-    await expect(activeGroup).toHaveCount(1);
-    await expect(activeGroup.locator('.algo-btn[aria-pressed="true"]')).toHaveCount(1);
-
-    const yourFeed = desktop.locator('.algo-btn[aria-label="MySky"]');
-    const yourFeedGeometry = await yourFeed.evaluate((button) => {
-      const icon = button.querySelector("wa-icon")?.getBoundingClientRect();
-      const label = button.querySelector<HTMLElement>(".algo-label");
-      const labelRect = label?.getBoundingClientRect();
-      const buttonRect = button.getBoundingClientRect();
-      return {
-        iconInset: icon ? icon.left - buttonRect.left : 0,
-        iconToLabelGap: icon && labelRect ? labelRect.left - icon.right : 0,
-        labelClientWidth: label?.clientWidth ?? 0,
-        labelScrollWidth: label?.scrollWidth ?? 0,
-      };
-    });
-    expect(yourFeedGeometry.iconInset).toBeLessThanOrEqual(7);
-    expect(yourFeedGeometry.iconToLabelGap).toBeLessThanOrEqual(7);
-    expect(yourFeedGeometry.labelScrollWidth).toBeLessThanOrEqual(
-      yourFeedGeometry.labelClientWidth,
-    );
+    // Sign out sits below the list, under a divider.
+    const lastItem = await desktop.locator(".menu-items > a").last().boundingBox();
+    const signOut = await desktop.locator(".signout-section").boundingBox();
+    if (!lastItem || !signOut) throw new Error("Expected the last item and the Sign out section");
+    expect(signOut.y).toBeGreaterThanOrEqual(lastItem.y + lastItem.height);
+    await expect(desktop.locator(".signout-section")).toHaveCSS("border-top-style", "solid");
   });
 
-  test("places Politics in Ranking without the combined source-rank control", async ({ page }) => {
+  test("shows Politics as a plain row without the combined source-rank control", async ({
+    page,
+  }) => {
     await page.evaluate(() => {
       window.location.hash = "/settings/your-feed";
     });
     await expect(page).toHaveURL(/#\/settings\/your-feed$/);
     const settings = page.locator("settings-page");
-    const ranking = settings.locator(".section-ranking");
-    await expect(settings.getByRole("heading", { name: "Sources" })).toBeVisible();
+    // One flat list: no Sources or Ranking box, no heading for them, no arrows.
+    await expect(settings.locator(".section-candidate, .section-ranking")).toHaveCount(0);
+    await expect(settings.locator(".arrow-connector")).toHaveCount(0);
+    await expect(settings.getByRole("heading", { name: /^(Sources|Ranking)$/ })).toHaveCount(0);
     await expect(settings.getByRole("button", { name: "Learn more about Sources" })).toHaveCount(0);
-    const politics = ranking.locator(".ranking-grid > .politics-card");
+    const politics = settings.locator(".diagram-wrapper > .politics-card");
     await expect(politics).toBeVisible();
     const politicsSlider = politics.getByRole("slider", { name: "Politics multiplier" });
     await expect(politicsSlider).toBeEnabled();
@@ -274,12 +298,6 @@ test.describe("feed-scoped navigation", () => {
     await expect(politicsSlider).toHaveAttribute("aria-valuetext", "Less politics");
     await expect(politics.getByText("Less politics", { exact: true })).toBeVisible();
     await expect(politics.getByText("Coming Soon")).toHaveCount(0);
-    expect(
-      await politics.evaluate((element) => ({
-        start: getComputedStyle(element).gridColumnStart,
-        end: getComputedStyle(element).gridColumnEnd,
-      })),
-    ).toEqual({ start: "1", end: "-1" });
 
     await expect(page.getByRole("slider", { name: "Source rank" })).toHaveCount(0);
     await expect(page.getByText("Friends", { exact: true })).toHaveCount(0);
@@ -295,9 +313,7 @@ test.describe("feed-scoped navigation", () => {
         window.location.hash = `/settings/${feed}`;
       }, feedName);
       const settings = page.locator("settings-page");
-      await expect(
-        settings.getByRole("heading", { name: `${ALGORITHMS[feedName].label} Settings` }),
-      ).toBeVisible();
+      await expect(settings.getByRole("heading", { name: "Tune your feed" })).toBeVisible();
       const politics = settings.getByRole("slider", { name: "Politics multiplier" });
       await expect(politics).toHaveValue("0.5");
       await page.evaluate(async () => {
@@ -389,9 +405,7 @@ test.describe("feed-scoped navigation", () => {
         window.location.hash = `/settings/${feed}`;
       }, feedName);
       const settings = page.locator("settings-page");
-      await expect(
-        settings.getByRole("heading", { name: `${ALGORITHMS[feedName].label} Settings` }),
-      ).toBeVisible();
+      await expect(settings.getByRole("heading", { name: "Tune your feed" })).toBeVisible();
       const politics = settings.getByRole("slider", { name: "Politics multiplier" });
       const undo = settings.getByRole("button", { name: "Undo last settings change" });
       const redo = settings.getByRole("button", { name: "Redo last settings change" });
@@ -449,25 +463,18 @@ test.describe("feed-scoped navigation", () => {
       window.location.hash = "/settings/your-feed";
     });
     await expect(page).toHaveURL(/#\/settings\/your-feed$/);
-    for (const name of [
-      "Following amount",
-      "Liked by Following amount",
-      "Liked Authors/Topics amount",
-      "Popular amount",
-    ]) {
-      await expect(page.getByRole("slider", { name, exact: true })).toBeVisible();
-    }
+    // One Source dial on the main page; the four sources live on their own screen.
+    const dial = page.getByRole("slider", { name: "Source", exact: true });
+    await expect(dial).toBeVisible();
+    await expect(dial).toHaveAttribute("aria-valuetext", "Mostly new voices");
     await expect(page.getByRole("slider", { name: "Source rank" })).toHaveCount(0);
-    const following = page.getByRole("slider", {
-      name: "Following amount",
-      exact: true,
-    });
-    await following.evaluate((input) => {
-      if (!(input instanceof HTMLInputElement)) throw new Error("Expected a range input");
-      input.value = "0.6";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await openSourcesView(page);
+    for (const name of SOURCE_ROW_NAMES) {
+      await expect(page.getByRole("slider", { name: `${name} amount`, exact: true })).toBeVisible();
+    }
+    await setSourceShare(page, "People you follow", "0.6");
+    await page.getByRole("button", { name: "Back to settings from Where posts come from" }).click();
+    await expect(dial).not.toHaveAttribute("aria-valuetext", "Mostly new voices");
     const tone = page.getByRole("slider", { name: "Tone", exact: true });
     await expect(tone).toHaveAttribute("min", "0");
     await expect(tone).toHaveAttribute("max", "1");
@@ -487,158 +494,149 @@ test.describe("feed-scoped navigation", () => {
 
     await expect(tone).toHaveValue("0.5");
     await expect(tone).toHaveAttribute("aria-valuetext", "A mix");
-    await expect(following).toHaveValue("0.3");
+    await expect(dial).toHaveAttribute("aria-valuetext", "Mostly new voices");
+    await openSourcesView(page);
     await expect(
-      page.getByRole("slider", {
-        name: "Liked by Following amount",
-        exact: true,
-      }),
+      page.getByRole("slider", { name: "People you follow amount", exact: true }),
+    ).toHaveValue("0.3");
+    await expect(
+      page.getByRole("slider", { name: "Liked by them amount", exact: true }),
     ).toHaveValue("0.2");
     await expect(page.getByRole("dialog", { name: "Review this change" })).toHaveCount(0);
   });
 
-  test("keeps the four-source Settings rail usable at 320px", async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 640 });
-    await page.evaluate(() => {
-      window.location.hash = "/settings/your-feed";
-    });
-    await expect(page).toHaveURL(/#\/settings\/your-feed$/);
-
-    const settings = page.locator("settings-page");
-    await expect(page.getByRole("slider", { name: "Source rank" })).toHaveCount(0);
-
-    for (const label of ["Following", "Liked by Following", "Liked Authors/Topics", "Popular"]) {
-      // A `has` locator must start from the page, not from settings-page.
-      const title = page.getByRole("button", {
-        name: `Learn more about ${label}`,
-        exact: true,
+  for (const width of [320, 960, 1600]) {
+    test(`keeps the Source dial and the Where posts come from screen usable at ${String(width)}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 720 });
+      await page.evaluate(() => {
+        window.location.hash = "/settings/your-feed";
       });
-      const card = settings.locator(".source-slider-card").filter({ has: title });
-      const titleBox = await title.boundingBox();
-      const ownSliderBox = await card.locator("icon-range-slider").boundingBox();
-      if (!titleBox || !ownSliderBox) throw new Error(`Expected the ${label} title and slider`);
-      // The name starts at the thumb's outer edge, 3px inside the slider.
-      expect(Math.abs(titleBox.x - (ownSliderBox.x + 3))).toBeLessThanOrEqual(1);
-    }
+      await expect(page).toHaveURL(/#\/settings\/your-feed$/);
 
-    const firstSourceCard = settings.locator(".source-slider-card:not(.prompt-card)").first();
-    const cardBox = await firstSourceCard.boundingBox();
-    const sliderBox = await firstSourceCard.locator("icon-range-slider").boundingBox();
-    const trackBox = await firstSourceCard.locator(".range-shell").boundingBox();
-    // The drawn track runs past the range shell, under the thumb.
-    const visibleTrackBox = await firstSourceCard.locator(".range-shell .track").boundingBox();
-    const lockBox = await firstSourceCard.locator(".source-lock-btn").boundingBox();
-    expect(cardBox).not.toBeNull();
-    expect(sliderBox).not.toBeNull();
-    expect(trackBox).not.toBeNull();
-    expect(visibleTrackBox).not.toBeNull();
-    expect(lockBox).not.toBeNull();
-    expect(lockBox).toMatchObject({ width: 38, height: 38 });
-    expect((trackBox?.width ?? 0) / (sliderBox?.width ?? 1)).toBeGreaterThan(0.75);
-    if (cardBox && sliderBox && trackBox && visibleTrackBox && lockBox) {
-      const narrowThumbRadius = 12;
-      expect(trackBox.x - narrowThumbRadius).toBeGreaterThanOrEqual(sliderBox.x);
-      expect(trackBox.x + trackBox.width + narrowThumbRadius).toBeLessThanOrEqual(
-        sliderBox.x + sliderBox.width,
-      );
-      expect(
-        Math.abs(lockBox.y + lockBox.height / 2 - (cardBox.y + cardBox.height / 2)),
-      ).toBeLessThan(1);
-      const sliderToLockGap = lockBox.x - (visibleTrackBox.x + visibleTrackBox.width);
-      const lockToRightBorder = cardBox.x + cardBox.width - (lockBox.x + lockBox.width);
-      expect(sliderToLockGap).toBeGreaterThanOrEqual(6);
-      expect(Math.abs(sliderToLockGap - lockToRightBorder)).toBeLessThanOrEqual(2);
-    }
+      const settings = page.locator("settings-page");
+      const horizontalOverflow = (): Promise<number> =>
+        settings
+          .locator(".controls-column")
+          .evaluate((column) =>
+            Math.max(
+              column.scrollWidth - column.clientWidth,
+              document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            ),
+          );
 
-    const lockBoxes = await settings.locator(".source-lock-btn").evaluateAll((locks) =>
-      locks.map((lock) => {
-        const box = lock.getBoundingClientRect();
-        return { top: box.top, bottom: box.bottom };
-      }),
-    );
-    for (let index = 1; index < lockBoxes.length; index += 1) {
-      const current = lockBoxes[index];
-      const previous = lockBoxes[index - 1];
-      if (!current || !previous) throw new Error("Expected adjacent source lock buttons");
-      expect(current.top - previous.bottom).toBeGreaterThanOrEqual(16);
-    }
+      // Main page: one dial, no lock buttons, no per-source cards.
+      const dial = settings.getByRole("slider", { name: "Source", exact: true });
+      await expect(dial).toBeVisible();
+      await expect(dial).toHaveAttribute("aria-valuemax", "4");
+      await expect(dial).toHaveAttribute("aria-valuetext", "Mostly new voices");
+      await expect(settings.locator(".source-lock-btn")).toHaveCount(0);
+      await expect(settings.locator(".source-slider-card:not(.prompt-card)")).toHaveCount(0);
+      const link = settings.locator(".source-value-link");
+      await expect(link).toHaveText(/Mostly new voices\s*›/);
+      const linkBox = await link.boundingBox();
+      const dialRowBox = await settings.locator(".source-dial-card").boundingBox();
+      if (!linkBox || !dialRowBox) throw new Error("Expected the value link and the dial card");
+      expect(linkBox.x + linkBox.width).toBeLessThanOrEqual(dialRowBox.x + dialRowBox.width);
+      expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
 
-    const following = page.getByRole("slider", {
-      name: "Following amount",
-      exact: true,
-    });
-    const followingCard = settings.locator(".source-slider-card").filter({ has: following });
-    await expect(followingCard.locator(".control-value")).toHaveText("30%");
-    const networkLock = page.getByRole("button", {
-      name: "Lock Liked by Following weight",
-    });
-    await expect(
-      networkLock.locator("xpath=ancestor::*[contains(@class, 'source-slider-card')]"),
-    ).toHaveCount(1);
-    await networkLock.click();
-    await expect(
-      page.getByRole("button", {
-        name: "Unlock Liked by Following weight",
-      }),
-    ).toHaveAttribute("aria-pressed", "true");
-    await expect(
-      page.getByRole("button", {
-        name: "Unlock Liked by Following weight",
-      }),
-    ).toHaveCSS("background-color", "rgb(76, 123, 244)");
-    await expect(following).toHaveAttribute("aria-valuemax", "0.8");
-    await following.evaluate((input) => {
-      if (!(input instanceof HTMLInputElement)) throw new Error("Expected a range input");
-      input.value = "0.4";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await expect(followingCard.locator(".control-value")).toHaveText("40%");
-    const networkCard = settings.locator(".source-slider-card").filter({
-      has: page.getByRole("slider", { name: "Liked by Following amount", exact: true }),
-    });
-    await expect(networkCard.locator(".control-value")).toHaveText("20%");
-
-    await page
-      .getByRole("button", {
-        name: "Lock Liked Authors/Topics weight",
-      })
-      .click();
-    await page.getByRole("button", { name: "Lock Popular weight" }).click();
-    await expect(following).toBeDisabled();
-    await expect(followingCard.locator(".control-value")).toHaveText("40%");
-    await expect(
-      page.getByRole("button", {
-        name: "Lock Following weight",
-      }),
-    ).toBeDisabled();
-    await expect(page.getByRole("spinbutton")).toHaveCount(0);
-    await expect(settings.locator(".source-controls-help, .percentage-suffix")).toHaveCount(0);
-    const sliderGeometry = await firstSourceCard.locator("icon-range-slider").evaluate((slider) => {
-      const root = slider.shadowRoot;
-      const shell = root?.querySelector(".range-shell")?.getBoundingClientRect();
-      const thumb = root?.querySelector(".icon-thumb")?.getBoundingClientRect();
-      const input = root?.querySelector('input[type="range"]')?.getBoundingClientRect();
-      return {
-        shellHeight: shell?.height ?? 0,
-        thumbWidth: thumb?.width ?? 0,
-        inputHeight: input?.height ?? 0,
+      // The screen: bar on top, four rows, each name and value on one line.
+      await openSourcesView(page);
+      await expect(settings.locator(".mix-bar")).toBeVisible();
+      await expect(settings.locator(".mix-bar")).toHaveAttribute("role", "img");
+      await expect(settings.locator(".mix-segment")).toHaveCount(4);
+      await expect(settings.locator(".source-lock-btn")).toHaveCount(0);
+      await expect(settings.getByRole("spinbutton")).toHaveCount(0);
+      await expect(settings.locator(".source-row-name")).toHaveText(SOURCE_ROW_NAMES.slice());
+      const expectRowsOnOneLine = async (): Promise<void> => {
+        const rows = await settings.locator(".source-row").evaluateAll((elements) =>
+          elements.map((row) => {
+            const lines = (selector: string): number => {
+              const target = row.querySelector(selector);
+              if (!target) throw new Error(`Expected ${selector}`);
+              const range = document.createRange();
+              range.selectNodeContents(target);
+              return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top)))
+                .size;
+            };
+            const name = row.querySelector(".source-row-name")?.getBoundingClientRect();
+            const value = row.querySelector(".control-value")?.getBoundingClientRect();
+            const slider = row.querySelector("icon-range-slider")?.getBoundingClientRect();
+            if (!name || !value || !slider) throw new Error("Expected a name, value and slider");
+            return {
+              // Only the text span: the dot and the name's box sit at other heights.
+              nameLines: lines(".source-row-name > span:not(.source-dot)"),
+              valueLines: lines(".control-value"),
+              centreOffset: Math.abs(name.top + name.height / 2 - (value.top + value.height / 2)),
+              gap: value.left - name.right,
+              rightOffset: Math.abs(slider.right - 3 - value.right),
+            };
+          }),
+        );
+        expect(rows).toHaveLength(4);
+        for (const row of rows) {
+          expect(row.nameLines).toBe(1);
+          expect(row.valueLines).toBe(1);
+          expect(row.centreOffset).toBeLessThanOrEqual(1);
+          expect(row.gap).toBeGreaterThanOrEqual(0);
+          expect(row.rightOffset).toBeLessThanOrEqual(1);
+        }
       };
+      await expectRowsOnOneLine();
+      for (const name of SOURCE_ROW_NAMES) {
+        const row = settings.getByRole("slider", { name: `${name} amount`, exact: true });
+        await expect(row).toHaveAttribute("min", "0");
+        await expect(row).toHaveAttribute("max", "1");
+        await expect(row).toHaveAttribute("step", "0.01");
+      }
+      const geometry = await settings
+        .locator(".source-row icon-range-slider")
+        .first()
+        .evaluate((slider) => {
+          const root = slider.shadowRoot;
+          return {
+            shellHeight: root?.querySelector(".range-shell")?.getBoundingClientRect().height ?? 0,
+            thumbWidth: root?.querySelector(".icon-thumb")?.getBoundingClientRect().width ?? 0,
+            inputHeight:
+              root?.querySelector('input[type="range"]')?.getBoundingClientRect().height ?? 0,
+          };
+        });
+      expect(geometry).toEqual({
+        shellHeight: width <= 375 ? 32 : 34,
+        thumbWidth: 24,
+        inputHeight: 44,
+      });
+      expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
+
+      // Moving one source makes the others give room, in words and in the bar.
+      await setSourceShare(page, "People you follow", "0.6");
+      await expectSourceWords(page, ["Most", "A few", "A few", "A few"]);
+      await expect(settings.locator(".mix-bar")).toHaveAttribute(
+        "aria-label",
+        /^In your feed now: People you follow 60%, Liked by them \d+%, Your interests \d+%, Popular \d+%$/,
+      );
+      await setSourceShare(page, "Popular", "1");
+      await expectSourceWords(page, ["None", "None", "None", "All"]);
+      await expect(settings.locator(".mix-bar")).toHaveAttribute(
+        "aria-label",
+        "In your feed now: People you follow 0%, Liked by them 0%, Your interests 0%, Popular 100%",
+      );
+      await expectRowsOnOneLine();
+      expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
+      if (width >= 1024) await expect(settings.locator(".feed-column")).toBeVisible();
+
+      // Back: focus returns to the link, and the dial reads the new mix.
+      await settings
+        .getByRole("button", { name: "Back to settings from Where posts come from" })
+        .click();
+      await expect(link).toBeFocused();
+      await expect(link).toHaveText(/New voices\s*›/);
+      await expect(dial).toHaveAttribute("aria-valuetext", "New voices");
+      await expect(settings.getByRole("slider", { name: "Tone", exact: true })).toBeVisible();
+      expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
     });
-    expect(sliderGeometry).toEqual({ shellHeight: 32, thumbWidth: 24, inputHeight: 44 });
-
-    const tone = settings.getByRole("slider", { name: "Tone", exact: true });
-    await expect(tone).toBeVisible();
-    await expect(tone).toHaveAttribute("step", "0.01");
-    await expect(tone).toHaveAttribute("aria-valuetext", "A mix");
-    await expect(settings.locator(".tone-card .control-value")).toHaveText("A mix");
-
-    const overflow = await settings.evaluate((element) => ({
-      clientWidth: element.clientWidth,
-      scrollWidth: element.scrollWidth,
-    }));
-    expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
-  });
+  }
 
   test("uses the mobile drawer as the feed switcher and gives snapshots the full strip", async ({
     page,
@@ -793,7 +791,7 @@ for (const width of [240, 320, 375]) {
     expect(truncation.whiteSpace).toBe("nowrap");
     expect(truncation.scrollWidth).toBeGreaterThan(truncation.clientWidth);
 
-    await drawer.getByRole("link", { name: "Settings" }).first().click();
+    await drawer.getByRole("link", { name: "Tune your feed" }).first().click();
     await expect(page).toHaveURL(/#\/settings\/your-feed$/);
     await expect(drawer).not.toBeVisible();
   });
@@ -809,10 +807,9 @@ test("opens your feed when the remembered feed is Best of Friends", async ({ pag
   await page.goto("/#/auth/finish?token=test-token", { waitUntil: "domcontentloaded" });
   await page.waitForURL(/#\/feed\/your-feed$/);
 
-  await expect(page.locator('.left-sidebar-desktop .algo-btn[aria-label="MySky"]')).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(
+    page.locator('.left-sidebar-desktop .nav-link[aria-current="page"]'),
+  ).toHaveAttribute("href", "#/feed/your-feed");
   await expect
     .poll(() =>
       page.evaluate(() => window.localStorage.getItem("greenearth:last-selected-feed:v1")),

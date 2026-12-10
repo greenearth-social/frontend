@@ -15,7 +15,9 @@ import type {
 import type { RootStore } from "../stores/root-store";
 import {
   redistributeSourceWeights,
+  sourceDialPosition,
   sourceWeightRange,
+  sourceWeightsForDial,
   type SourceWeightKey,
 } from "../utils/source-weight-math";
 import "../components/icon-range-slider";
@@ -25,14 +27,14 @@ import { renderSettingsDetailDialog } from "./settings-detail-dialog";
 import { BLOCK_CHECK_WARNING } from "../models/feed-empty-state";
 import { settingsPageStyles } from "./settings-page.styles";
 import {
-  LOCKED_ICON_PATH,
   MAX_PROMPT_CHARS,
   SETTINGS_NODES,
-  UNLOCKED_ICON_PATH,
   flipPenalty,
   formatFreshness,
   formatPenalty,
   formatPolitics,
+  formatSourceDial,
+  formatSourceShare,
   formatTone,
 } from "./settings-page-config";
 
@@ -89,6 +91,46 @@ function renderPreviewProgress(label: string): TemplateResult {
   `;
 }
 
+// The four sources on the "Where posts come from" screen, in feed order. The
+// colours are the same data tokens the source badges use.
+const SOURCE_ROWS: readonly {
+  key: SourceWeightKey;
+  origin: "following" | "network_likes" | "authors_topics" | "popular";
+  name: string;
+  description: string;
+  color: string;
+}[] = [
+  {
+    key: "following",
+    origin: "following",
+    name: "People you follow",
+    description: "Posts from accounts you follow",
+    color: "var(--bluesky-brand)",
+  },
+  {
+    key: "networkLikes",
+    origin: "network_likes",
+    name: "Liked by them",
+    description: "Posts the people you follow liked",
+    color: "var(--color-data-liked)",
+  },
+  {
+    key: "authorsTopics",
+    origin: "authors_topics",
+    name: "Your interests",
+    description: "Authors and topics you've liked before",
+    color: "var(--color-data-interests)",
+  },
+  {
+    key: "popular",
+    origin: "popular",
+    name: "Popular",
+    description: "Trending across all of Bluesky",
+    color: "var(--color-data-popular)",
+  },
+];
+const PROMPT_SOURCE_COLOR = "var(--color-data-prompt)";
+
 @customElement("settings-page")
 export class SettingsPage extends MobxLitElement {
   @property({ type: Object }) onOpenMenu: (() => void) | undefined;
@@ -97,6 +139,8 @@ export class SettingsPage extends MobxLitElement {
   @state() private selectedNode: string | null = null;
   private nodeTrigger: HTMLElement | null = null;
   @state() private varietyViewOpen = false;
+  @state() private sourcesViewOpen = false;
+  @state() private previewDialPosition: number | null = null;
   @state() private previewSourceWeights: SourceWeights | null = null;
   @state() private previewPurpose: number | null = null;
   @state() private previewPolitics: number | null = null;
@@ -119,7 +163,6 @@ export class SettingsPage extends MobxLitElement {
   private observedPromptInput: HTMLTextAreaElement | null = null;
   private promptInputResizeObserver: ResizeObserver | null = null;
   private promptInputWidth = 0;
-  @state() private lockedSources: SourceWeightKey[] = [];
   private sourceStartWeights: SourceWeights | null = null;
   private baselineSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private baselineSyncPromise: Promise<void> | null = null;
@@ -210,10 +253,11 @@ export class SettingsPage extends MobxLitElement {
       this.previewAuthorPenalty = null;
       this.previewTopicPenalty = null;
       this.sourceStartWeights = null;
-      this.lockedSources = [];
+      this.previewDialPosition = null;
       this.selectedNode = null;
       this.nodeTrigger = null;
       this.varietyViewOpen = false;
+      this.sourcesViewOpen = false;
       this.mobilePreviewOpen = false;
       this.previewAnimationOperation++;
       this.previewPhase = "idle";
@@ -278,9 +322,13 @@ export class SettingsPage extends MobxLitElement {
           : hasGeneratedPreview
             ? "Update preview"
             : "Preview";
-    const historyAction = this.historyEntry?.mode === "redo" ? "Redo" : "Undo";
-    const historyLabel = `${historyAction} last settings change`;
-    const settingsTitle = `${ALGORITHMS[this.selectedAlgorithm].label} Settings`;
+    const historyBlocked = this.#settingsBusy() || this.isApplyingHistory;
+    const canUndo = !historyBlocked && this.historyEntry?.mode === "undo";
+    const canRedo = !historyBlocked && this.historyEntry?.mode === "redo";
+    const tuneTitle =
+      this.selectedAlgorithm === "your-feed"
+        ? "Tune your feed"
+        : `Tune ${ALGORITHMS[this.selectedAlgorithm].label}`;
 
     return html`
       <div class="settings-layout ${this.mobilePreviewOpen ? "mobile-preview-open" : ""}">
@@ -301,10 +349,7 @@ export class SettingsPage extends MobxLitElement {
                   <line x1="3" y1="18" x2="21" y2="18"></line>
                 </svg>
               </button>
-              <h1 aria-label=${settingsTitle}>
-                <span class="page-title-full">${settingsTitle}</span>
-                <span class="page-title-short" aria-hidden="true">Settings</span>
-              </h1>
+              <h1>${tuneTitle}</h1>
               <div class="mobile-preview-row">
                 <button
                   class="mobile-preview-btn"
@@ -317,22 +362,32 @@ export class SettingsPage extends MobxLitElement {
                   Preview
                 </button>
               </div>
-              <button
-                class="history-btn"
-                type="button"
-                aria-label=${historyLabel}
-                title=${historyLabel}
-                ?disabled=${this.#settingsBusy() || this.isApplyingHistory || this.historyEntry === null}
-                @click=${() => {
-                  void this.#toggleHistory();
-                }}
-              >
-                <wa-icon
-                  library="app"
-                  name=${this.historyEntry?.mode === "redo" ? "redo" : "undo"}
-                ></wa-icon>
-                <span>${historyAction}</span>
-              </button>
+              <div class="history-actions">
+                <button
+                  class="history-btn"
+                  type="button"
+                  aria-label="Undo last settings change"
+                  title="Undo last settings change"
+                  ?disabled=${!canUndo}
+                  @click=${() => {
+                    void this.#toggleHistory();
+                  }}
+                >
+                  <wa-icon library="app" name="undo" aria-hidden="true"></wa-icon>
+                </button>
+                <button
+                  class="history-btn"
+                  type="button"
+                  aria-label="Redo last settings change"
+                  title="Redo last settings change"
+                  ?disabled=${!canRedo}
+                  @click=${() => {
+                    void this.#toggleHistory();
+                  }}
+                >
+                  <wa-icon library="app" name="redo" aria-hidden="true"></wa-icon>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -357,26 +412,22 @@ export class SettingsPage extends MobxLitElement {
                               topicPenalty,
                               isAtDefaults,
                             )
-                          : html`
-                              ${this.#renderCandidateSection(weights)}
-                              ${
-                                this.selectedAlgorithm === "random"
-                                  ? ""
-                                  : html`
-                                      ${this.#renderArrow()}
-                                      ${this.#renderRankingSection(purpose, politics)}
-                                    `
-                              }
-                              ${this.#renderVarietyRow()}
-                              ${
-                                this.#showFeaturesInProgress()
-                                  ? html`
-                                      ${this.#renderArrow()}
-                                      ${this.#renderFeaturesInProgressSection(weights)}
-                                    `
-                                  : ""
-                              }
-                            `
+                          : this.sourcesViewOpen
+                            ? this.#renderSourcesView(weights)
+                            : html`
+                                ${this.#renderCandidateSection(weights)}
+                                ${
+                                  this.selectedAlgorithm === "random"
+                                    ? ""
+                                    : this.#renderRankingRows(purpose, politics)
+                                }
+                                ${this.#renderVarietyRow()}
+                                ${
+                                  this.#showFeaturesInProgress()
+                                    ? this.#renderFeaturesInProgressSection(weights)
+                                    : ""
+                                }
+                              `
                       }
                     </div>
                   `
@@ -509,46 +560,139 @@ export class SettingsPage extends MobxLitElement {
   }
 
   #renderCandidateSection(weights: SourceWeights): TemplateResult {
+    if (this.selectedAlgorithm === "your-feed") return this.#renderSourceDial(weights);
     return html`
-      <section class="section section-candidate">
-        <div class="section-heading">
-          <h2 class="section-title">Sources</h2>
+      <div class="control-card source-card fixed-source">
+        ${this.#titleButton(
+          this.selectedAlgorithm === "random" ? "random" : "following",
+          this.selectedAlgorithm === "random" ? "Random" : "Following",
+        )}
+      </div>
+    `;
+  }
+
+  #renderSourceDial(weights: SourceWeights): TemplateResult {
+    const position = this.previewDialPosition ?? sourceDialPosition(weights);
+    const label = formatSourceDial(position);
+    return html`
+      <div class="tune-row source-dial-card">
+        <div class="control-label-row">
+          ${this.#titleButton("source", "Source")}
+          <span class="control-value">
+            <button
+              class="source-value-link"
+              type="button"
+              aria-label=${`Where posts come from, currently ${label}`}
+              @click=${() => {
+                void this.#openSourcesView();
+              }}
+            >
+              <span class="source-value-text">${label}</span>
+              <span class="source-value-chevron" aria-hidden="true">›</span>
+            </button>
+          </span>
         </div>
-        ${
-          this.selectedAlgorithm === "your-feed"
-            ? this.#renderAdjustableSources(weights)
-            : html`
-                <div class="control-card source-card fixed-source">
-                  ${this.#titleButton(
-                    this.selectedAlgorithm === "random" ? "random" : "following",
-                    this.selectedAlgorithm === "random" ? "Random" : "Following",
-                  )}
-                </div>
-              `
-        }
+        <icon-range-slider
+          min="0"
+          max="4"
+          step="1"
+          .value=${position}
+          .valueText=${label}
+          ariaLabel="Source"
+          ?disabled=${this.#settingsBusy()}
+          @slider-preview=${(event: CustomEvent<{ value: number }>) => {
+            this.#previewSourceDial(weights, event.detail.value);
+          }}
+          @slider-change=${(event: CustomEvent<{ value: number }>) => {
+            this.#commitSourceDial(weights, event.detail.value);
+          }}
+        ></icon-range-slider>
+      </div>
+    `;
+  }
+
+  // `weights` follows the preview while a slider is being dragged, so the bar
+  // and the words move with the thumb.
+  #renderSourcesView(weights: SourceWeights): TemplateResult {
+    const segments = [
+      ...SOURCE_ROWS.map((row) => ({ name: row.name, key: row.key, color: row.color })),
+      ...(weights.llm > 0
+        ? [{ name: "Prompt", key: "llm" as const, color: PROMPT_SOURCE_COLOR }]
+        : []),
+    ];
+    const barLabel = `In your feed now: ${segments
+      .map((segment) => `${segment.name} ${String(Math.round(weights[segment.key] * 100))}%`)
+      .join(", ")}`;
+    return html`
+      <section
+        class="sources-view"
+        aria-label="Where posts come from"
+        aria-describedby="sources-subtitle"
+      >
+        <button
+          class="variety-back-btn"
+          type="button"
+          aria-label="Back to settings from Where posts come from"
+          @click=${() => {
+            void this.#closeSourcesView();
+          }}
+        >
+          <wa-icon library="app" name="chevron-left" aria-hidden="true"></wa-icon>
+          <span>Where posts come from</span>
+        </button>
+        <p class="variety-subtitle" id="sources-subtitle">
+          Move one and the others make room. The bar shows what your feed holds now.
+        </p>
+        <div class="mix-panel">
+          <h2 class="mix-panel-title">In your feed now</h2>
+          <div class="mix-bar" role="img" aria-label=${barLabel}>
+            ${segments.map(
+              (segment) =>
+                html`<span
+                  class="mix-segment"
+                  style=${`flex-grow: ${String(Number((weights[segment.key] * 100).toFixed(4)))}; background: ${segment.color};`}
+                ></span>`,
+            )}
+          </div>
+        </div>
+        <div class="source-rows">
+          ${SOURCE_ROWS.map((row) => this.#renderSourceRow(row, weights))}
+        </div>
       </section>
     `;
   }
 
-  #renderAdjustableSources(weights: SourceWeights): TemplateResult {
+  #renderSourceRow(row: (typeof SOURCE_ROWS)[number], weights: SourceWeights): TemplateResult {
+    const share = weights[row.key];
+    const words = formatSourceShare(share);
+    const bounds = sourceWeightRange(weights, row.key, this.#frozenSources());
     return html`
-      <div class="sources-layout">
-        <div class="source-list">
-          ${this.#renderSourceControl("following", "following", "Following", weights)}
-          ${this.#renderSourceControl(
-            "networkLikes",
-            "network_likes",
-            "Liked by Following",
-            weights,
-          )}
-          ${this.#renderSourceControl(
-            "authorsTopics",
-            "authors_topics",
-            "Liked Authors/Topics",
-            weights,
-          )}
-          ${this.#renderSourceControl("popular", "popular", "Popular", weights)}
+      <div class="source-row" style=${`--source-color: ${row.color};`}>
+        <div class="control-label-row">
+          <span class="source-row-name">
+            <span class="source-dot" aria-hidden="true"></span>
+            <span>${row.name}</span>
+          </span>
+          <span class="control-value" aria-hidden="true">${words}</span>
         </div>
+        <p class="source-row-description">${row.description}</p>
+        <icon-range-slider
+          min="0"
+          .max=${bounds.max}
+          .scaleMin=${0}
+          .scaleMax=${1}
+          step="0.01"
+          .value=${share}
+          .valueText=${`${words}, ${String(Math.round(share * 100))}%`}
+          .ariaLabel=${`${row.name} amount`}
+          ?disabled=${this.#settingsBusy()}
+          @slider-preview=${(event: CustomEvent<{ value: number }>) => {
+            this.#previewSourceWeight(weights, row.key, event.detail.value);
+          }}
+          @slider-change=${(event: CustomEvent<{ value: number }>) => {
+            this.#commitSourceWeight(weights, row.key, row.origin, event.detail.value);
+          }}
+        ></icon-range-slider>
       </div>
     `;
   }
@@ -738,7 +882,7 @@ export class SettingsPage extends MobxLitElement {
     )
       return;
     store.markLlmPromptResetApplied();
-    this.lockedSources = [];
+    this.previewDialPosition = null;
     this.historyEntry = null;
     this.previewSourceWeights = null;
     this.previewPurpose = null;
@@ -821,7 +965,7 @@ export class SettingsPage extends MobxLitElement {
     const weights = store.valuesFor(this.selectedAlgorithm).sourceWeights;
     if (weights.llm === 0) {
       this.#commitSourceWeights(
-        redistributeSourceWeights(weights, "llm", 0.2, this.#mathLocks()),
+        redistributeSourceWeights(weights, "llm", 0.2, this.#frozenSources()),
         "llm",
       );
     }
@@ -831,15 +975,10 @@ export class SettingsPage extends MobxLitElement {
     return getRootStore()?.preferencesStore.llmPromptFitted ?? false;
   }
 
-  // One source must stay unlocked; Prompt only counts once it is fitted.
-  #maxLocks(): number {
-    return this.#promptFitted() ? 4 : 3;
-  }
-
-  // The lock list the sum-to-1 math sees: the user's locks, plus llm while no
-  // prompt is fitted so the llm weight can never rise above 0 on its own.
-  #mathLocks(): SourceWeightKey[] {
-    return this.#promptFitted() ? this.lockedSources : [...this.lockedSources, "llm"];
+  // The sources the sum-to-1 math must leave alone: Prompt stays at 0 until a
+  // prompt is fitted, so its weight can never rise on its own.
+  #frozenSources(): SourceWeightKey[] {
+    return this.#promptFitted() ? [] : ["llm"];
   }
 
   #renderSourceControl(
@@ -848,15 +987,11 @@ export class SettingsPage extends MobxLitElement {
     label: string,
     weights: SourceWeights,
   ): TemplateResult {
-    const bounds = sourceWeightRange(weights, key, this.#mathLocks());
+    const bounds = sourceWeightRange(weights, key, this.#frozenSources());
     // The prompt source stays off until a prompt is fitted.
     const inactive = key === "llm" && !this.#promptFitted();
-    const isLocked = this.lockedSources.includes(key);
-    const canLock = isLocked || this.lockedSources.length < this.#maxLocks();
-    const canAdjust = bounds.max - bounds.min > 0.0001;
-    const isDerived = !isLocked && !canAdjust;
-    const adjustmentDisabled = this.#settingsBusy() || inactive || isLocked || isDerived;
-    const sliderMax = isLocked || isDerived ? 1 : bounds.max;
+    const adjustmentDisabled = this.#settingsBusy() || inactive;
+    const sliderMax = bounds.max;
     const thinking = key === "llm" && getRootStore()?.preferencesStore.isFittingLlmPrompt;
     return html`
       <div
@@ -886,63 +1021,38 @@ export class SettingsPage extends MobxLitElement {
             }}
           ></icon-range-slider>
         </div>
-        <button
-          class="source-lock-btn"
-          type="button"
-          aria-label=${isLocked ? `Unlock ${label} weight` : `Lock ${label} weight`}
-          aria-pressed=${isLocked ? "true" : "false"}
-          title=${
-            canLock
-              ? isLocked
-                ? `Unlock ${label}`
-                : `Keep ${label} fixed when other sources change`
-              : "At least one source must remain unlocked"
-          }
-          ?disabled=${this.#settingsBusy() || inactive || !canLock}
-          @click=${() => {
-            this.#toggleSourceLock(key);
-          }}
-        >
-          <svg viewBox="0 0 640 640" aria-hidden="true">
-            <path d=${isLocked ? LOCKED_ICON_PATH : UNLOCKED_ICON_PATH}></path>
-          </svg>
-        </button>
       </div>
     `;
   }
 
-  #renderRankingSection(purpose: number, politics: number): TemplateResult {
+  // Tone and Politics sit in the flat list as two plain rows, no box or heading.
+  #renderRankingRows(purpose: number, politics: number): TemplateResult {
     return html`
-      <section class="section section-ranking">
-        <h2 class="section-title">Ranking</h2>
-        <div class="ranking-grid">
-          <div class="control-card tone-card">
-            ${this.#labelRow("tone", "Tone", formatTone(purpose))}
-            <icon-range-slider
-              min="0"
-              max="1"
-              step="0.01"
-              .value=${purpose}
-              .valueText=${formatTone(purpose)}
-              ariaLabel="Tone"
-              ?disabled=${this.#settingsBusy()}
-              @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-                this.previewPurpose = event.detail.value;
-              }}
-              @slider-change=${(event: CustomEvent<{ value: number }>) => {
-                this.#commitPurpose(event.detail.value);
-              }}
-            ></icon-range-slider>
-          </div>
-          ${this.#supportsPolitics() ? this.#renderPolitics(politics) : ""}
-        </div>
-      </section>
+      <div class="tune-row tone-card">
+        ${this.#labelRow("tone", "Tone", formatTone(purpose))}
+        <icon-range-slider
+          min="0"
+          max="1"
+          step="0.01"
+          .value=${purpose}
+          .valueText=${formatTone(purpose)}
+          ariaLabel="Tone"
+          ?disabled=${this.#settingsBusy()}
+          @slider-preview=${(event: CustomEvent<{ value: number }>) => {
+            this.previewPurpose = event.detail.value;
+          }}
+          @slider-change=${(event: CustomEvent<{ value: number }>) => {
+            this.#commitPurpose(event.detail.value);
+          }}
+        ></icon-range-slider>
+      </div>
+      ${this.#supportsPolitics() ? this.#renderPolitics(politics) : ""}
     `;
   }
 
   #renderVarietyRow(): TemplateResult {
     return html`
-      <div class="variety-row">
+      <div class="tune-row variety-row">
         <span class="variety-row-label">Variety &amp; time window</span>
         <button
           class="variety-edit-btn"
@@ -1121,7 +1231,7 @@ export class SettingsPage extends MobxLitElement {
 
   #renderPolitics(politics: number): TemplateResult {
     return html`
-      <div class="politics-card">
+      <div class="tune-row politics-card">
         ${this.#labelRow("politics", "Politics", formatPolitics(politics))}
         <div class="politics-control">
           <icon-range-slider
@@ -1171,17 +1281,6 @@ export class SettingsPage extends MobxLitElement {
     `;
   }
 
-  #renderArrow(): TemplateResult {
-    return html`
-      <div class="arrow-connector" aria-hidden="true">
-        <svg viewBox="0 0 24 40">
-          <line class="arrow-line" x1="12" y1="0" x2="12" y2="32"></line>
-          <polygon class="arrow-head" points="6,30 12,40 18,30"></polygon>
-        </svg>
-      </div>
-    `;
-  }
-
   async #openVarietyView(): Promise<void> {
     this.varietyViewOpen = true;
     await this.updateComplete;
@@ -1193,6 +1292,23 @@ export class SettingsPage extends MobxLitElement {
     this.renderRoot
       .querySelector<HTMLButtonElement>(".variety-back-btn")
       ?.focus({ preventScroll: true });
+  }
+
+  async #openSourcesView(): Promise<void> {
+    this.sourcesViewOpen = true;
+    await this.updateComplete;
+    this.scrollIntoView({ block: "start" });
+    const column = this.renderRoot.querySelector<HTMLElement>(".controls-column");
+    if (column) column.scrollTop = 0;
+    this.renderRoot
+      .querySelector<HTMLButtonElement>(".sources-view .variety-back-btn")
+      ?.focus({ preventScroll: true });
+  }
+
+  async #closeSourcesView(): Promise<void> {
+    this.sourcesViewOpen = false;
+    await this.updateComplete;
+    this.renderRoot.querySelector<HTMLButtonElement>(".source-value-link")?.focus();
   }
 
   async #closeVarietyView(): Promise<void> {
@@ -1286,7 +1402,7 @@ export class SettingsPage extends MobxLitElement {
     this.previewAuthorPenalty = null;
     this.previewTopicPenalty = null;
     this.sourceStartWeights = null;
-    this.lockedSources = [];
+    this.previewDialPosition = null;
     this.isResetting = true;
     await this.#applyImmediateChange(before, after, {
       ...(after.sourceWeights ? { source_weights: "reset_defaults" as const } : {}),
@@ -1294,11 +1410,9 @@ export class SettingsPage extends MobxLitElement {
     this.isResetting = false;
   }
 
-  #commitSourceWeights(
-    weights: SourceWeights,
-    origin: "llm" | "following" | "network_likes" | "authors_topics" | "popular",
-  ): void {
+  #commitSourceWeights(weights: SourceWeights, origin: SourceWeightChangeOrigin): void {
     this.previewSourceWeights = null;
+    this.previewDialPosition = null;
     this.sourceStartWeights = null;
     const current = getRootStore()?.preferencesStore.valuesFor(
       this.selectedAlgorithm,
@@ -1317,8 +1431,20 @@ export class SettingsPage extends MobxLitElement {
       this.sourceStartWeights,
       key,
       value,
-      this.#mathLocks(),
+      this.#frozenSources(),
     );
+  }
+
+  #previewSourceDial(weights: SourceWeights, position: number): void {
+    if (!this.sourceStartWeights) this.sourceStartWeights = { ...weights };
+    this.previewDialPosition = Math.round(position);
+    this.previewSourceWeights = sourceWeightsForDial(this.sourceStartWeights, position);
+  }
+
+  #commitSourceDial(weights: SourceWeights, position: number): void {
+    const next = sourceWeightsForDial(this.sourceStartWeights ?? weights, position);
+    this.sourceStartWeights = null;
+    this.#commitSourceWeights(next, "source_mix_master");
   }
 
   #commitSourceWeight(
@@ -1329,20 +1455,10 @@ export class SettingsPage extends MobxLitElement {
   ): void {
     const start = this.sourceStartWeights ?? weights;
     const next =
-      this.previewSourceWeights ?? redistributeSourceWeights(start, key, value, this.#mathLocks());
+      this.previewSourceWeights ??
+      redistributeSourceWeights(start, key, value, this.#frozenSources());
     this.sourceStartWeights = null;
     this.#commitSourceWeights(next, origin);
-  }
-
-  #toggleSourceLock(key: SourceWeightKey): void {
-    if (this.#settingsBusy()) return;
-    const isLocked = this.lockedSources.includes(key);
-    if (!isLocked && this.lockedSources.length >= this.#maxLocks()) return;
-    this.previewSourceWeights = null;
-    this.sourceStartWeights = null;
-    this.lockedSources = isLocked
-      ? this.lockedSources.filter((source) => source !== key)
-      : [...this.lockedSources, key];
   }
 
   #commitFreshness(value: number): void {

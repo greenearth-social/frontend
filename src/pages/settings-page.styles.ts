@@ -102,25 +102,44 @@ export const settingsPageStyles = css`
     font-size: 0.8125rem;
   }
 
+  .history-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
   .history-btn {
+    position: relative;
     display: inline-flex;
-    width: auto;
+    width: 36px;
     min-width: 0;
     height: 36px;
+    min-height: 36px;
     align-items: center;
     justify-content: center;
-    gap: 0.35rem;
-    padding: 0.35rem 0.55rem;
+    padding: 0;
     border-width: 1.5px;
     border-color: var(--color-border-default);
     background: transparent;
   }
 
+  /* 44px tap area around the 36px button; two buttons 8px apart just touch. */
+  .history-btn::before {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    content: "";
+    transform: translate(-50%, -50%);
+  }
+
   .history-btn wa-icon {
-    width: 1.125rem;
-    height: 1.125rem;
+    width: 0.9375rem;
+    height: 0.9375rem;
     flex: none;
-    font-size: 1.125rem;
+    font-size: 0.9375rem;
   }
 
   .preview-mobile-primary-actions {
@@ -167,6 +186,10 @@ export const settingsPageStyles = css`
     color: var(--color-text-muted);
     cursor: default;
     opacity: 0.5;
+  }
+
+  .history-btn:disabled {
+    opacity: 0.4;
   }
 
   .update-preview-btn:disabled,
@@ -324,6 +347,7 @@ export const settingsPageStyles = css`
     position: sticky;
     top: 0;
     z-index: 30;
+    border-bottom: 1px solid var(--color-border-default);
     background: var(--color-background-page);
   }
 
@@ -339,12 +363,8 @@ export const settingsPageStyles = css`
     margin: 0;
     color: var(--color-text-default);
     font-family: var(--font-display);
-    font-size: 1.375rem;
+    font-size: 1.25rem;
     font-weight: 700;
-  }
-
-  .page-title-short {
-    display: none;
   }
 
   .mobile-preview-row {
@@ -388,10 +408,21 @@ export const settingsPageStyles = css`
     padding: 0.75rem 0.375rem 2rem;
   }
 
+  /* One flat list: the rows sit 16px apart, with no boxes, headings or arrows. */
   .diagram-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
     width: 100%;
     max-width: 560px;
     box-sizing: border-box;
+  }
+
+  .tune-row {
+    min-width: 0;
+    padding-inline: 0.75rem;
+    box-sizing: border-box;
+    color: var(--color-text-default);
   }
 
   .section {
@@ -402,8 +433,6 @@ export const settingsPageStyles = css`
     box-sizing: border-box;
   }
 
-  .section-candidate,
-  .section-ranking,
   .section-time-window,
   .section-variety,
   .section-features {
@@ -415,12 +444,6 @@ export const settingsPageStyles = css`
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    width: calc(100% - 0.5rem);
-    margin: 0.75rem 0.25rem 0;
-    padding: 0.75rem 0.625rem;
-    border-radius: 16px;
-    box-sizing: border-box;
-    background: var(--color-background-surface);
   }
 
   .variety-row-label {
@@ -620,11 +643,6 @@ export const settingsPageStyles = css`
     text-align: center;
   }
 
-  .tone-card {
-    grid-column: 1 / -1;
-    min-width: 0;
-  }
-
   .control-label-row {
     display: flex;
     align-items: center;
@@ -713,17 +731,14 @@ export const settingsPageStyles = css`
 
   .source-slider-card {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 38px;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto;
-    /* The track ends 3px inside its column, so the lock has 8px on each side. */
-    column-gap: 0.3125rem;
     align-items: center;
     min-width: 0;
     padding: 0.375rem 0.5rem;
   }
 
-  .source-slider-card.inactive .source-slider-main,
-  .source-slider-card.inactive .source-lock-btn {
+  .source-slider-card.inactive .source-slider-main {
     opacity: 0.45;
   }
 
@@ -914,8 +929,7 @@ export const settingsPageStyles = css`
     padding: 0 0.5rem 0.5rem 0.75rem;
   }
 
-  .prompt-card .source-slider-main,
-  .prompt-card .source-lock-btn {
+  .prompt-card .source-slider-main {
     grid-row: 3;
   }
 
@@ -1054,48 +1068,152 @@ export const settingsPageStyles = css`
     grid-row: 1;
   }
 
-  .source-lock-btn {
-    grid-column: 2;
-    grid-row: 1 / 3;
-    display: grid;
-    place-items: center;
-    width: 38px;
-    height: 38px;
+  /* The Source dial: label row, then the slider, as a bare row of the list. */
+  .source-dial-card {
+    padding-block: 0;
+  }
+
+  .source-dial-card > .control-label-row .control-value {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  /* Keeps the slider's z-index: 2 input inside the slider, below the value link's tap area. */
+  .source-dial-card icon-range-slider {
+    isolation: isolate;
+  }
+
+  .source-value-link {
+    position: relative;
+    /* Above the dial's slider, which overlaps the lower part of the tap area. */
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
     padding: 0;
-    border: 1.5px solid var(--color-border-default);
-    border-radius: 9px;
-    background: var(--color-background-input);
-    color: var(--color-text-default);
-    font-family: inherit;
+    border: 0;
+    background: none;
+    color: var(--color-text-link);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: right;
     cursor: pointer;
-    transition:
-      opacity 150ms ease,
-      background-color 150ms ease,
-      border-color 150ms ease;
   }
 
-  .source-lock-btn[aria-pressed="true"] {
-    border-color: var(--color-background-selected);
-    background: var(--color-background-selected);
-    color: var(--color-text-on-accent);
+  .source-value-text {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
   }
 
-  .source-lock-btn:focus-visible {
+  .source-value-chevron {
+    margin-left: 0.3125rem;
+  }
+
+  /* 44px tap area around the smaller link. */
+  .source-value-link::before {
+    position: absolute;
+    top: 50%;
+    right: -0.25rem;
+    left: -0.25rem;
+    height: 44px;
+    content: "";
+    transform: translateY(-50%);
+  }
+
+  .source-value-link:focus-visible {
+    border-radius: 0.25rem;
     outline: var(--focus-ring);
     outline-offset: var(--focus-ring-offset);
   }
 
-  .source-lock-btn:disabled {
-    cursor: not-allowed;
-    border-color: var(--color-background-chip);
-    background: var(--color-background-chip);
-    color: var(--color-text-disabled);
+  /* "Where posts come from": the bar on top, then one row per source. */
+  .mix-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    margin-inline: 0.25rem;
+    padding: 0.75rem;
+    border-radius: 14px;
+    box-sizing: border-box;
+    background: var(--color-background-surface);
   }
 
-  .source-lock-btn svg {
-    width: 17px;
-    height: 17px;
-    fill: currentColor;
+  .mix-panel-title {
+    margin: 0;
+    color: var(--color-text-link);
+    font-size: var(--text-xs);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .mix-bar {
+    display: flex;
+    height: 12px;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+
+  .mix-segment {
+    display: block;
+    /* Sized by flex-grow (the share times 100) from a zero basis, so the
+       segments always fill the bar, even while fast drags restart their
+       transitions. */
+    flex: 0 0 0;
+    height: 100%;
+    transition: flex-grow 0.25s ease;
+  }
+
+  .source-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+    margin: 0.75rem 0.25rem 0;
+  }
+
+  /* Bare on the screen, as in the prototype: the row's edges line up with the
+     panel's, and the label row's own 3px inset lines the text up with the thumb. */
+  .source-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .source-row-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    min-height: 32px;
+    font-size: var(--text-base);
+    font-weight: 700;
+  }
+
+  .source-dot {
+    flex: none;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--source-color);
+  }
+
+  .source-row-description {
+    margin: 0 3px 0.125rem;
+    color: var(--color-text-muted);
+    font-size: var(--text-xs);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  .source-row icon-range-slider {
+    --icon-fill-color: var(--source-color);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mix-segment {
+      transition: none;
+    }
   }
 
   .fixed-source {
@@ -1106,12 +1224,6 @@ export const settingsPageStyles = css`
 
   .fixed-source .component-title {
     margin: 0;
-  }
-
-  .ranking-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 0.5rem;
   }
 
   .penalties {
@@ -1157,36 +1269,6 @@ export const settingsPageStyles = css`
   .penalty-pill:focus-visible {
     outline: var(--focus-ring);
     outline-offset: var(--focus-ring-offset);
-  }
-
-  .arrow-connector {
-    display: grid;
-    place-items: center;
-    height: 26px;
-  }
-
-  .arrow-connector svg {
-    width: 20px;
-    height: 26px;
-  }
-
-  .arrow-line {
-    stroke: var(--color-text-muted);
-    stroke-width: 2;
-  }
-
-  .arrow-head {
-    fill: var(--color-text-muted);
-  }
-
-  .politics-card {
-    grid-column: 1 / -1;
-    width: 100%;
-    box-sizing: border-box;
-    padding: 0.5rem;
-    border-radius: 12px;
-    background: var(--color-background-surface);
-    color: var(--color-text-default);
   }
 
   /* A bottom sheet here; a centred dialog from 1024px. */
@@ -1365,12 +1447,6 @@ export const settingsPageStyles = css`
       padding: 1rem 0.75rem;
     }
 
-    .variety-row {
-      width: calc(100% - 1rem);
-      margin-inline: 0.5rem;
-      padding-inline: 0.75rem;
-    }
-
     .variety-back-btn {
       max-width: calc(100% - 1rem);
       margin-inline: 0.5rem;
@@ -1378,10 +1454,6 @@ export const settingsPageStyles = css`
 
     .variety-subtitle {
       margin-inline: 1rem;
-    }
-
-    .ranking-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
@@ -1409,39 +1481,25 @@ export const settingsPageStyles = css`
     h1 {
       min-width: max-content;
       overflow: visible;
-      font-size: 1.125rem;
+      font-size: 1.25rem;
       line-height: 1.25;
       text-overflow: clip;
       white-space: nowrap;
     }
 
-    .header-row > .mobile-preview-row,
-    .header-row > .history-btn {
+    .header-row > .mobile-preview-row {
       width: auto;
       min-width: 0;
       max-width: 8.75rem;
       min-height: 40px;
       flex: 1 1 0;
     }
-
-    .header-row > .history-btn {
-      height: 40px;
-      gap: 0.2rem;
-      padding-inline: 0.6rem;
-      font-size: 0.75rem;
-    }
-
-    .header-row > .history-btn wa-icon {
-      width: 1rem;
-      height: 1rem;
-      font-size: 1rem;
-    }
   }
 
   @media (max-width: 767px) {
     .header-row {
       display: grid;
-      grid-template-columns: 36px max-content minmax(0, 1fr) repeat(2, minmax(0, 6.25rem));
+      grid-template-columns: 36px max-content minmax(0, 1fr) minmax(0, 6.25rem) auto;
       gap: 0.35rem;
       padding: 0.6rem 0.5rem;
     }
@@ -1456,34 +1514,21 @@ export const settingsPageStyles = css`
       grid-column: 2;
     }
 
-    .page-title-full {
-      display: none;
-    }
-
-    .page-title-short {
-      display: inline;
-    }
-
     .mobile-preview-row {
       grid-row: 1;
       grid-column: 4;
     }
 
-    .history-btn {
+    .history-actions {
       grid-row: 1;
       grid-column: 5;
     }
 
-    .mobile-preview-row .mobile-preview-btn,
-    .header-row > .history-btn {
+    .mobile-preview-row .mobile-preview-btn {
       max-width: none;
       min-height: 38px;
       padding-inline: 0.45rem;
       font-size: 0.75rem;
-    }
-
-    .header-row > .history-btn {
-      height: 38px;
     }
 
     .preview-header {
@@ -1505,7 +1550,7 @@ export const settingsPageStyles = css`
       grid-column: 2;
     }
 
-    .history-btn {
+    .history-actions {
       grid-row: 1;
       grid-column: 4;
       justify-self: end;
@@ -1613,12 +1658,6 @@ export const settingsPageStyles = css`
       font-size: 1.125rem;
     }
 
-    .history-btn {
-      gap: 0.3rem;
-      padding-inline: 0.4rem;
-      font-size: 0.75rem;
-    }
-
     .mobile-preview-btn {
       padding-inline: 0.65rem;
       font-size: 0.8125rem;
@@ -1628,19 +1667,18 @@ export const settingsPageStyles = css`
       padding-inline: 0.25rem;
     }
 
-    .section,
-    .variety-row {
+    .section {
       width: 100%;
       margin-inline: 0;
       padding-inline: 0.5rem;
     }
 
-    .control-card {
+    .tune-row {
       padding-inline: 0.5rem;
     }
 
-    .source-slider-card {
-      padding-left: 0.25rem;
+    .control-card {
+      padding-inline: 0.5rem;
     }
   }
 
@@ -1658,10 +1696,9 @@ export const settingsPageStyles = css`
       text-align: left;
     }
 
-    .history-btn {
+    .history-actions {
       grid-row: 1;
       grid-column: 4;
-      min-height: 36px;
       justify-self: end;
     }
 
@@ -1674,17 +1711,6 @@ export const settingsPageStyles = css`
 
     .hamburger-btn {
       width: 32px;
-    }
-  }
-
-  @media (max-width: 260px) {
-    .history-btn {
-      width: 36px;
-      padding: 0;
-    }
-
-    .history-btn span {
-      display: none;
     }
   }
 `;

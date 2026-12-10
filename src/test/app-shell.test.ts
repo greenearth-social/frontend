@@ -105,6 +105,7 @@ vi.mock("../main", () => ({
 }));
 
 import { AppShell } from "../components/app-shell";
+import iconLibrarySource from "../components/icon-library.ts?raw";
 import { ALGORITHMS } from "../constants/algorithms";
 
 describe("AppShell authentication UI", () => {
@@ -293,7 +294,7 @@ describe("AppShell authentication UI", () => {
     expect(drawerWheel.defaultPrevented).toBe(false);
   });
 
-  it("keeps navigation collapse state across pages and exposes compact logout", async () => {
+  it("keeps navigation collapse state across pages and keeps Sign out reachable", async () => {
     window.location.hash = "/feed/your-feed";
     const element = document.createElement("app-shell");
     document.body.appendChild(element);
@@ -327,18 +328,23 @@ describe("AppShell authentication UI", () => {
       element.shadowRoot?.querySelector(".desktop-sidebar-toggle")?.getAttribute("aria-label"),
     ).toBe("Expand navigation");
 
-    element.shadowRoot
-      ?.querySelector<HTMLButtonElement>(".left-sidebar-desktop .more-btn")
-      ?.click();
-    await element.updateComplete;
-    const compactLogout = element.shadowRoot?.querySelector<HTMLButtonElement>(
-      ".left-sidebar-desktop .logout-btn.compact",
+    // No "…" popup: Sign out is always in the menu, as an icon when collapsed.
+    expect(element.shadowRoot?.querySelector(".more-btn, .logout-menu, .logout-btn")).toBeNull();
+    const signOut = element.shadowRoot?.querySelector<HTMLButtonElement>(
+      ".left-sidebar-desktop .signout-btn",
     );
-    expect(compactLogout?.getAttribute("aria-label")).toBe("Log out");
-    expect(compactLogout?.querySelector("wa-icon")?.getAttribute("name")).toBe("lock");
+    expect(signOut?.getAttribute("aria-label")).toBe("Sign out");
+    expect(signOut?.getAttribute("title")).toBe("Sign out");
+    expect(signOut?.querySelector("wa-icon")?.getAttribute("name")).toBe("sign-out");
     expect(AppShell.styles.cssText).toMatch(
-      /\.logout-btn\s*\{[^}]*color:\s*var\(--bluesky-danger\)/s,
+      /\.shell-container\.sidebar-collapsed \.nav-label,[^{]*\{[^}]*display:\s*none/s,
     );
+    // Normal item colour, the same as the other menu items: not the danger red.
+    const signOutRule = /\.signout-btn\s*\{([^}]*)\}/s.exec(AppShell.styles.cssText)?.[1] ?? "";
+    const navLinkRule = /\.nav-link\s*\{([^}]*)\}/s.exec(AppShell.styles.cssText)?.[1] ?? "";
+    expect(signOutRule).toMatch(/color:\s*var\(--bluesky-text\)/);
+    expect(navLinkRule).toMatch(/color:\s*var\(--bluesky-text\)/);
+    expect(AppShell.styles.cssText).not.toContain("--bluesky-danger");
   });
 
   it("closes the mobile drawer before signing out", async () => {
@@ -352,20 +358,18 @@ describe("AppShell authentication UI", () => {
     await element.updateComplete;
     expect(element.shadowRoot?.querySelector(".drawer")?.classList.contains("open")).toBe(true);
 
-    element.shadowRoot?.querySelector<HTMLButtonElement>(".drawer .more-btn")?.click();
-    await element.updateComplete;
     testState.rootStore.authStore.signOut.mockImplementation(() => {
       expect(element.shadowRoot?.querySelector(".drawer")?.classList.contains("open")).toBe(false);
       return Promise.resolve();
     });
-    element.shadowRoot?.querySelector<HTMLButtonElement>(".drawer .logout-btn")?.click();
+    element.shadowRoot?.querySelector<HTMLButtonElement>(".drawer .signout-btn")?.click();
 
     await vi.waitFor(() => {
       expect(testState.rootStore.authStore.signOut).toHaveBeenCalledOnce();
     });
   });
 
-  it("keeps the mobile drawer open for feed selection and closes it for subpages", async () => {
+  it("closes the mobile drawer when a menu item is chosen", async () => {
     const element = document.createElement("app-shell");
     document.body.appendChild(element);
     await element.updateComplete;
@@ -376,18 +380,6 @@ describe("AppShell authentication UI", () => {
     await element.updateComplete;
 
     const drawer = element.shadowRoot?.querySelector<HTMLElement>(".drawer");
-    expect(drawer?.classList.contains("open")).toBe(true);
-
-    const drawerPages = drawer?.querySelector<HTMLElement>("#drawer-your-feed-pages");
-    const drawerFeed = drawer?.querySelector<HTMLButtonElement>('.algo-btn[aria-label="MySky"]');
-    drawerFeed?.click();
-    await element.updateComplete;
-    expect(drawerPages?.hidden).toBe(true);
-    expect(drawer?.classList.contains("open")).toBe(true);
-    drawerFeed?.click();
-    await element.updateComplete;
-    expect(drawerPages?.hidden).toBe(false);
-    expect(window.location.hash).toBe("#/feed/your-feed");
     expect(drawer?.classList.contains("open")).toBe(true);
 
     element.shadowRoot
@@ -428,14 +420,12 @@ describe("AppShell authentication UI", () => {
     reopenedFeedPage?.shadowRoot?.querySelector<HTMLButtonElement>(".hamburger-btn")?.click();
     await element.updateComplete;
 
-    const viewFeed = drawer?.querySelector<HTMLAnchorElement>(
-      ".feed-group.active-feed .view-feed-link",
-    );
-    expect(viewFeed?.getAttribute("href")).toBe(ALGORITHMS["your-feed"].blueskyUrl);
-    viewFeed?.addEventListener("click", (event) => {
+    const openInBluesky = drawer?.querySelector<HTMLAnchorElement>(".open-bluesky-link");
+    expect(openInBluesky?.getAttribute("href")).toBe(ALGORITHMS["your-feed"].blueskyUrl);
+    openInBluesky?.addEventListener("click", (event) => {
       event.preventDefault();
     });
-    viewFeed?.click();
+    openInBluesky?.click();
     await element.updateComplete;
     expect(drawer?.classList.contains("open")).toBe(false);
 
@@ -461,11 +451,7 @@ describe("AppShell authentication UI", () => {
       await element.updateComplete;
 
       element.shadowRoot
-        ?.querySelector<HTMLButtonElement>(".left-sidebar-desktop .more-btn")
-        ?.click();
-      await element.updateComplete;
-      element.shadowRoot
-        ?.querySelector<HTMLButtonElement>(".left-sidebar-desktop .logout-btn")
+        ?.querySelector<HTMLButtonElement>(".left-sidebar-desktop .signout-btn")
         ?.click();
 
       await vi.waitFor(() => {
@@ -481,9 +467,6 @@ describe("AppShell authentication UI", () => {
       expect(logo?.getAttribute("height")).toBe("764");
       expect(feedPage?.shadowRoot?.querySelector("style")?.textContent).toContain(
         "width: min(52vw, 190px)",
-      );
-      expect(AppShell.styles.toString()).toMatch(
-        /wa-icon\[name\^="algo-"\][^}]*width:\s*2\.25rem/s,
       );
     },
   );
@@ -515,7 +498,7 @@ describe("AppShell authentication UI", () => {
       Array.from(element.shadowRoot?.querySelectorAll(".nav-label") ?? []).map(
         (label) => label.textContent,
       ),
-    ).toContain("Feedback");
+    ).toContain("Send feedback");
     const page = element.shadowRoot?.querySelector("feedback-page");
     await page?.updateComplete;
     const form = page?.shadowRoot?.querySelector("feedback-form");
@@ -591,7 +574,7 @@ describe("AppShell authentication UI", () => {
         Array.from(element.shadowRoot?.querySelectorAll(".nav-label") ?? []).map(
           (label) => label.textContent,
         ),
-      ).toContain("Settings");
+      ).toContain("Tune your feed");
     },
   );
 
@@ -703,69 +686,219 @@ describe("AppShell algorithm selector", () => {
 
     const root = element.shadowRoot;
     for (const surface of [".left-sidebar-desktop", ".drawer"]) {
-      const buttons = Array.from(root?.querySelectorAll(`${surface} .algo-btn`) ?? []);
-      expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual(["MySky"]);
-      expect(root?.querySelectorAll(`${surface} .feed-group`)).toHaveLength(1);
+      // One flat menu: no feed group, feed button or expand control.
+      expect(root?.querySelectorAll(`${surface} .feed-group, ${surface} .algo-btn`)).toHaveLength(
+        0,
+      );
+      expect(
+        root?.querySelectorAll(`${surface} .algo-toggle, ${surface} .feed-subnav`),
+      ).toHaveLength(0);
+      expect(root?.querySelectorAll(`${surface} .menu-items`)).toHaveLength(1);
     }
     expect(
       root?.querySelectorAll(
         '[href*="/best-of-friends"], [href*="/random"], [id*="best-of-friends"], [id*="random"]',
       ),
     ).toHaveLength(0);
-    const ids = Array.from(root?.querySelectorAll<HTMLElement>("[id$='-pages']") ?? []).map(
+    const ids = Array.from(root?.querySelectorAll<HTMLElement>(".menu-items") ?? []).map(
       (node) => node.id,
     );
-    expect(ids.sort()).toEqual(["desktop-your-feed-pages", "drawer-your-feed-pages"]);
+    expect(ids.sort()).toEqual(["desktop-navigation", "drawer-navigation"]);
+    expect(root?.querySelectorAll("[id$='-pages']")).toHaveLength(0);
   });
 
-  it("renders a Bluesky View Feed link first in your feed group", async () => {
-    const element = document.createElement("app-shell");
-    document.body.appendChild(element);
-    await element.updateComplete;
+  describe("menu", () => {
+    const itemsOf = (element: HTMLElement, surface: ".left-sidebar-desktop" | ".drawer") =>
+      Array.from(
+        element.shadowRoot?.querySelectorAll<HTMLAnchorElement>(`${surface} .menu-items > a`) ?? [],
+      );
 
-    const groups = Array.from(
-      element.shadowRoot?.querySelectorAll<HTMLElement>(".left-sidebar-desktop .feed-group") ?? [],
-    );
-    expect(groups).toHaveLength(1);
+    it.each([".left-sidebar-desktop", ".drawer"] as const)(
+      "puts the user first, then the four items in order, then Sign out last (%s)",
+      async (surface) => {
+        const element = document.createElement("app-shell");
+        document.body.appendChild(element);
+        await element.updateComplete;
 
-    const links = Array.from(
-      groups[0]?.querySelectorAll<HTMLAnchorElement>(".feed-subnav > a") ?? [],
-    );
-    const viewFeed = links[0];
+        const wrapper = element.shadowRoot?.querySelector(`${surface} .sidebar-nav-wrapper`);
+        expect(
+          Array.from(wrapper?.children ?? []).map((child) => child.className.split(" ")[0]),
+        ).toEqual(["user-section", "sidebar-scroll", "signout-section"]);
+        const user = wrapper?.querySelector(".user-section");
+        expect(user?.querySelector(".user-details-name")?.textContent.trim()).toBe("Alice");
+        expect(user?.querySelector(".user-details-handle")?.textContent.trim()).toBe("@alice.test");
+        expect(user?.querySelector("button, a")).toBeNull();
 
-    expect(viewFeed?.classList.contains("view-feed-link")).toBe(true);
-    expect(viewFeed?.textContent.trim()).toBe("View Feed");
-    expect(viewFeed?.getAttribute("href")).toBe(ALGORITHMS["your-feed"].blueskyUrl);
-    expect(viewFeed?.getAttribute("target")).toBe("_blank");
-    expect(viewFeed?.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(viewFeed?.querySelector("wa-icon:first-child")?.getAttribute("name")).toBe("bluesky");
-    expect(viewFeed?.querySelector(".external-link-icon")?.getAttribute("name")).toBe(
-      "external-link",
+        const items = itemsOf(element, surface);
+        expect(items.map((item) => item.querySelector(".nav-label")?.textContent.trim())).toEqual([
+          "Tune your feed",
+          "Why am I seeing these posts?",
+          "Send feedback",
+          "Open MySky in Bluesky",
+        ]);
+        expect(items.slice(0, 3).map((item) => item.getAttribute("href"))).toEqual([
+          "#/settings/your-feed",
+          "#/feed/your-feed",
+          "#/feedback/your-feed",
+        ]);
+        expect(items.map((item) => item.querySelector("wa-icon")?.getAttribute("name"))).toEqual([
+          "controls",
+          "activity",
+          "chat",
+          "external-link",
+        ]);
+        // Each item names itself when the sidebar shows icons only.
+        for (const item of items) {
+          expect(item.getAttribute("title")).toBeTruthy();
+          expect(item.getAttribute("aria-label")).toBeTruthy();
+        }
+      },
     );
-    expect(links[1]?.textContent.trim()).toBe("Why Am I Seeing This?");
+
+    it("opens MySky in Bluesky from the configured URL in a new tab", async () => {
+      const element = document.createElement("app-shell");
+      document.body.appendChild(element);
+      await element.updateComplete;
+
+      const link = element.shadowRoot?.querySelector<HTMLAnchorElement>(
+        ".left-sidebar-desktop .open-bluesky-link",
+      );
+      expect(link?.getAttribute("href")).toBe(ALGORITHMS["your-feed"].blueskyUrl);
+      expect(link?.getAttribute("href")).toMatch(/\/profile\/mysky\.social\/feed\/your-feed$/);
+      expect(link?.getAttribute("target")).toBe("_blank");
+      expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+      expect(link?.getAttribute("aria-label")).toBe("Open MySky in Bluesky (opens in a new tab)");
+      expect(element.shadowRoot?.querySelector("a[href*='/feed/mysky']")).toBeNull();
+    });
+
+    it.each([".left-sidebar-desktop", ".drawer"] as const)(
+      "ends with Sign out and the line Your settings stay saved (%s)",
+      async (surface) => {
+        const element = document.createElement("app-shell");
+        document.body.appendChild(element);
+        await element.updateComplete;
+
+        const button = element.shadowRoot?.querySelector<HTMLButtonElement>(
+          `${surface} .signout-section .signout-btn`,
+        );
+        expect(button?.getAttribute("aria-label")).toBe("Sign out");
+        expect(button?.querySelector(".nav-label")?.firstChild?.textContent?.trim()).toBe(
+          "Sign out",
+        );
+        const note = button?.querySelector(".signout-note");
+        expect(note?.textContent.trim()).toBe("Your settings stay saved");
+        expect(button?.getAttribute("aria-describedby")).toBe(note?.id);
+        expect(button?.querySelector("wa-icon")?.getAttribute("name")).toBe("sign-out");
+        expect(element.shadowRoot?.querySelector(`${surface} wa-icon[name="lock"]`)).toBeNull();
+        expect(element.shadowRoot?.querySelector(".more-btn")).toBeNull();
+      },
+    );
+
+    it("draws the sign-out icon with the prototype's path", () => {
+      expect(iconLibrarySource).toContain('"sign-out"');
+      expect(iconLibrarySource).toContain('d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"');
+    });
+
+    it("lets menu labels wrap in the sidebar as they do in the drawer", () => {
+      const css = AppShell.styles.cssText;
+      expect(/\.nav-label\s*\{([^}]*)\}/s.exec(css)?.[1]).toMatch(/white-space:\s*normal/);
+      // No rule, at any width, sets nowrap on .nav-label.
+      expect(css).not.toMatch(/\.nav-label\s*\{[^}]*white-space:\s*nowrap/s);
+    });
+
+    it("registers wa-avatar so the user's avatar draws", async () => {
+      const element = document.createElement("app-shell");
+      document.body.appendChild(element);
+      await element.updateComplete;
+
+      expect(customElements.get("wa-avatar")).toBeDefined();
+      const avatar = element.shadowRoot?.querySelector(".user-section wa-avatar");
+      expect(avatar).not.toBeNull();
+      // This Web Awesome version reads --size (default 3rem), not --wa-avatar-size.
+      expect(avatar?.getAttribute("style")).toContain("--size: 38px");
+    });
+
+    it("gives Sign out the same colours as the other items, with a muted line", () => {
+      const css = AppShell.styles.cssText;
+      expect(/\.signout-btn\s*\{([^}]*)\}/s.exec(css)?.[1]).toMatch(
+        /color:\s*var\(--bluesky-text\)/,
+      );
+      expect(/\.signout-note\s*\{([^}]*)\}/s.exec(css)?.[1]).toMatch(
+        /color:\s*var\(--bluesky-text-secondary\)[^}]*font-size:\s*0\.75rem/s,
+      );
+      expect(css).toMatch(
+        /\.signout-btn:hover\s*\{[^}]*background:\s*var\(--color-background-nav-hover\)/s,
+      );
+      expect(css).toMatch(
+        /\.nav-link\.active\s*\{[^}]*background:\s*var\(--color-background-nav-current\)/s,
+      );
+    });
+
+    it.each([
+      ["/feed", 1],
+      ["/settings", 0],
+      ["/feedback", 2],
+    ] as const)("marks the current page's item with aria-current (%s)", async (route, index) => {
+      window.location.hash = route;
+      const element = document.createElement("app-shell");
+      document.body.appendChild(element);
+      await element.updateComplete;
+
+      const items = itemsOf(element, ".left-sidebar-desktop");
+      const current = items.filter((item) => item.getAttribute("aria-current") === "page");
+      expect(current).toHaveLength(1);
+      expect(current[0]).toBe(items[index]);
+      expect(current[0]?.classList.contains("active")).toBe(true);
+      // The external link is never the current page.
+      expect(items[3]?.hasAttribute("aria-current")).toBe(false);
+    });
+
+    it("shows icons only when collapsed, with every item still named", async () => {
+      const element = document.createElement("app-shell");
+      document.body.appendChild(element);
+      await element.updateComplete;
+
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".desktop-sidebar-toggle")?.click();
+      await element.updateComplete;
+
+      expect(
+        element.shadowRoot
+          ?.querySelector(".shell-container")
+          ?.classList.contains("sidebar-collapsed"),
+      ).toBe(true);
+      expect(AppShell.styles.cssText).toMatch(
+        /\.sidebar-collapsed \.nav-link,\s*\.shell-container\.sidebar-collapsed \.signout-btn\s*\{[^}]*justify-content:\s*center/s,
+      );
+      const names = Array.from(
+        element.shadowRoot?.querySelectorAll(
+          ".left-sidebar-desktop .menu-items > a, .left-sidebar-desktop .signout-btn",
+        ) ?? [],
+      ).map((item) => item.getAttribute("title"));
+      expect(names).toEqual([
+        "Tune your feed",
+        "Why am I seeing these posts?",
+        "Send feedback",
+        "Open MySky in Bluesky",
+        "Sign out",
+      ]);
+    });
   });
 
-  it("marks the active algorithm button", async () => {
+  it("marks the current page and sends a remembered Best of Friends to your feed", async () => {
     testState.rootStore.uiStore.selectedAlgorithm = "best-of-friends";
     const element = document.createElement("app-shell");
     document.body.appendChild(element);
     await element.updateComplete;
 
+    expect(window.location.hash).toBe("#/feed/your-feed");
     // query within the desktop sidebar to avoid double-counting the drawer
     const active = element.shadowRoot?.querySelectorAll(
-      ".left-sidebar-desktop .algo-row.active .algo-btn",
+      '.left-sidebar-desktop .nav-link[aria-current="page"]',
     );
-    expect(active?.length).toBe(1);
-    expect(active?.[0]?.getAttribute("aria-label")).toBe("MySky");
-    expect(window.location.hash).toBe("#/feed/your-feed");
+    expect(active).toHaveLength(1);
+    expect(active?.[0]?.getAttribute("href")).toBe("#/feed/your-feed");
     expect(AppShell.styles.toString()).toMatch(
-      /\.algo-row\.active\s*\{[^}]*background:\s*var\(--color-background-nav-current\)/s,
-    );
-    expect(AppShell.styles.toString()).toMatch(
-      /\.algo-row\.active \.algo-label\s*\{[^}]*font-weight:\s*700/s,
-    );
-    expect(AppShell.styles.toString()).toMatch(
-      /\.algo-btn\s*\{[^}]*gap:\s*0\.375rem[^}]*padding:\s*0\.625rem 0 0\.625rem 0\.375rem/s,
+      /\.nav-link\.active\s*\{[^}]*background:\s*var\(--color-background-nav-current\)[^}]*font-weight:\s*700/s,
     );
   });
 
@@ -807,17 +940,18 @@ describe("AppShell algorithm selector", () => {
     replaceState.mockRestore();
   });
 
-  it("does not render a Latest button in the algo selector", async () => {
+  it("does not render a Latest item in the menu", async () => {
     const element = document.createElement("app-shell");
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const latestButtons = [...(element.shadowRoot?.querySelectorAll(".algo-btn") ?? [])].filter(
-      (btn) => btn.textContent.includes("Latest"),
-    );
+    const links = [...(element.shadowRoot?.querySelectorAll(".menu-items .nav-link") ?? [])];
+    const latestLinks = links.filter((link) => link.textContent.includes("Latest"));
 
     element.remove();
-    expect(latestButtons).toHaveLength(0);
+    // The query must find the menu, or the check below proves nothing.
+    expect(links.length).toBeGreaterThan(0);
+    expect(latestLinks).toHaveLength(0);
   });
 
   it("uses the canonical URL as the selected feed and page", async () => {
@@ -856,93 +990,6 @@ describe("AppShell algorithm selector", () => {
     expect(window.location.hash).toBe("#/feedback/your-feed");
     expect(testState.rootStore.uiStore.setSelectedAlgorithm).not.toHaveBeenCalled();
     expect(element.shadowRoot?.querySelector("feedback-page")?.selectedAlgorithm).toBe("your-feed");
-  });
-
-  it("collapses the selected feed from its title on desktop and mobile", async () => {
-    const element = document.createElement("app-shell");
-    document.body.appendChild(element);
-    await element.updateComplete;
-
-    const desktopPages = element.shadowRoot?.querySelector<HTMLElement>("#desktop-your-feed-pages");
-    const drawerPages = element.shadowRoot?.querySelector<HTMLElement>("#drawer-your-feed-pages");
-    const desktopFeed = element.shadowRoot?.querySelector<HTMLButtonElement>(
-      '.left-sidebar-desktop .algo-btn[aria-label="MySky"]',
-    );
-
-    expect(desktopPages?.hidden).toBe(false);
-    expect(drawerPages?.hidden).toBe(false);
-    desktopFeed?.click();
-    await element.updateComplete;
-
-    expect(desktopPages?.hidden).toBe(true);
-    expect(drawerPages?.hidden).toBe(true);
-    expect(window.location.hash).toBe("#/feed/your-feed");
-    expect(testState.rootStore.uiStore.setSelectedAlgorithm).not.toHaveBeenCalled();
-
-    element.shadowRoot
-      ?.querySelector<HTMLButtonElement>('.drawer .algo-toggle[aria-label="Expand MySky pages"]')
-      ?.click();
-    await element.updateComplete;
-    expect(drawerPages?.hidden).toBe(false);
-
-    element.shadowRoot
-      ?.querySelector<HTMLButtonElement>('.drawer .algo-btn[aria-label="MySky"]')
-      ?.click();
-    await element.updateComplete;
-    expect(desktopPages?.hidden).toBe(true);
-    expect(drawerPages?.hidden).toBe(true);
-  });
-
-  it("toggles the active feed pages from its icon in collapsed desktop navigation", async () => {
-    const feedLabel = ALGORITHMS["your-feed"].label;
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${window.location.pathname}${window.location.search}#/feed/your-feed`,
-    );
-    const element = document.createElement("app-shell");
-    document.body.appendChild(element);
-    await element.updateComplete;
-
-    const pages = element.shadowRoot?.querySelector<HTMLElement>("#desktop-your-feed-pages");
-    const feedGroup = pages?.closest<HTMLElement>(".feed-group");
-    expect(feedGroup?.classList.contains("active-feed")).toBe(true);
-    expect(pages?.hidden).toBe(false);
-
-    element.shadowRoot
-      ?.querySelector<HTMLButtonElement>(
-        '.left-sidebar-desktop .desktop-sidebar-toggle[aria-label="Collapse navigation"]',
-      )
-      ?.click();
-    await vi.waitFor(() => {
-      expect(
-        element.shadowRoot
-          ?.querySelector(".shell-container")
-          ?.classList.contains("sidebar-collapsed"),
-      ).toBe(true);
-      const collapseFeed = feedGroup?.querySelector<HTMLButtonElement>(".algo-btn");
-      expect(collapseFeed).not.toBeNull();
-      expect(collapseFeed?.getAttribute("aria-label")).toBe(`Collapse ${feedLabel} pages`);
-      expect(collapseFeed?.getAttribute("aria-expanded")).toBe("true");
-      expect(collapseFeed?.getAttribute("aria-controls")).toBe("desktop-your-feed-pages");
-    });
-
-    const collapseFeed = feedGroup?.querySelector<HTMLButtonElement>(".algo-btn");
-
-    collapseFeed?.click();
-    await vi.waitFor(() => {
-      expect(pages?.hidden).toBe(true);
-      const expandFeed = feedGroup?.querySelector<HTMLButtonElement>(".algo-btn");
-      expect(expandFeed).not.toBeNull();
-      expect(expandFeed?.getAttribute("aria-label")).toBe(`Expand ${feedLabel} pages`);
-      expect(expandFeed?.getAttribute("aria-expanded")).toBe("false");
-    });
-
-    const expandFeed = feedGroup?.querySelector<HTMLButtonElement>(".algo-btn");
-    expandFeed?.click();
-    await vi.waitFor(() => {
-      expect(pages?.hidden).toBe(false);
-    });
   });
 
   it("selects the most recent feed when multiple feeds have the same feedName", async () => {

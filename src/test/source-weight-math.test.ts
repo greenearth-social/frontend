@@ -4,10 +4,11 @@ import {
   blendSourceWeightsToRank,
   redistributeSourceWeights,
   SOURCE_RANK_PRESETS,
+  sourceDialPosition,
   sourceRankPosition,
-  sourceRankValueText,
   sourceWeightRange,
   sourceWeightsAtRank,
+  sourceWeightsForDial,
 } from "../utils/source-weight-math";
 
 describe("source-weight math", () => {
@@ -176,9 +177,58 @@ describe("source-weight math", () => {
     expect(blendSourceWeightsToRank(networkOnly, 4)).toEqual(SOURCE_RANK_PRESETS[4]);
   });
 
-  it("provides meaningful accessible rank labels", () => {
-    expect(sourceRankValueText(0)).toBe("Friends");
-    expect(sourceRankValueText(4)).toBe("All");
-    expect(sourceRankValueText(2.5)).toBe("Between Middle and Balanced");
+  it("reads each preset back as its own dial position", () => {
+    SOURCE_RANK_PRESETS.forEach((preset, index) => {
+      expect(sourceDialPosition(preset)).toBeCloseTo(index, 6);
+    });
+  });
+
+  it("leaves a Prompt share out of the dial position", () => {
+    // The default-like mix with 20% moved to Prompt: the other four keep their
+    // proportions, so the dial stays on position 3.
+    const withPrompt = {
+      following: 0.24,
+      networkLikes: 0.16,
+      authorsTopics: 0.2,
+      popular: 0.2,
+      llm: 0.2,
+    };
+    expect(sourceDialPosition(withPrompt)).toBeCloseTo(3, 6);
+    expect(
+      sourceDialPosition({ following: 0, networkLikes: 0, authorsTopics: 0, popular: 0, llm: 1 }),
+    ).toBe(0);
+  });
+
+  it("sets a dial position's preset, rounding to the nearest stop", () => {
+    const current = SOURCE_RANK_PRESETS[3];
+    if (!current) throw new Error("Missing preset");
+    SOURCE_RANK_PRESETS.forEach((preset, index) => {
+      expect(sourceWeightsForDial(current, index)).toEqual(preset);
+    });
+    expect(sourceWeightsForDial(current, 1.4)).toEqual(SOURCE_RANK_PRESETS[1]);
+    expect(sourceWeightsForDial(current, 1.5)).toEqual(SOURCE_RANK_PRESETS[2]);
+  });
+
+  it("keeps a Prompt share and fits the preset into the rest", () => {
+    const current = {
+      following: 0.24,
+      networkLikes: 0.16,
+      authorsTopics: 0.2,
+      popular: 0.2,
+      llm: 0.2,
+    };
+    const moved = sourceWeightsForDial(current, 0);
+    expect(moved).toEqual({
+      following: 0.8,
+      networkLikes: 0,
+      authorsTopics: 0,
+      popular: 0,
+      llm: 0.2,
+    });
+    const atFour = sourceWeightsForDial(current, 4);
+    expect(
+      atFour.following + atFour.networkLikes + atFour.authorsTopics + atFour.popular + atFour.llm,
+    ).toBeCloseTo(1, 10);
+    expect(atFour.llm).toBe(0.2);
   });
 });

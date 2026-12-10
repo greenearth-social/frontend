@@ -441,7 +441,7 @@ export class FeedPage extends MobxLitElement {
                 </svg>
               </button>
               <div style="flex: 1; min-width: 0;">
-                <h1 class="header-title">Why Am I Seeing This?</h1>
+                <h1 class="header-title">Why am I seeing these posts?</h1>
               </div>
               ${
                 uiStore.selectedAlgorithm !== "random"

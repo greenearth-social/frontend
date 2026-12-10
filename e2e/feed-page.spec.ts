@@ -22,7 +22,7 @@ test.describe("Feed Page", () => {
   });
 
   test("shows feed title", async ({ page }) => {
-    await expect(page.locator("h1")).toContainText("Why Am I Seeing This?");
+    await expect(page.locator("h1")).toContainText("Why am I seeing these posts?");
   });
 
   test("shows all feed cards (default per page is 20)", async ({ page }) => {
@@ -44,8 +44,8 @@ test.describe("Feed Page", () => {
     await expect(sidebar).toContainText("@Mock User");
   });
 
-  test("shows Why Am I seeing this? header", async ({ page }) => {
-    await expect(page.locator("h1")).toHaveText("Why Am I Seeing This?");
+  test("shows the Why am I seeing these posts? header", async ({ page }) => {
+    await expect(page.locator("h1")).toHaveText("Why am I seeing these posts?");
   });
 
   test("does not show a manual feed refresh control", async ({ page }) => {
