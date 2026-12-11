@@ -96,6 +96,11 @@ export class FeedStore {
     return top;
   }
 
+  /** Every item of the current load, not only the visible page. */
+  get allItems(): readonly FeedItemView[] {
+    return this._allItems;
+  }
+
   /** Any item of the current load, not only the visible page. */
   itemByUri(uri: string): FeedItemView | null {
     return this._allItems.find((item) => item.atUri === uri) ?? null;

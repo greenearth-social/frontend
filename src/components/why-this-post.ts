@@ -8,7 +8,6 @@ import {
   explainPost,
   type Effect,
   type SettingControl,
-  type ToneMeter,
 } from "../models/post-explanation";
 import {
   formatPenalty,
@@ -21,6 +20,7 @@ import { countedMediaLabels } from "../utils/media-labels";
 import { compactRelativeTime } from "../utils/relative-time";
 import { sourceDialPosition } from "../utils/source-weight-math";
 import { postMediaStyles, renderPostAvatar, renderPostGallery } from "./post-media";
+import { postMeterStyles, renderMeter } from "./post-meter";
 
 export type WhyPreferences = Pick<
   Preferences,
@@ -346,26 +346,7 @@ export class WhyThisPost extends LitElement {
     .step-text.muted {
       color: var(--color-text-muted);
     }
-    .meter-row {
-      display: flex;
-      justify-content: space-between;
-      gap: 0.5rem;
-      margin-top: 0.375rem;
-      color: var(--color-text-muted);
-      font-size: 0.75rem;
-    }
-    .meter {
-      height: 8px;
-      margin-top: 0.375rem;
-      overflow: hidden;
-      border-radius: 4px;
-      background: var(--color-background-track);
-    }
-    .meter-fill {
-      display: block;
-      height: 100%;
-      border-radius: 4px;
-    }
+    ${postMeterStyles}
     .settings {
       display: flex;
       flex-direction: column;
@@ -575,7 +556,7 @@ export class WhyThisPost extends LitElement {
                     ? html`<p class="step-text">This post rates:</p>
                         ${
                           tone.engaging
-                            ? this.#renderMeter(
+                            ? renderMeter(
                                 "Engaging",
                                 tone.engaging,
                                 "var(--color-data-ranker-engaging)",
@@ -584,7 +565,7 @@ export class WhyThisPost extends LitElement {
                         }
                         ${
                           tone.constructive
-                            ? this.#renderMeter(
+                            ? renderMeter(
                                 "Constructive",
                                 tone.constructive,
                                 "var(--color-data-ranker-constructive)",
@@ -735,18 +716,6 @@ export class WhyThisPost extends LitElement {
         <span class="effect effect-${effect}"
           ><span aria-hidden="true">${arrow}</span> ${word}</span
         >
-      </div>
-    `;
-  }
-
-  #renderMeter(label: string, meter: ToneMeter, color: string): TemplateResult {
-    return html`
-      <div class="meter-row"><span>${label}</span> <span>${meter.level}</span></div>
-      <div class="meter" aria-hidden="true">
-        <span
-          class="meter-fill"
-          style=${`width: ${String(meter.percent)}%; background: ${color};`}
-        ></span>
       </div>
     `;
   }

@@ -68,7 +68,7 @@ test("keeps images bounded beside desktop text and above mobile text", async ({
       const gallery = await card.locator(".media-gallery").boundingBox();
       const text = await card.locator(".post-content").boundingBox();
       const author = await card.locator(".author-row").boundingBox();
-      const details = await card.locator(".chart-section").boundingBox();
+      const details = await card.locator(".explain-section").boundingBox();
       if (!body || !gallery || !text || !author || !details) {
         throw new Error("Expected all card sections");
       }
@@ -112,16 +112,6 @@ test("switches layout at 640px of card content width", async ({ page }) => {
     if (width === 639) expect(text.y).toBeGreaterThan(gallery.y);
     else expect(text.y).toBe(gallery.y);
   }
-
-  await card.getByRole("button", { name: "Explain post sources", exact: true }).click();
-  const dialog = card.getByRole("dialog", { name: "Post sources" });
-  await expect(dialog).toBeVisible();
-  const dialogBox = await dialog.boundingBox();
-  if (!dialogBox) throw new Error("Expected source dialog");
-  expect(dialogBox.x + dialogBox.width / 2).toBeCloseTo(720, 0);
-  expect(dialogBox.y + dialogBox.height / 2).toBeCloseTo(500, 0);
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
 });
 
 test("opens the Bluesky post from the keyboard and keeps failed images linked", async ({

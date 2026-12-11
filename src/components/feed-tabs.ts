@@ -1,4 +1,4 @@
-import { LitElement, html, css } from "lit";
+import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { FeedSummary, FilteringCounts } from "../models/feed-debug-snapshot";
 import { relativeTime } from "../utils/relative-time";
@@ -74,43 +74,41 @@ export class FeedTabs extends LitElement {
     }
     .tabs {
       display: flex;
-      align-items: flex-end;
+      align-items: stretch;
+      gap: 1.375rem;
       min-width: max-content;
-      padding: 0 3rem 0 0.75rem;
+      padding: 0 3rem 0 1rem;
     }
     .tab {
       flex: 0 0 auto;
-      text-align: center;
-      padding: 0.75rem 1rem;
-      font-size: 0.8125rem;
-      font-weight: 500;
-      color: var(--bluesky-text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 44px;
+      min-height: 44px;
+      margin: 0;
+      padding: 0.5rem 0;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      font: inherit;
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--color-text-muted);
       cursor: pointer;
       transition: color 0.15s;
       white-space: nowrap;
-      position: relative;
-      display: flex;
-      align-items: center;
-      gap: 0.35rem;
     }
     .tab:hover {
-      background: var(--bluesky-bg-hover);
-      color: var(--bluesky-text);
+      color: var(--color-text-default);
+    }
+    .tab:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: -2px;
     }
     .tab.active {
-      color: var(--bluesky-text);
-      font-weight: 700;
-    }
-    .tab.active::after {
-      content: "";
-      position: absolute;
-      bottom: 0;
-      left: 50%;
-      transform: translateX(-50%);
-      width: 60%;
-      height: 4px;
-      border-radius: 9999px;
-      background: var(--bluesky-brand);
+      color: var(--color-text-default);
+      box-shadow: inset 0 -3px 0 var(--color-background-selected);
     }
     .popover {
       position: fixed;
@@ -302,14 +300,16 @@ export class FeedTabs extends LitElement {
             <div class="tabs">
               ${this.feeds.map((f, index) => {
                 return html`
-                  <div
+                  <button
+                    type="button"
                     class="tab ${f.requestId === this.activeRequestId ? "active" : ""}"
+                    aria-current=${f.requestId === this.activeRequestId ? "true" : nothing}
                     @click=${() => {
                       this.#selectTab(f.requestId);
                     }}
                   >
                     <span>${index === 0 ? "Latest" : relativeTime(f.generatedAt)}</span>
-                  </div>
+                  </button>
                 `;
               })}
             </div>

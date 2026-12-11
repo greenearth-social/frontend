@@ -4,6 +4,9 @@ import {
   explainPost,
   matchScore,
   politicalLevel,
+  politicsMeterPercent,
+  primaryGeneratorName,
+  sortBySourceOrder,
   SOURCE_LOWERED_NOTE,
   SOURCE_RAISED_NOTE,
   SOURCE_TURNED_ON_NOTE,
@@ -408,6 +411,46 @@ describe("Tone step", () => {
   });
 });
 
+describe("primaryGeneratorName", () => {
+  it("picks the first generator in the fixed source order", () => {
+    expect(
+      primaryGeneratorName([{ name: "popularity" }, { name: "network_likes" }, { name: "two_tower" }]),
+    ).toBe("network_likes");
+    expect(primaryGeneratorName([{ name: "mystery" }, { name: "random_posts" }])).toBe("random_posts");
+  });
+
+  it("keeps the first of equals and returns null for none", () => {
+    expect(primaryGeneratorName([{ name: "mystery_a" }, { name: "mystery_b" }])).toBe("mystery_a");
+    expect(primaryGeneratorName([])).toBeNull();
+  });
+
+  it("sorts a copy into the fixed order, keeping ties and unknown names in place", () => {
+    const input = [
+      { name: "mystery_a" },
+      { name: "popularity" },
+      { name: "followed_users" },
+      { name: "mystery_b" },
+    ];
+    expect(sortBySourceOrder(input).map((g) => g.name)).toEqual([
+      "followed_users",
+      "popularity",
+      "mystery_a",
+      "mystery_b",
+    ]);
+    expect(input.map((g) => g.name)[0]).toBe("mystery_a");
+  });
+
+  it("agrees with the Source step", () => {
+    const generators = [
+      { name: "popularity", score: 1 },
+      { name: "followed_users", score: 1 },
+    ];
+    expect(explainPost(item({ generators }), context()).source.primary).toBe(
+      primaryGeneratorName(generators),
+    );
+  });
+});
+
 describe("Politics step", () => {
   function politics(multiplier: number, topicScore: number | null = 0.9, supportsPolitics = true) {
     return explainPost(
@@ -450,6 +493,27 @@ describe("Politics step", () => {
     expect(politics(1, 0.1)?.level).toBe("Not political");
     expect(politics(1, 0.1)?.text).toBe("This post is rated “Not political”.");
     expect(politics(1, 0.95)?.level).toBe("Very political");
+  });
+
+  it.each([
+    [0, 4],
+    [0.02, 4],
+    [0.04, 4],
+    [0.05, 5],
+    [0.5, 50],
+    [0.994, 99],
+    [1, 100],
+    [1.4, 100],
+  ])("fills the politics meter %s to %s percent", (topicScore, percent) => {
+    expect(politics(1, topicScore)?.percent).toBe(percent);
+    expect(politicsMeterPercent(topicScore)).toBe(percent);
+  });
+
+  it("has no meter when the post wasn't rated or has no adjustment", () => {
+    expect(politics(1, null)?.percent).toBeNull();
+    expect(
+      explainPost(item({ politicsAdjustment: null }), context()).politics?.percent,
+    ).toBeNull();
   });
 
   it("says when the post wasn't rated", () => {

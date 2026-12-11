@@ -139,10 +139,6 @@ export function recordedRankScore(
   );
 }
 
-export function scoreAxisPositionPct(score: number): number {
-  return Math.min(100, Math.max(0, ((score + 1) / 2) * 100));
-}
-
 export function transformFeedItems(apiItems: ApiFeedItem[] | null | undefined): FeedItemView[] {
   return (apiItems ?? []).map((item, index) => ({
     atUri: item.atUri,
