@@ -3192,4 +3192,136 @@ describe("SettingsPage", () => {
       );
     });
   });
+
+  describe("arriving from a Your setting link (?tune=)", () => {
+    type TuneControl = NonNullable<SettingsElement["tuneControl"]>;
+
+    async function settle(element: SettingsElement): Promise<void> {
+      await element.updateComplete;
+      await Promise.resolve();
+      await element.updateComplete;
+    }
+
+    // Which sliders got focus, in order, by their accessible names.
+    function watchFocus(): () => (string | null)[] {
+      const proto = (customElements.get("icon-range-slider") as typeof IconRangeSlider).prototype;
+      const spy = vi.spyOn(proto, "focus").mockImplementation(() => undefined);
+      return () => spy.mock.contexts.map((context) => (context as IconRangeSlider).ariaLabel);
+    }
+
+    async function mountAt(
+      control: TuneControl | null,
+      feedName: SettingsElement["selectedAlgorithm"] = "your-feed",
+    ): Promise<SettingsElement> {
+      const element = document.createElement("settings-page");
+      element.selectedAlgorithm = feedName;
+      element.tuneControl = control;
+      document.body.appendChild(element);
+      await settle(element);
+      await settle(element);
+      return element;
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      window.location.hash = "";
+    });
+
+    it.each([
+      ["source", "Source"],
+      ["tone", "Tone"],
+      ["politics", "Politics multiplier"],
+    ] as const)("focuses the %s slider and scrolls it into view", async (control, name) => {
+      const focused = watchFocus();
+      const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+
+      const element = await mountAt(control);
+
+      expect(focused()).toEqual([name]);
+      expect(scroll).toHaveBeenCalled();
+      expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
+    });
+
+    it.each([
+      ["author", "Same person again"],
+      ["topic", "Same topic again"],
+    ] as const)("opens Variety and focuses the %s slider", async (control, name) => {
+      const focused = watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+
+      const element = await mountAt(control);
+
+      expect(element.shadowRoot?.querySelector(".variety-view")).not.toBeNull();
+      expect(focused()).toEqual([name]);
+    });
+
+    it("does nothing without a control", async () => {
+      const focused = watchFocus();
+      const element = await mountAt(null);
+      expect(focused()).toEqual([]);
+      expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
+    });
+
+    it("ignores a control the feed doesn't have", async () => {
+      const focused = watchFocus();
+      testState.rootStore.preferencesStore.supportsControl.mockImplementation(
+        (_feed: string, control: string) => control === "freshness",
+      );
+      await mountAt("politics");
+      expect(focused()).toEqual([]);
+    });
+
+    it("ignores Variety controls on Random, which has none", async () => {
+      const focused = watchFocus();
+      const element = await mountAt("author", "random");
+      expect(focused()).toEqual([]);
+      expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
+    });
+
+    it("waits for the saved settings to load", async () => {
+      const focused = watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      let finish: () => void = () => undefined;
+      testState.rootStore.preferencesStore.hasLoaded = false;
+      testState.rootStore.preferencesStore.load.mockReturnValue(
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      );
+
+      const element = await mountAt("tone");
+      expect(focused()).toEqual([]);
+
+      finish();
+      await settle(element);
+      await settle(element);
+      expect(focused()).toEqual(["Tone"]);
+    });
+
+    it("moves focus once, however often the page renders again", async () => {
+      const focused = watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      const element = await mountAt("tone");
+
+      element.requestUpdate();
+      await settle(element);
+      element.tuneControl = "tone";
+      await settle(element);
+
+      expect(focused()).toEqual(["Tone"]);
+    });
+
+    it("removes only ?tune= from the address, so a reload doesn't repeat it", async () => {
+      watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      window.location.hash = "/settings/your-feed?tune=tone";
+      await mountAt("tone");
+      expect(window.location.hash).toBe("#/settings/your-feed");
+
+      document.body.replaceChildren();
+      window.location.hash = "/settings/your-feed?tune=tone&other=1";
+      await mountAt("tone");
+      expect(window.location.hash).toBe("#/settings/your-feed?other=1");
+    });
+  });
 });

@@ -682,3 +682,59 @@ describe("FeedStore.loadFeedList – selectedAlgorithm", () => {
     expect(getFeedDetail).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("FeedStore topRankScore and itemByUri", () => {
+  async function loadItems(items: ApiFeedItem[]): Promise<FeedStore> {
+    const store = makeStore(vi.fn().mockResolvedValue({ feeds: [] }));
+    vi.mocked(store.root.services.feedApiService.getFeedDetail).mockResolvedValue({
+      requestId: "r1",
+      generatedAt: "2026-08-16T00:00:00Z",
+      apiReleaseSha: null,
+      items,
+      filteringCounts: {
+        storedItemCount: items.length,
+        displayedItemCount: items.length,
+        publiclyFilteredCount: 0,
+        unavailableCount: 0,
+      },
+    });
+    await store.loadFeedDetail("r1");
+    return store;
+  }
+
+  it("takes the top score from every item in the load, not only the visible page", async () => {
+    const items: ApiFeedItem[] = Array.from({ length: 25 }, (_, index) => ({
+      ...makeFeedItem(index + 1),
+      rankScore: 0.5,
+    }));
+    items[22] = { ...items[22], rankScore: 0.9 } as ApiFeedItem;
+    const store = await loadItems(items);
+
+    expect(store.items).toHaveLength(20);
+    expect(store.topRankScore).toBeCloseTo(0.9);
+  });
+
+  it("falls back to the recorded score for older snapshots", async () => {
+    const store = await loadItems([
+      {
+        ...makeFeedItem(1),
+        modelScores: [{ name: "heavy_ranker", weight: 1, score: 0.4 }],
+      },
+      { ...makeFeedItem(2), rankScore: 0.3 },
+    ]);
+
+    expect(store.topRankScore).toBeCloseTo(0.4);
+  });
+
+  it("is null when no item has a score", async () => {
+    expect((await loadItems([makeFeedItem(1)])).topRankScore).toBeNull();
+    expect((await loadItems([])).topRankScore).toBeNull();
+  });
+
+  it("finds an item on any page and returns null for an unknown uri", async () => {
+    const store = await loadItems(Array.from({ length: 25 }, (_, index) => makeFeedItem(index + 1)));
+
+    expect(store.itemByUri("at://did:plc:test/post/24")?.finalPosition).toBe(24);
+    expect(store.itemByUri("at://did:plc:test/post/99")).toBeNull();
+  });
+});

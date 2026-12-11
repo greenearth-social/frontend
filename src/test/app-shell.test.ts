@@ -240,6 +240,41 @@ describe("AppShell authentication UI", () => {
     expect(element.shadowRoot?.querySelector("settings-page")).toBeNull();
   });
 
+  it("passes ?tune= to Settings and ?why= to the feed page, and drops them on the next route", async () => {
+    const uri = "at://did:plc:abc/app.bsky.feed.post/3k?x=1";
+    window.location.hash = "/settings/your-feed?tune=tone";
+    const element = document.createElement("app-shell");
+    document.body.appendChild(element);
+    await element.updateComplete;
+
+    const settings = () =>
+      element.shadowRoot?.querySelector<HTMLElement & { tuneControl: string | null }>(
+        "settings-page",
+      );
+    const feed = () =>
+      element.shadowRoot?.querySelector<HTMLElement & { whyUri: string | null }>("feed-page");
+    expect(settings()?.tuneControl).toBe("tone");
+    // The query doesn't change which route is shown.
+    expect(window.location.hash).toBe("#/settings/your-feed?tune=tone");
+
+    window.location.hash = `/feed/your-feed?why=${encodeURIComponent(uri)}`;
+    await vi.waitFor(() => {
+      expect(feed()?.whyUri).toBe(uri);
+    });
+    expect(settings()).toBeNull();
+
+    window.location.hash = "/feed/your-feed";
+    await vi.waitFor(() => {
+      expect(feed()?.whyUri).toBeNull();
+    });
+
+    window.location.hash = "/settings/your-feed?tune=sparkle";
+    await vi.waitFor(() => {
+      expect(settings()).not.toBeNull();
+    });
+    expect(settings()?.tuneControl).toBeNull();
+  });
+
   it("routes desktop sidebar wheel gestures to the content panel", async () => {
     const element = document.createElement("app-shell");
     document.body.appendChild(element);

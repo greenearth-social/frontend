@@ -1,9 +1,56 @@
 import { describe, expect, it } from "vitest";
 import {
   feedScopedPath,
+  isTuneControl,
   parseKnownRoute,
+  parseRouteQuery,
   resolveFeedScopedRoute,
+  tuneControlFromQuery,
+  tunePath,
+  whyPath,
+  whyUriFromQuery,
 } from "../utils/app-route";
+
+describe("why and tune routes", () => {
+  const uri = "at://did:plc:abc123/app.bsky.feed.post/3kxyz?x=1&y=2#frag";
+
+  it("builds a why path that keeps the feed route and encodes the post", () => {
+    const path = whyPath("your-feed", uri);
+    expect(path.startsWith("/feed/your-feed?why=")).toBe(true);
+    expect(path).not.toMatch(/\?why=.*[?&#]/);
+    // The route still resolves to the feed page for your feed.
+    expect(resolveFeedScopedRoute(path.split("?")[0] ?? "", null)?.path).toBe("/feed/your-feed");
+  });
+
+  it("reads the post back from the hash, however it was encoded", () => {
+    expect(whyUriFromQuery(parseRouteQuery(`#${whyPath("your-feed", uri)}`))).toBe(uri);
+    expect(whyUriFromQuery(parseRouteQuery("/feed/your-feed"))).toBeNull();
+    expect(whyUriFromQuery(parseRouteQuery("/feed/your-feed?why="))).toBeNull();
+  });
+
+  it("builds a tune path for each control and reads it back", () => {
+    for (const control of ["source", "tone", "politics", "author", "topic"] as const) {
+      const path = tunePath("your-feed", control);
+      expect(path).toBe(`/settings/your-feed?tune=${control}`);
+      expect(tuneControlFromQuery(parseRouteQuery(path))).toBe(control);
+    }
+  });
+
+  it("ignores an unknown or missing tune control", () => {
+    expect(tuneControlFromQuery(parseRouteQuery("/settings/your-feed?tune=sparkle"))).toBeNull();
+    expect(tuneControlFromQuery(parseRouteQuery("/settings/your-feed?tune="))).toBeNull();
+    expect(tuneControlFromQuery(parseRouteQuery("/settings/your-feed"))).toBeNull();
+    expect(isTuneControl("tone")).toBe(true);
+    expect(isTuneControl("Tone")).toBe(false);
+    expect(isTuneControl(null)).toBe(false);
+  });
+
+  it("parses a query from a hash with other parameters", () => {
+    const query = parseRouteQuery("#/settings/your-feed?other=1&tune=topic");
+    expect(tuneControlFromQuery(query)).toBe("topic");
+    expect(query.get("other")).toBe("1");
+  });
+});
 
 describe("feed-scoped routes", () => {
   it("builds and parses canonical routes", () => {

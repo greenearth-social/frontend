@@ -130,6 +130,15 @@ export function weightedRankScore(modelScores: ModelScoreView[]): number | null 
   return modelScores.reduce((sum, s) => sum + s.score * s.weight, 0) / totalWeight;
 }
 
+/** The rank score recorded for an item, falling back for older snapshots. */
+export function recordedRankScore(
+  item: Pick<FeedItemView, "rankScore" | "politicsAdjustment" | "modelScores">,
+): number | null {
+  return (
+    item.rankScore ?? item.politicsAdjustment?.scoreAfter ?? weightedRankScore(item.modelScores)
+  );
+}
+
 export function scoreAxisPositionPct(score: number): number {
   return Math.min(100, Math.max(0, ((score + 1) / 2) * 100));
 }

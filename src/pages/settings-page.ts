@@ -3,6 +3,8 @@ import { MobxLitElement } from "@adobe/lit-mobx";
 import { customElement, property, state } from "lit/decorators.js";
 import { getRootStore } from "../main";
 import type { AlgorithmId } from "../constants/algorithms";
+import type { IconRangeSlider } from "../components/icon-range-slider";
+import type { TuneControl } from "../utils/app-route";
 import { ALGORITHMS, feedAnalyticsProperties } from "../constants/algorithms";
 import type { FeedPreferences, Preferences, SourceWeights } from "../services/types";
 import type { FeedControlName } from "../services/analytics/types";
@@ -135,6 +137,9 @@ const PROMPT_SOURCE_COLOR = "var(--color-data-prompt)";
 export class SettingsPage extends MobxLitElement {
   @property({ type: Object }) onOpenMenu: (() => void) | undefined;
   @property({ type: String }) selectedAlgorithm: AlgorithmId = "your-feed";
+  /** From `?tune=`: the control to scroll to and focus once on arrival. */
+  @property({ attribute: false }) tuneControl: TuneControl | null = null;
+  private handledTuneControl: TuneControl | null = null;
   @state() private isLoading = false;
   @state() private selectedNode: string | null = null;
   private nodeTrigger: HTMLElement | null = null;
@@ -268,6 +273,7 @@ export class SettingsPage extends MobxLitElement {
       this.settingsRevision++;
       void this.#activateSelectedFeed(this.selectedAlgorithm);
     }
+    this.#applyTuneControl();
     this.#applyPromptReset();
     this.#applyFreshPrompt();
     const key = getRootStore()?.preferencesStore.llmPrompt?.promptKey ?? null;
@@ -1279,6 +1285,60 @@ export class SettingsPage extends MobxLitElement {
         <span class="info-icon" aria-hidden="true">i</span>
       </button>
     `;
+  }
+
+  // Arriving from a "Your setting ›" link: act once, then drop `?tune=` so a
+  // reload or a later visit doesn't move focus again. An unknown or
+  // unsupported control just leaves the page as it is.
+  #applyTuneControl(): void {
+    const control = this.tuneControl;
+    if (control === null) {
+      this.handledTuneControl = null;
+      return;
+    }
+    if (this.isLoading || this.handledTuneControl === control) return;
+    this.handledTuneControl = control;
+    this.#clearTuneQuery();
+    void this.#focusTuneControl(control);
+  }
+
+  #clearTuneQuery(): void {
+    const hash = window.location.hash;
+    const queryStart = hash.indexOf("?");
+    if (queryStart === -1) return;
+    const params = new URLSearchParams(hash.slice(queryStart + 1));
+    if (!params.has("tune")) return;
+    params.delete("tune");
+    const rest = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${window.location.search}${hash.slice(0, queryStart)}${rest ? `?${rest}` : ""}`,
+    );
+  }
+
+  async #focusTuneControl(control: TuneControl): Promise<void> {
+    let slider: IconRangeSlider | null | undefined;
+    if (control === "author" || control === "topic") {
+      // Random has no penalty controls.
+      if (this.selectedAlgorithm === "random") return;
+      await this.#openVarietyView();
+      const label = control === "author" ? "Same person again" : "Same topic again";
+      slider = Array.from(
+        this.renderRoot.querySelectorAll<IconRangeSlider>(".penalty-card icon-range-slider"),
+      ).find((candidate) => candidate.ariaLabel === label);
+    } else {
+      const selectors = {
+        source: ".source-dial-card icon-range-slider",
+        tone: ".tone-card icon-range-slider",
+        politics: ".politics-card icon-range-slider",
+      } as const;
+      slider = this.renderRoot.querySelector<IconRangeSlider>(selectors[control]);
+    }
+    if (!slider) return;
+    await slider.updateComplete;
+    slider.scrollIntoView({ block: "center" });
+    slider.focus({ preventScroll: true });
   }
 
   async #openVarietyView(): Promise<void> {

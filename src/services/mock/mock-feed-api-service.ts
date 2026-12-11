@@ -5,10 +5,51 @@ import type {
   LlmPrompt,
   LlmPromptStatus,
 } from "../types";
-import type { FeedListResponse, FeedDetailResponse } from "../../models/feed-debug-snapshot";
+import type {
+  FeedListResponse,
+  FeedDetailResponse,
+  GeneratorDiagnostic,
+} from "../../models/feed-debug-snapshot";
 import { FeedApiError } from "../types";
 import { redistributeSourceWeights } from "../../utils/source-weight-math";
 
+function mockDiagnostic(name: string, weight: number): GeneratorDiagnostic {
+  return {
+    name,
+    weight,
+    requestedCount: 50,
+    returnedCount: 24,
+    contributedCount: 10,
+    status: "success",
+    reason: null,
+    mode: "primary",
+  };
+}
+
+// Weights for the "Why am I seeing this post?" screen, against the default
+// source weights (following 0.3, network likes 0.2, authors and topics 0.25,
+// popular 0.25, prompt 0). Shares of the keyed total (1.12):
+//   followed_users    0.357 vs 0.300  → Raised
+//   two_tower         0.134 vs 0.250  → Lowered
+//   popularity        0.241 vs 0.250  → No effect
+//   llm_query_vector  0.089 vs 0      → Raised (off by default)
+// post_similarity has no source weight, so it is left out of the shares.
+const MOCK_GENERATOR_DIAGNOSTICS: GeneratorDiagnostic[] = [
+  mockDiagnostic("followed_users", 0.4),
+  mockDiagnostic("network_likes", 0.2),
+  mockDiagnostic("two_tower", 0.15),
+  mockDiagnostic("popularity", 0.27),
+  mockDiagnostic("llm_query_vector", 0.1),
+  mockDiagnostic("post_similarity", 0.1),
+];
+
+// What the Why screen shows for each post (model weights 0.6 / 0.4):
+//   post1  Source Raised (followed_users first) · Tone none · Politics none (null) · Variety none
+//   post3  Source Lowered (two_tower)          · Tone none · Politics Raised      · Variety Lowered (same topic)
+//   post6  Source Raised (followed_users)      · Tone none · Politics Lowered     · Variety Lowered (person and topic)
+//   post2  Source none (popularity)            · Tone Lowered · Politics none     · Variety none (under 0.005)
+//   post4  Source Raised (prompt, off by default) · Tone Raised · Politics null   · Variety none
+//   post5  Source none (post_similarity, no key)  · Tone none · Politics null     · Variety Lowered (same person)
 const MOCK_FEED_DETAIL: FeedDetailResponse = {
   requestId: "abc123-def456-ghi789",
   generatedAt: "2026-07-07T12:00:00Z",
@@ -59,19 +100,23 @@ const MOCK_FEED_DETAIL: FeedDetailResponse = {
       author: { handle: "carol.bsky.social", displayName: "Carol Zhang", avatarUrl: null },
       createdAt: "2026-07-07T11:45:00Z",
       content: "Post three from two_tower",
-      generators: [
-        { name: "two_tower", score: 0.64 },
-        { name: "followed_users", score: 0.78 },
-      ],
+      generators: [{ name: "two_tower", score: 0.64 }],
       modelScores: [
         { name: "heavy_ranker", weight: 0.6, score: 0.64 },
         { name: "perspective", weight: 0.4, score: 0.6 },
       ],
+      politicsAdjustment: {
+        setting: 0.5,
+        topicScore: 0.15,
+        scoreMultiplier: 1.2,
+        scoreBefore: 0.59,
+        scoreAfter: 0.71,
+      },
       diversification: {
         relevance: 0.65,
-        score: 0.195,
+        score: 0.075,
         authorPenalty: 0.0,
-        contentPenalty: 0.0,
+        contentPenalty: 0.12,
       },
       media: {
         imageUrls: [],
@@ -98,11 +143,18 @@ const MOCK_FEED_DETAIL: FeedDetailResponse = {
         { name: "heavy_ranker", weight: 0.6, score: 0.72 },
         { name: "perspective", weight: 0.4, score: 0.82 },
       ],
+      politicsAdjustment: {
+        setting: 0.5,
+        topicScore: 0.85,
+        scoreMultiplier: 0.8,
+        scoreBefore: 0.975,
+        scoreAfter: 0.78,
+      },
       diversification: {
         relevance: 0.78,
-        score: 0.234,
-        authorPenalty: 0.0,
-        contentPenalty: 0.0,
+        score: 0.054,
+        authorPenalty: 0.1,
+        contentPenalty: 0.08,
       },
       media: {
         imageUrls: [],
@@ -124,19 +176,23 @@ const MOCK_FEED_DETAIL: FeedDetailResponse = {
       author: { handle: "bob.bsky.social", displayName: "Bob Rivera", avatarUrl: null },
       createdAt: "2026-07-07T11:35:00Z",
       content: "Post two from two_tower",
-      generators: [
-        { name: "two_tower", score: 0.72 },
-        { name: "followed_users", score: 0.65 },
-      ],
+      generators: [{ name: "popularity", score: 0.72 }],
       modelScores: [
-        { name: "heavy_ranker", weight: 0.6, score: 0.45 },
-        { name: "perspective", weight: 0.4, score: 0.55 },
+        { name: "heavy_ranker", weight: 0.6, score: 0.3 },
+        { name: "perspective", weight: 0.4, score: 0.7 },
       ],
+      politicsAdjustment: {
+        setting: 0.5,
+        topicScore: 0.3,
+        scoreMultiplier: 1.0,
+        scoreBefore: 0.52,
+        scoreAfter: 0.52,
+      },
       diversification: {
         relevance: 0.52,
         score: 0.156,
-        authorPenalty: 0.0,
-        contentPenalty: 0.0,
+        authorPenalty: 0.002,
+        contentPenalty: 0.001,
       },
       media: {
         imageUrls: ["https://picsum.photos/seed/post2link/600/314"],
@@ -159,9 +215,9 @@ const MOCK_FEED_DETAIL: FeedDetailResponse = {
       author: { handle: "dave.bsky.social", displayName: "Dave Kim", avatarUrl: null },
       createdAt: "2026-07-07T11:30:00Z",
       content: "Post four from two_tower",
-      generators: [{ name: "two_tower", score: 0.55 }],
+      generators: [{ name: "llm_query_vector", score: 0.55 }],
       modelScores: [
-        { name: "heavy_ranker", weight: 0.6, score: 0.55 },
+        { name: "heavy_ranker", weight: 0.6, score: 0.75 },
         { name: "perspective", weight: 0.4, score: 0.3 },
       ],
       diversification: {
@@ -190,7 +246,7 @@ const MOCK_FEED_DETAIL: FeedDetailResponse = {
       author: { handle: "alice.bsky.social", displayName: "Alice Chen", avatarUrl: null },
       createdAt: "2026-07-07T11:25:00Z",
       content: "Post five (same author as post1)",
-      generators: [{ name: "two_tower", score: 0.5 }],
+      generators: [{ name: "post_similarity", score: 0.5 }],
       modelScores: [
         { name: "heavy_ranker", weight: 0.6, score: 0.4 },
         { name: "perspective", weight: 0.4, score: 0.25 },
@@ -259,7 +315,7 @@ export class MockFeedApiService implements IFeedApiService {
           generatedAt: new Date().toISOString(),
           feedName: "your-feed",
           apiReleaseSha: "preview-api-sha",
-          generatorDiagnostics: [],
+          generatorDiagnostics: structuredClone(MOCK_GENERATOR_DIAGNOSTICS),
         },
       ],
     });

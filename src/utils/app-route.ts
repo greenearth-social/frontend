@@ -19,6 +19,42 @@ export function feedScopedPath(page: AppPage, feedName: AlgorithmId): string {
   return `/${page}/${feedName}`;
 }
 
+/** The Tune controls a "Your setting ›" link can open. */
+export const TUNE_CONTROLS = ["source", "tone", "politics", "author", "topic"] as const;
+export type TuneControl = (typeof TUNE_CONTROLS)[number];
+
+export function isTuneControl(value: string | null | undefined): value is TuneControl {
+  return TUNE_CONTROLS.some((control) => control === value);
+}
+
+/** The "Why am I seeing this post?" screen for one post, on the feed page. */
+export function whyPath(feedName: AlgorithmId, atUri: string): string {
+  return `${feedScopedPath("feed", feedName)}?why=${encodeURIComponent(atUri)}`;
+}
+
+/** Tune, opened at one control. */
+export function tunePath(feedName: AlgorithmId, control: TuneControl): string {
+  return `${feedScopedPath("settings", feedName)}?tune=${control}`;
+}
+
+/** The query part of a hash route (with or without the leading "#"). */
+export function parseRouteQuery(hash: string): URLSearchParams {
+  const queryStart = hash.indexOf("?");
+  return new URLSearchParams(queryStart === -1 ? "" : hash.slice(queryStart + 1));
+}
+
+/** The post a `?why=` query names, or null. */
+export function whyUriFromQuery(query: URLSearchParams): string | null {
+  const uri = query.get("why");
+  return uri ? uri : null;
+}
+
+/** The control a `?tune=` query names; anything unknown is ignored. */
+export function tuneControlFromQuery(query: URLSearchParams): TuneControl | null {
+  const control = query.get("tune");
+  return isTuneControl(control) ? control : null;
+}
+
 export function parseKnownRoute(path: string): ParsedRoute | null {
   if (path === "/controls" || path === "/how-it-works") {
     return { page: "settings", feedName: null };

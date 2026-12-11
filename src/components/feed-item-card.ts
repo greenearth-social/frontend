@@ -143,6 +143,34 @@ export class FeedItemCard extends MobxLitElement {
       padding-top: 0.75rem;
       border-top: 1px solid var(--bluesky-border);
     }
+    .why-row {
+      display: flex;
+      justify-content: flex-end;
+      margin-top: 0.25rem;
+    }
+    .why-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      min-height: 44px;
+      padding: 0 0.25rem;
+      border: 0;
+      border-radius: 0.5rem;
+      background: transparent;
+      color: var(--color-text-link);
+      font: inherit;
+      font-size: 0.875rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .why-btn:hover span {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .why-btn:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
+    }
   `;
 
   render() {
@@ -219,10 +247,27 @@ export class FeedItemCard extends MobxLitElement {
             .engagingInfluence=${this.engagingInfluence}
             .constructiveInfluence=${this.constructiveInfluence}
           ></rank-scores-chart>
+          <div class="why-row">
+            <button class="why-btn" type="button" @click=${this.#openWhy}>
+              <span>Full explanation</span><span aria-hidden="true">›</span>
+            </button>
+          </div>
         </div>
       </div>
     `;
   }
+
+  /** Asks the host to open "Why am I seeing this post?" for this post. */
+  #openWhy = (): void => {
+    if (!this.item) return;
+    this.dispatchEvent(
+      new CustomEvent("open-why", {
+        bubbles: true,
+        composed: true,
+        detail: { uri: this.item.atUri },
+      }),
+    );
+  };
 
   protected willUpdate(changedProperties: PropertyValues<this>) {
     super.willUpdate(changedProperties);
