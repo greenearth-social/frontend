@@ -179,6 +179,74 @@ describe("FeedPage pull to refresh", () => {
       expect(subtitle).toMatch(/overflow-wrap:\s*anywhere/);
       expect(subtitle).toMatch(/color:\s*var\(--color-text-muted\)/);
     });
+
+    // happy-dom has no layout, so the wrapping is checked in the stylesheet.
+    function rulesFor(selector: string, css: string): string {
+      const pattern = new RegExp(`${selector.replace(".", "\\.")}\\s*\\{([^}]*)\\}`, "g");
+      return Array.from(css.matchAll(pattern), (match) => match[1] ?? "").join("\n");
+    }
+
+    it("lets the title wrap onto two lines instead of cutting it with an ellipsis", async () => {
+      const element = await render();
+      const css = (element.constructor as unknown as { styles: { cssText: string } }).styles
+        .cssText;
+      const title = rulesFor(".header-title", css);
+      expect(title).toMatch(/-webkit-line-clamp:\s*2/);
+      expect(title).toMatch(/(?<!-webkit-)line-clamp:\s*2/);
+      expect(title).toMatch(/display:\s*-webkit-box/);
+      expect(title).toMatch(/-webkit-box-orient:\s*vertical/);
+      expect(title).toMatch(/overflow:\s*hidden/);
+      expect(title).toMatch(/overflow-wrap:\s*anywhere/);
+      expect(title).not.toMatch(/white-space:\s*nowrap/);
+      expect(title).not.toMatch(/text-overflow/);
+    });
+
+    it("keeps the menu button on the first line by aligning the row to the top", async () => {
+      const element = await render();
+      const css = (element.constructor as unknown as { styles: { cssText: string } }).styles
+        .cssText;
+      const row = rulesFor(".header-row", css);
+      expect(row).toMatch(/align-items:\s*flex-start/);
+      expect(row).not.toMatch(/align-items:\s*center/);
+    });
+  });
+
+  describe("source breakdown button", () => {
+    const BUTTON = 'button[aria-label="View source breakdown"]';
+
+    async function render() {
+      testState.rootStore.uiStore.selectedAlgorithm = "your-feed";
+      testState.rootStore.feedStore.currentRequestId = "r1";
+      const element = document.createElement("feed-page");
+      document.body.appendChild(element);
+      await element.updateComplete;
+      return element;
+    }
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("shows in development for a feed that has a breakdown", async () => {
+      // Vitest runs with import.meta.env.DEV true.
+      const element = await render();
+      expect(element.shadowRoot?.querySelector(BUTTON)).not.toBeNull();
+    });
+
+    it("is not rendered outside development", async () => {
+      vi.stubEnv("DEV", false);
+      const element = await render();
+      expect(element.shadowRoot?.querySelector(BUTTON)).toBeNull();
+    });
+
+    it("is not rendered for the Random feed, even in development", async () => {
+      const element = document.createElement("feed-page");
+      testState.rootStore.uiStore.selectedAlgorithm = "random";
+      testState.rootStore.feedStore.currentRequestId = "r1";
+      document.body.appendChild(element);
+      await element.updateComplete;
+      expect(element.shadowRoot?.querySelector(BUTTON)).toBeNull();
+    });
   });
 
   describe("Where these posts came from card", () => {

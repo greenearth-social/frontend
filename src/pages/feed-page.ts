@@ -159,9 +159,15 @@ export class FeedPage extends MobxLitElement {
         line-height: 1.1;
       }
     }
+    @media (max-width: 1023px) {
+      /* Centre the first line on the 36px menu button; a second line hangs below. */
+      .header-title {
+        padding-top: max(0px, calc((2.25rem - 1lh) / 2));
+      }
+    }
     .header-row {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       gap: 0.75rem;
       padding: 0.75rem 1rem 0.5rem;
     }
@@ -206,9 +212,13 @@ export class FeedPage extends MobxLitElement {
       font-weight: 700;
       color: var(--bluesky-text);
       margin: 0;
-      white-space: nowrap;
+      /* Wrap onto at most two lines. */
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
       overflow: hidden;
-      text-overflow: ellipsis;
+      overflow-wrap: anywhere;
     }
     .why-missing {
       display: flex;
@@ -565,7 +575,7 @@ export class FeedPage extends MobxLitElement {
                 <h1 class="header-title" tabindex="-1">Why am I seeing these posts?</h1>
               </div>
               ${
-                uiStore.selectedAlgorithm !== "random"
+                import.meta.env.DEV && uiStore.selectedAlgorithm !== "random"
                   ? html`
                       <button
                         class="source-breakdown-button"
