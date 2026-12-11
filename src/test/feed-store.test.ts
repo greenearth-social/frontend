@@ -736,5 +736,8 @@ describe("FeedStore topRankScore and itemByUri", () => {
 
     expect(store.itemByUri("at://did:plc:test/post/24")?.finalPosition).toBe(24);
     expect(store.itemByUri("at://did:plc:test/post/99")).toBeNull();
+    // allItems is the whole load, not the visible page.
+    expect(store.allItems.length).toBe(store.totalCount);
+    expect(store.allItems.length).toBeGreaterThan(store.items.length);
   });
 });

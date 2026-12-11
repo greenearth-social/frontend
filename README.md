@@ -182,17 +182,17 @@ The Bluesky dark theme variables are defined in `src/styles/index.css` and inclu
 
 ## Key Components
 
-| Component            | Tag                    | Role                                                               |
-| -------------------- | ---------------------- | ------------------------------------------------------------------ |
-| `app-shell`          | `<app-shell>`          | Main layout, routing, sidebar nav, user menu, OAuth finish handler |
-| `feed-view`          | `<feed-view>`          | Renders list of `<feed-item-card>` components                      |
-| `feed-item-card`     | `<feed-item-card>`     | Single post: author, content, score chart, generator badges        |
-| `feed-tabs`          | `<feed-tabs>`          | Horizontal scrollable tab bar with gradient fade edges             |
-| `icon-range-slider`  | `<icon-range-slider>`  | Accessible horizontal/vertical slider with tick marks              |
-| `rank-scores-chart`  | `<rank-scores-chart>`  | Score axis chart showing model scores on -1 to +1                  |
-| `generator-badge`    | `<generator-badge>`    | Colored pill badge for feed generator names + scores               |
-| `pagination-control` | `<pagination-control>` | Page buttons, ellipsis, per-page selector                          |
-| `icon-library`       | `<icon-library>`       | Registers 19 SVG and 3 PNG icons with WebAwesome                   |
+| Component            | Tag                    | Role                                                                       |
+| -------------------- | ---------------------- | -------------------------------------------------------------------------- |
+| `app-shell`          | `<app-shell>`          | Main layout, routing, sidebar nav, user menu, OAuth finish handler         |
+| `feed-view`          | `<feed-view>`          | Renders list of `<feed-item-card>` components                              |
+| `feed-item-card`     | `<feed-item-card>`     | Single post: author, content, Source/Tone/Politics boxes, Full explanation |
+| `source-mix-card`    | `<source-mix-card>`    | Where these posts came from: found/shown sentence, source bar and legend   |
+| `feed-tabs`          | `<feed-tabs>`          | Horizontal scrollable tab bar with gradient fade edges                     |
+| `icon-range-slider`  | `<icon-range-slider>`  | Accessible horizontal/vertical slider with tick marks                      |
+| `generator-badge`    | `<generator-badge>`    | Colored pill badge for feed generator names + scores                       |
+| `pagination-control` | `<pagination-control>` | Page buttons, ellipsis, per-page selector                                  |
+| `icon-library`       | `<icon-library>`       | Registers 19 SVG and 3 PNG icons with WebAwesome                           |
 
 ## Firestore Security Rules
 

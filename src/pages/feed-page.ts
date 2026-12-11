@@ -3,17 +3,20 @@ import "@awesome.me/webawesome/dist/components/spinner/spinner.js";
 import "@awesome.me/webawesome/dist/components/callout/callout.js";
 
 import { MobxLitElement } from "@adobe/lit-mobx";
-import { html, css } from "lit";
+import { html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { getRootStore } from "../main";
 import { ALGORITHMS, ALGORITHM_FEED_NAME_SET, type AlgorithmId } from "../constants/algorithms";
 import "../components/feed-view";
 import "../components/feed-tabs";
+import "../components/source-mix-card";
 import "../components/pagination-control";
 import "../components/why-this-post";
 import type { FeedTabs } from "../components/feed-tabs";
 import type { FeedItemView } from "../models/feed-debug-snapshot";
 import { BLOCK_CHECK_WARNING } from "../models/feed-empty-state";
+import type { ExplainContext } from "../models/post-explanation";
+import { sourceMix } from "../models/source-mix";
 import type { RootStore } from "../stores/root-store";
 import { feedScopedPath, tunePath, whyPath, type TuneControl } from "../utils/app-route";
 
@@ -129,8 +132,32 @@ export class FeedPage extends MobxLitElement {
       z-index: 30;
       background: var(--color-background-header);
     }
-    .header-section {
-      border-bottom: 1px solid var(--bluesky-border);
+    /* One centred column holds the title, subtitle, tabs, mix card and list. */
+    .column {
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 720px;
+      min-width: 0;
+      margin-inline: auto;
+    }
+    .header-subtitle {
+      margin: 0;
+      padding: 0 1rem 0.5rem;
+      color: var(--color-text-muted);
+      font-size: 0.875rem;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 480px) {
+      .header-subtitle {
+        padding-inline: 0.75rem;
+      }
+    }
+    @media (min-width: 640px) {
+      .header-title {
+        font-size: 1.875rem;
+        line-height: 1.1;
+      }
     }
     .header-row {
       display: flex;
@@ -491,7 +518,13 @@ export class FeedPage extends MobxLitElement {
     }
 
     const selectedAlgorithm = uiStore.selectedAlgorithm ?? "your-feed";
-    const selectedPreferences = preferencesStore.valuesFor(selectedAlgorithm);
+    // The same inputs the Why screen gets, built once for every card's boxes.
+    const explainContext: ExplainContext = {
+      algorithmId: selectedAlgorithm,
+      topRankScore: feedStore.topRankScore,
+      generatorDiagnostics: feedStore.currentGeneratorDiagnostics,
+      supportsPolitics: preferencesStore.supportsControl(selectedAlgorithm, "politics"),
+    };
     if (this.whyUri) return this.#renderWhy(store, this.whyUri, selectedAlgorithm);
     const pullReady = this._pullDistance >= PULL_REFRESH_THRESHOLD;
 
@@ -503,6 +536,7 @@ export class FeedPage extends MobxLitElement {
         @touchcancel=${this.#onPullCancel}
       >
         <div class="sticky-header-wrapper">
+          <div class="column">
           <div class="header-section">
             <div class="header-row">
               <button
@@ -549,6 +583,9 @@ export class FeedPage extends MobxLitElement {
                   : ""
               }
             </div>
+            <p class="header-subtitle">
+              Your recent MySky feed loads. Pick one to see where its posts came from.
+            </p>
             <style>
               @media (max-width: 1023px) {
                 .hamburger-btn {
@@ -577,6 +614,7 @@ export class FeedPage extends MobxLitElement {
               void feedStore.loadFeedDetail(e.detail.requestId);
             }}
           ></feed-tabs>
+          </div>
         </div>
 
         <div
@@ -599,6 +637,7 @@ export class FeedPage extends MobxLitElement {
           }
         </div>
 
+        <div class="column">
         ${
           feedStore.error
             ? html`
@@ -638,12 +677,18 @@ export class FeedPage extends MobxLitElement {
                 </div>
               `
             : html`
+                ${
+                  uiStore.selectedAlgorithm === "random" || feedStore.totalCount === 0
+                    ? nothing
+                    : html`<source-mix-card
+                        .mix=${sourceMix(feedStore.allItems, feedStore.currentGeneratorDiagnostics)}
+                      ></source-mix-card>`
+                }
                 <feed-view
                   .items=${feedStore.items}
                   .selectedUri=${uiStore.selectedItemUri}
                   .algorithmId=${uiStore.selectedAlgorithm}
-                  .engagingInfluence=${1 - selectedPreferences.purpose}
-                  .constructiveInfluence=${selectedPreferences.purpose}
+                  .explainContext=${explainContext}
                   .blueskyUrl=${ALGORITHMS[uiStore.selectedAlgorithm ?? "your-feed"].blueskyUrl}
                   .algorithmLabel=${uiStore.selectedAlgorithm ? ALGORITHMS[uiStore.selectedAlgorithm].label : ""}
                   .localUserDid=${import.meta.env.DEV ? accountStore.activeAccount.did : ""}
@@ -673,6 +718,7 @@ export class FeedPage extends MobxLitElement {
                 ></pagination-control>
               `
         }
+        </div>
       </div>
     `;
   }

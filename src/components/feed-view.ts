@@ -7,6 +7,7 @@ import type {
   GeneratorDiagnostic,
 } from "../models/feed-debug-snapshot";
 import { emptySnapshotExplanation } from "../models/feed-empty-state";
+import type { ExplainContext } from "../models/post-explanation";
 import type { AlgorithmId } from "../constants/algorithms";
 import "./feed-item-card";
 
@@ -21,17 +22,21 @@ export class FeedView extends MobxLitElement {
   @property({ type: String }) generatedAt = "";
   @property({ attribute: false }) filteringCounts: FilteringCounts | null = null;
   @property({ attribute: false }) generatorDiagnostics: GeneratorDiagnostic[] = [];
-  @property({ type: Number }) engagingInfluence = 0.5;
-  @property({ type: Number }) constructiveInfluence = 0.5;
+  /** Passed to every card for its Source / Tone / Politics boxes. */
+  @property({ attribute: false }) explainContext: ExplainContext | null = null;
 
   static styles = css`
     :host {
       display: block;
     }
     .feed-container {
-      padding-bottom: 0.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      padding: 0.75rem 0.75rem 0.5rem;
       overflow: hidden;
       max-width: 100%;
+      min-width: 0;
     }
     .empty-state {
       display: flex;
@@ -134,8 +139,7 @@ export class FeedView extends MobxLitElement {
             <feed-item-card
               .item=${item}
               .algorithmId=${this.algorithmId}
-              .engagingInfluence=${this.engagingInfluence}
-              .constructiveInfluence=${this.constructiveInfluence}
+              .context=${this.explainContext}
             ></feed-item-card>
           `,
         )}

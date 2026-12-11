@@ -112,6 +112,8 @@ export interface PoliticsStep {
   effect: Effect;
   /** "Not political" … "Very political", or null when the post wasn't rated. */
   level: string | null;
+  /** Fill of the politics meter, 4–100 (as in the prototype); null when not rated. */
+  percent: number | null;
   text: string;
   controls: SettingControl[];
 }
@@ -161,6 +163,32 @@ export function politicalLevel(topicScore: number): string {
   return "Very political";
 }
 
+/** Politics meter fill: the topic score as a percent, never below 4 so the bar stays visible. */
+export function politicsMeterPercent(topicScore: number): number {
+  return Math.min(100, Math.max(4, Math.round(topicScore * 100)));
+}
+
+/**
+ * The generator a post is named for: the first of its generators in the fixed
+ * source order (the one the Source step and the mix card use), or null.
+ */
+export function primaryGeneratorName(generators: readonly { name: string }[]): string | null {
+  return sortBySourceOrder(generators)[0]?.name ?? null;
+}
+
+/**
+ * The one source-ranking rule: a copy of the generators in the fixed source
+ * order (ties and unknown names keep their order). The Source step, the card's
+ * Source box and the mix card all go through it.
+ */
+export function sortBySourceOrder<T extends { name: string }>(generators: readonly T[]): T[] {
+  const rank = (name: string): number => {
+    const index = SOURCE_ORDER.indexOf(name);
+    return index === -1 ? SOURCE_ORDER.length : index;
+  };
+  return [...generators].sort((a, b) => rank(a.name) - rank(b.name));
+}
+
 /** 0–100 against the strongest post in the same load; null when unscored. */
 export function matchScore(
   item: Pick<FeedItemView, "rankScore" | "politicsAdjustment" | "modelScores">,
@@ -175,11 +203,7 @@ function sourceStep(
   item: FeedItemView,
   context: ExplainContext,
 ): SourceStep {
-  const rank = (name: string): number => {
-    const index = SOURCE_ORDER.indexOf(name);
-    return index === -1 ? SOURCE_ORDER.length : index;
-  };
-  const found = [...item.generators].sort((a, b) => rank(a.name) - rank(b.name));
+  const found = sortBySourceOrder(item.generators);
   const first = found[0];
   const controls: SettingControl[] = context.algorithmId === "your-feed" ? ["source"] : [];
   if (!first) {
@@ -299,12 +323,15 @@ function politicsStep(item: FeedItemView, context: ExplainContext): PoliticsStep
     return {
       effect: "none",
       level: null,
+      percent: null,
       text: "Politics didn’t change this post’s score.",
       controls,
     };
   }
 
   const level = adjustment.topicScore === null ? null : politicalLevel(adjustment.topicScore);
+  const percent =
+    adjustment.topicScore === null ? null : politicsMeterPercent(adjustment.topicScore);
   // A post that was shown can't have been hidden by Politics, so a multiplier
   // near 0 reads as Lowered.
   const effect: Effect = atLeast(adjustment.scoreMultiplier, POLITICS_RAISED_MULTIPLIER)
@@ -315,6 +342,7 @@ function politicsStep(item: FeedItemView, context: ExplainContext): PoliticsStep
   return {
     effect,
     level,
+    percent,
     text: level === null ? "This post wasn’t rated for politics." : `This post is rated “${level}”.`,
     controls,
   };

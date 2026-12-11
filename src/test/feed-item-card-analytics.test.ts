@@ -83,7 +83,7 @@ describe("FeedItemCard", () => {
     expect(label?.textContent).toBe("Full explanation");
     expect(chevron?.textContent).toBe("›");
     expect(chevron?.getAttribute("aria-hidden")).toBe("true");
-    expect(button?.closest(".chart-section")).not.toBeNull();
+    expect(button?.closest(".explain-section")).not.toBeNull();
     button?.click();
 
     expect(received).toEqual([{ uri: item.atUri }]);
@@ -162,7 +162,7 @@ describe("FeedItemCard", () => {
     ).toEqual(["2 videos", "3 links"]);
   });
 
-  it("renders every image below the author and above the ranking details", async () => {
+  it("renders every image below the author and above the Source / Tone / Politics boxes", async () => {
     const [item] = transformFeedItems((sampleFixture as unknown as { items: ApiFeedItem[] }).items);
     if (!item) throw new Error("Fixture has no posts");
     const element = document.createElement("feed-item-card");
@@ -186,7 +186,7 @@ describe("FeedItemCard", () => {
     expect(sections.map((section) => section.className)).toEqual([
       "author-row",
       "post-body-container",
-      "chart-section",
+      "explain-section",
     ]);
   });
 

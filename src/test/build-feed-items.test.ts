@@ -1,30 +1,7 @@
 import { describe, it, expect } from "vitest";
-import {
-  scoreAxisPositionPct,
-  weightedRankScore,
-  transformFeedItems,
-} from "../models/feed-debug-snapshot";
+import { weightedRankScore, transformFeedItems } from "../models/feed-debug-snapshot";
 import type { ApiFeedItem } from "../models/feed-debug-snapshot";
 import sampleFixture from "./fixtures/sample-feed-debug.json";
-
-describe("scoreAxisPositionPct", () => {
-  it("maps -1 to 0%", () => {
-    expect(scoreAxisPositionPct(-1)).toBe(0);
-  });
-
-  it("maps 0 to 50%", () => {
-    expect(scoreAxisPositionPct(0)).toBe(50);
-  });
-
-  it("maps 1 to 100%", () => {
-    expect(scoreAxisPositionPct(1)).toBe(100);
-  });
-
-  it("clamps values outside [-1, 1]", () => {
-    expect(scoreAxisPositionPct(-2)).toBe(0);
-    expect(scoreAxisPositionPct(2)).toBe(100);
-  });
-});
 
 describe("weightedRankScore", () => {
   it("computes weighted average", () => {

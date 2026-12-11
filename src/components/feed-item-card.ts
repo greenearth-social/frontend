@@ -1,39 +1,42 @@
 import { MobxLitElement } from "@adobe/lit-mobx";
-import { html, css, nothing, type PropertyValues } from "lit";
+import { html, css, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { FeedItemView } from "../models/feed-debug-snapshot";
 import type { AlgorithmId } from "../constants/algorithms";
 import { getRootStore } from "../main";
+import { explainPost, type ExplainContext } from "../models/post-explanation";
 import { compactRelativeTime } from "../utils/relative-time";
 import { countedMediaLabels } from "../utils/media-labels";
+import { generatorPresentation } from "./generator-presentation";
 import { postMediaStyles, renderPostAvatar, renderPostGallery } from "./post-media";
-import "./rank-scores-chart";
+import { postMeterStyles, renderMeter } from "./post-meter";
 
 @customElement("feed-item-card")
 export class FeedItemCard extends MobxLitElement {
   @property({ type: Object }) item: FeedItemView | null = null;
   @property({ attribute: false }) algorithmId: AlgorithmId | null = null;
-  @property({ type: Number }) engagingInfluence = 0.5;
-  @property({ type: Number }) constructiveInfluence = 0.5;
+  /**
+   * What the Source / Tone / Politics boxes need beyond the post: the load's
+   * top rank score and source diagnostics. The host builds it once for every
+   * card. Without it the boxes still show what the post itself records.
+   */
+  @property({ attribute: false }) context: ExplainContext | null = null;
 
   @state() private failedImageUrls = new Set<string>();
 
   static styles = css`
     ${postMediaStyles}
+    ${postMeterStyles}
     :host {
       display: block;
-      margin: 0.5rem 0.75rem 0.5rem 1.5rem;
     }
     .card {
-      background: var(--bluesky-bg-card);
-      border: 1px solid var(--bluesky-border);
-      border-radius: 0.75rem;
-      padding: 0.75rem 1rem;
-      transition: background 0.15s;
+      background: var(--color-background-surface);
+      border: 1px solid var(--color-border-default);
+      border-radius: 1rem;
+      padding: 0.75rem;
       max-width: 100%;
-    }
-    .card:hover {
-      background: var(--color-background-post-hover);
+      min-width: 0;
     }
     .author-row {
       display: flex;
@@ -138,10 +141,95 @@ export class FeedItemCard extends MobxLitElement {
         align-items: start;
       }
     }
-    .chart-section {
+    .explain-section {
       margin-top: 0.75rem;
-      padding-top: 0.75rem;
-      border-top: 1px solid var(--bluesky-border);
+      padding-top: 0.625rem;
+      border-top: 1px solid var(--color-border-default);
+    }
+    .boxes {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+      gap: 0.5rem;
+    }
+    .boxes.source-only {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .box {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      min-width: 0;
+      padding: 0.625rem;
+      border-radius: 0.75rem;
+      background: var(--bluesky-bg);
+      overflow-wrap: anywhere;
+    }
+    .box-source {
+      grid-column: 1;
+      grid-row: 1;
+    }
+    .box-tone {
+      grid-column: 2;
+      grid-row: 1 / 3;
+    }
+    .box-politics {
+      grid-column: 1;
+      grid-row: 2;
+    }
+    .box-title {
+      font-size: 0.65625rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--color-text-muted);
+    }
+    .rk {
+      display: flex;
+      flex-direction: column;
+      gap: 0.1875rem;
+      min-width: 0;
+    }
+    .rk .meter-row,
+    .rk .meter {
+      margin-top: 0;
+    }
+    .rk .meter-row {
+      flex-wrap: wrap;
+      font-size: 0.78125rem;
+    }
+    .rk .meter-row span:last-child:not(:first-child) {
+      color: var(--color-text-link);
+    }
+    .box-note {
+      font-size: 0.78125rem;
+      color: var(--color-text-muted);
+    }
+    .source-chip {
+      display: inline-flex;
+      align-items: center;
+      align-self: flex-start;
+      gap: 0.375rem;
+      max-width: 100%;
+      padding: 0.125rem 0.5rem;
+      border-radius: 9999px;
+      background: var(--color-background-chip);
+      color: var(--color-text-default);
+      font-size: 0.6875rem;
+      font-weight: 700;
+    }
+    .source-dot {
+      flex: none;
+      width: 0.5rem;
+      height: 0.5rem;
+      border-radius: 50%;
+    }
+    @media (min-width: 640px) {
+      .boxes {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+      }
+      .boxes.source-only {
+        grid-template-columns: minmax(0, 1fr);
+      }
     }
     .why-row {
       display: flex;
@@ -240,13 +328,8 @@ export class FeedItemCard extends MobxLitElement {
             : nothing
         }
 
-        <div class="chart-section">
-          <rank-scores-chart
-            .item=${this.item}
-            .algorithmId=${this.algorithmId}
-            .engagingInfluence=${this.engagingInfluence}
-            .constructiveInfluence=${this.constructiveInfluence}
-          ></rank-scores-chart>
+        <div class="explain-section">
+          ${this.#renderBoxes(i)}
           <div class="why-row">
             <button class="why-btn" type="button" @click=${this.#openWhy}>
               <span>Full explanation</span><span aria-hidden="true">›</span>
@@ -255,6 +338,83 @@ export class FeedItemCard extends MobxLitElement {
         </div>
       </div>
     `;
+  }
+
+  // Source, Tone and Politics at a glance. The words and meters come from
+  // explainPost, so they always match the "Why am I seeing this post?" screen.
+  #renderBoxes(item: FeedItemView): TemplateResult {
+    const { source, tone, politics } = explainPost(item, this.context ?? this.#fallbackContext());
+    const presentation = source.primary ? generatorPresentation(source.primary) : null;
+
+    const sourceBox = html`<div class="box box-source">
+      <span class="box-title">Source</span>
+      ${
+        presentation
+          ? html`<span class="source-chip"
+              ><span class="source-dot" style=${`background: ${presentation.color};`}></span
+              >${presentation.label}</span
+            >`
+          : html`<span class="box-note">Not recorded</span>`
+      }
+    </div>`;
+    // Random isn't ranked, so it has no Tone or Politics.
+    if (!tone || !politics) {
+      return html`<div class="boxes source-only">${sourceBox}</div>`;
+    }
+
+    return html`<div class="boxes">
+      ${sourceBox}
+      <div class="box box-tone">
+        <span class="box-title">Tone</span>
+        ${
+          tone.engaging || tone.constructive
+            ? html`
+                ${
+                  tone.engaging
+                    ? html`<div class="rk">
+                        ${renderMeter("Engaging", tone.engaging, "var(--color-data-ranker-engaging)")}
+                      </div>`
+                    : nothing
+                }
+                ${
+                  tone.constructive
+                    ? html`<div class="rk">
+                        ${renderMeter(
+                          "Constructive",
+                          tone.constructive,
+                          "var(--color-data-ranker-constructive)",
+                        )}
+                      </div>`
+                    : nothing
+                }
+              `
+            : html`<span class="box-note">Not recorded</span>`
+        }
+      </div>
+      <div class="box box-politics">
+        <span class="box-title">Politics</span>
+        <div class="rk">
+          ${
+            politics.percent === null
+              ? html`<span class="box-note">Not rated</span>`
+              : renderMeter(
+                  null,
+                  { level: politics.level ?? "", percent: politics.percent },
+                  "var(--color-data-neutral)",
+                )
+          }
+        </div>
+      </div>
+    </div>`;
+  }
+
+  #fallbackContext(): ExplainContext {
+    return {
+      algorithmId: this.algorithmId,
+      topRankScore: null,
+      generatorDiagnostics: [],
+      supportsPolitics: true,
+    };
   }
 
   /** Asks the host to open "Why am I seeing this post?" for this post. */
