@@ -63,6 +63,33 @@ describe("FeedItemCard", () => {
     },
   );
 
+  it("asks the host to open the full explanation for its post", async () => {
+    const [item] = transformFeedItems((sampleFixture as unknown as { items: ApiFeedItem[] }).items);
+    if (!item) throw new Error("Fixture has no posts");
+    const element = document.createElement("feed-item-card");
+    element.item = item;
+    const host = document.createElement("div");
+    host.appendChild(element);
+    document.body.appendChild(host);
+    await element.updateComplete;
+
+    const received: Array<{ uri: string }> = [];
+    host.addEventListener("open-why", (event) => {
+      received.push((event as CustomEvent<{ uri: string }>).detail);
+    });
+    const button = element.shadowRoot?.querySelector<HTMLButtonElement>(".why-btn");
+    expect(button?.type).toBe("button");
+    const [label, chevron] = Array.from(button?.querySelectorAll("span") ?? []);
+    expect(label?.textContent).toBe("Full explanation");
+    expect(chevron?.textContent).toBe("›");
+    expect(chevron?.getAttribute("aria-hidden")).toBe("true");
+    expect(button?.closest(".chart-section")).not.toBeNull();
+    button?.click();
+
+    expect(received).toEqual([{ uri: item.atUri }]);
+    expect(testState.rootStore.services.analyticsService.capture).not.toHaveBeenCalled();
+  });
+
   it("shows a compact post age and non-image media labels", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-08-02T16:00:00Z"));

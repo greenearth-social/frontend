@@ -10,16 +10,33 @@ import { ALGORITHMS, ALGORITHM_FEED_NAME_SET, type AlgorithmId } from "../consta
 import "../components/feed-view";
 import "../components/feed-tabs";
 import "../components/pagination-control";
+import "../components/why-this-post";
 import type { FeedTabs } from "../components/feed-tabs";
+import type { FeedItemView } from "../models/feed-debug-snapshot";
 import { BLOCK_CHECK_WARNING } from "../models/feed-empty-state";
+import type { RootStore } from "../stores/root-store";
+import { feedScopedPath, tunePath, whyPath, type TuneControl } from "../utils/app-route";
 
 const PULL_REFRESH_THRESHOLD = 56;
 const PULL_REFRESH_MAX_DISTANCE = 88;
+
+// Set on the history entry of a Why screen that was opened from the list, so
+// Back can step back in history instead of adding another list entry. It lives
+// in history.state, which survives a reload and a trip to Tune and back; an
+// entry reached from a link or a reload on `?why=` has no marker.
+const WHY_FROM_LIST_KEY = "whyFromList";
+
+function currentHistoryState(): Record<string, unknown> {
+  const state: unknown = window.history.state;
+  return typeof state === "object" && state !== null ? { ...state } : {};
+}
 
 @customElement("feed-page")
 export class FeedPage extends MobxLitElement {
   @property({ type: Object }) onOpenMenu: (() => void) | undefined;
   @property({ type: String }) authFailureMessage = "";
+  /** The post named by `?why=`: show "Why am I seeing this post?" instead of the list. */
+  @property({ attribute: false }) whyUri: string | null = null;
   @state() private _handle = "";
   @state() private _signInPending = false;
   @state() private _signInError = "";
@@ -31,6 +48,12 @@ export class FeedPage extends MobxLitElement {
   private _lifecycleSyncPromise: Promise<void> | null = null;
   private _lifecycleSyncPending = false;
   private _lifecycleSyncKey: string | null = null;
+  // Where the list was scrolled when the Why screen opened, restored on the way back.
+  private _listScrollTop: number | null = null;
+  // Which Why view (the screen, or the loading / not-found note) got focus last.
+  private _whyFocusedView: "screen" | "note" | null = null;
+  // Set by Back: the post whose "Full explanation ›" button gets focus on the list.
+  private _restoreFocusUri: string | null = null;
 
   static styles = css`
     :host {
@@ -160,6 +183,67 @@ export class FeedPage extends MobxLitElement {
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .why-missing {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      min-width: 0;
+      padding: 0.5rem 0.75rem 2rem;
+    }
+    .why-title {
+      /* The full width of the note, so the title wraps only when it can't fit. */
+      align-self: stretch;
+      min-width: 0;
+      margin: 0;
+      font-size: inherit;
+      font-weight: inherit;
+      line-height: inherit;
+    }
+    .why-back-btn {
+      display: inline-flex;
+      align-items: center;
+      align-self: flex-start;
+      gap: 0.35rem;
+      max-width: 100%;
+      min-height: 44px;
+      margin-inline: -0.5rem 0;
+      padding: 0.4rem 0.5rem;
+      border: 0;
+      border-radius: 0.5rem;
+      background: transparent;
+      color: var(--color-text-default);
+      font: inherit;
+      font-family: var(--font-display);
+      font-size: 1.125rem;
+      font-weight: 700;
+      text-align: left;
+      cursor: pointer;
+    }
+    .why-back-btn wa-icon {
+      flex: none;
+      font-size: 1rem;
+    }
+    .why-back-btn span {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .why-back-btn:hover {
+      background: var(--color-background-surface-hover);
+    }
+    .why-back-btn:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
+    }
+    .why-missing-text {
+      margin: 0;
+      padding: 1rem;
+      border: 1px solid var(--color-border-default);
+      border-radius: 1rem;
+      background: var(--color-background-surface);
+      color: var(--color-text-default);
+      font-size: 0.9375rem;
+      line-height: 1.45;
+    }
     @media (max-width: 480px) {
       .header-row {
         gap: 0.5rem;
@@ -192,6 +276,8 @@ export class FeedPage extends MobxLitElement {
 
   updated(changedProperties: Map<string, unknown>) {
     super.updated(changedProperties);
+    if (changedProperties.has("whyUri")) this.#onWhyUriChanged(changedProperties.get("whyUri"));
+    this.#focusWhyBack();
     const store = getRootStore();
     const isLoading = store?.feedStore.isLoading ?? false;
     const signedInDid =
@@ -406,6 +492,7 @@ export class FeedPage extends MobxLitElement {
 
     const selectedAlgorithm = uiStore.selectedAlgorithm ?? "your-feed";
     const selectedPreferences = preferencesStore.valuesFor(selectedAlgorithm);
+    if (this.whyUri) return this.#renderWhy(store, this.whyUri, selectedAlgorithm);
     const pullReady = this._pullDistance >= PULL_REFRESH_THRESHOLD;
 
     return html`
@@ -441,7 +528,7 @@ export class FeedPage extends MobxLitElement {
                 </svg>
               </button>
               <div style="flex: 1; min-width: 0;">
-                <h1 class="header-title">Why am I seeing these posts?</h1>
+                <h1 class="header-title" tabindex="-1">Why am I seeing these posts?</h1>
               </div>
               ${
                 uiStore.selectedAlgorithm !== "random"
@@ -567,6 +654,9 @@ export class FeedPage extends MobxLitElement {
                   @select-item=${(e: CustomEvent<{ uri: string }>) => {
                     uiStore.toggleSelectedItem(e.detail.uri);
                   }}
+                  @open-why=${(e: CustomEvent<{ uri: string }>) => {
+                    this.#openWhy(selectedAlgorithm, e.detail.uri);
+                  }}
                 ></feed-view>
 
                 <pagination-control
@@ -585,6 +675,165 @@ export class FeedPage extends MobxLitElement {
         }
       </div>
     `;
+  }
+
+  /**
+   * "Why am I seeing this post?" for `?why=`, in place of the header, tabs and
+   * list. While the load is still coming in it shows the loader; once it has
+   * loaded without the post, a short "not in your latest feed" note. Back
+   * works in every state.
+   */
+  #renderWhy(store: RootStore, uri: string, feedName: AlgorithmId) {
+    const { feedStore, preferencesStore } = store;
+    const item = feedStore.itemByUri(uri);
+    if (item) {
+      return html`
+        <why-this-post
+          .item=${item}
+          .topRankScore=${feedStore.topRankScore}
+          .generatorDiagnostics=${feedStore.currentGeneratorDiagnostics}
+          .algorithmId=${feedName}
+          .preferences=${preferencesStore.valuesFor(feedName)}
+          .supportsPolitics=${preferencesStore.supportsControl(feedName, "politics")}
+          @back=${() => {
+            this.#closeWhy(feedName);
+          }}
+          @open-setting=${(e: CustomEvent<{ control: TuneControl }>) => {
+            window.location.hash = tunePath(feedName, e.detail.control);
+          }}
+          @bluesky-opened=${(e: CustomEvent<{ item: FeedItemView }>) => {
+            this.#captureBlueskyOpened(store, e.detail.item);
+          }}
+        ></why-this-post>
+      `;
+    }
+
+    const stillLoading =
+      feedStore.isLoading ||
+      feedStore.feedListLoadState === "idle" ||
+      feedStore.feedListLoadState === "loading";
+    return html`
+      <section class="why-missing" aria-label="Why am I seeing this post?">
+        <h1 class="why-title">
+          <button
+            class="why-back-btn"
+            type="button"
+            aria-label="Back from Why am I seeing this post?"
+            @click=${() => {
+              this.#closeWhy(feedName);
+            }}
+          >
+            <wa-icon library="app" name="chevron-left" aria-hidden="true"></wa-icon>
+            <span>Why am I seeing this post?</span>
+          </button>
+        </h1>
+        ${
+          stillLoading
+            ? html`
+                <div class="loader-container" style="color: var(--bluesky-text-secondary)">
+                  <wa-spinner style="font-size: 2rem; --wa-spinner-track-width: 2px"></wa-spinner>
+                  <p class="text-sm mt-3">Loading feed...</p>
+                </div>
+              `
+            : html`<p class="why-missing-text" role="status">
+                This post isn’t in your latest feed any more.
+              </p>`
+        }
+      </section>
+    `;
+  }
+
+  // Opening adds a history entry; the marker on it tells Back to undo that entry.
+  #openWhy(feedName: AlgorithmId, uri: string): void {
+    window.location.hash = whyPath(feedName, uri);
+    window.history.replaceState({ ...currentHistoryState(), [WHY_FROM_LIST_KEY]: true }, "");
+  }
+
+  // From the list: step back, so the browser's Back doesn't return to this
+  // screen. From a link or a reload on `?why=`: go to the list route.
+  #closeWhy(feedName: AlgorithmId): void {
+    this._restoreFocusUri = this.whyUri;
+    if (currentHistoryState()[WHY_FROM_LIST_KEY] === true) {
+      window.history.back();
+      return;
+    }
+    window.location.hash = feedScopedPath("feed", feedName);
+  }
+
+  // Same event and properties as the card's own "Open in Bluesky".
+  #captureBlueskyOpened(store: RootStore, item: FeedItemView): void {
+    const requestId = store.feedStore.currentRequestId;
+    const feedName = requestId
+      ? store.feedStore.feedList.find((feed) => feed.requestId === requestId)?.feedName
+      : undefined;
+    store.services.analyticsService.capture("postOpenedInBluesky", {
+      item_uri: item.atUri,
+      feed_name: feedName ?? "unknown",
+      final_position: item.finalPosition,
+    });
+  }
+
+  /**
+   * The Why screen starts at the top. Coming back, the list is put where it
+   * was and, after Back, focus returns to the post's button.
+   */
+  #onWhyUriChanged(previous: unknown): void {
+    const scrollContainer = this.parentElement;
+    this._whyFocusedView = null;
+    if (this.whyUri) {
+      this._restoreFocusUri = null;
+      // `null` means the list was showing; `undefined` is the first render
+      // (a link or a reload), where no list position was ever seen.
+      if (previous === null && scrollContainer) this._listScrollTop = scrollContainer.scrollTop;
+      if (scrollContainer) scrollContainer.scrollTop = 0;
+      return;
+    }
+    if (typeof previous !== "string") return;
+    const scrollTop = this._listScrollTop;
+    const focusAfter = this._restoreFocusUri !== null;
+    this._listScrollTop = null;
+    this._restoreFocusUri = null;
+    void this.#restoreList(previous, scrollTop, focusAfter);
+  }
+
+  // The list renders in its own update cycles (feed-view, then each card), so
+  // wait for them: scrolling or focusing earlier would find nothing to scroll to.
+  async #restoreList(uri: string, scrollTop: number | null, focusAfter: boolean): Promise<void> {
+    const view = this.renderRoot.querySelector("feed-view");
+    await view?.updateComplete;
+    const cards = Array.from(view?.shadowRoot?.querySelectorAll("feed-item-card") ?? []);
+    await Promise.all(cards.map((card) => card.updateComplete));
+    if (this.whyUri) return;
+
+    const scrollContainer = this.parentElement;
+    if (scrollTop !== null && scrollContainer) scrollContainer.scrollTop = scrollTop;
+    if (!focusAfter) return;
+
+    const button = cards
+      .find((card) => card.item?.atUri === uri)
+      ?.shadowRoot?.querySelector<HTMLElement>(".why-btn");
+    const target = button ?? this.renderRoot.querySelector<HTMLElement>(".header-title");
+    // Without a saved position, let the browser bring the button into view.
+    target?.focus({ preventScroll: scrollTop !== null });
+  }
+
+  /** Focus lands on the back button when the screen, or its loading or not-found note, appears. */
+  #focusWhyBack(): void {
+    if (!this.whyUri) {
+      this._whyFocusedView = null;
+      return;
+    }
+    const screen = this.renderRoot.querySelector("why-this-post");
+    if (screen) {
+      if (this._whyFocusedView === "screen") return;
+      this._whyFocusedView = "screen";
+      void screen.focusBack();
+      return;
+    }
+    const noteBack = this.renderRoot.querySelector<HTMLElement>(".why-back-btn");
+    if (!noteBack || this._whyFocusedView === "note") return;
+    this._whyFocusedView = "note";
+    noteBack.focus({ preventScroll: true });
   }
 
   #onPullStart = (event: TouchEvent): void => {

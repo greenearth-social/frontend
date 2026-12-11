@@ -1,6 +1,11 @@
 import { LitElement, html, css } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { weightedRankScore, type FeedItemView } from "../models/feed-debug-snapshot";
+import {
+  recordedRankScore,
+  weightedRankScore,
+  type FeedItemView,
+} from "../models/feed-debug-snapshot";
+import { ENGAGING_RANKER_NAMES } from "../models/post-explanation";
 import type { AlgorithmId } from "../constants/algorithms";
 import { styleMap } from "lit/directives/style-map.js";
 import "./generator-badge";
@@ -10,8 +15,6 @@ const RANKER_COLORS: Record<string, string> = {
   Constructive: "var(--color-data-ranker-constructive)",
 };
 const INACTIVE_RANKER_COLOR = "var(--color-data-neutral)";
-
-const ENGAGING_RANKER_NAMES = new Set(["heavy_ranker", "heavy_ranker_empty_history"]);
 
 const LEGACY_MMR_RELEVANCE_WEIGHT = 0.3;
 
@@ -891,9 +894,7 @@ export class RankScoresChart extends LitElement {
   }
 
   #recordedRankScore(item: FeedItemView): number | null {
-    return (
-      item.rankScore ?? item.politicsAdjustment?.scoreAfter ?? weightedRankScore(item.modelScores)
-    );
+    return recordedRankScore(item);
   }
 
   #renderPoliticsAdjustment(item: FeedItemView) {

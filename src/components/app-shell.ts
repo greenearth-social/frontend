@@ -8,7 +8,14 @@ import { customElement, state } from "lit/decorators.js";
 import { getRootStore } from "../main";
 import { ALGORITHMS, feedAnalyticsProperties, type AlgorithmId } from "../constants/algorithms";
 import type { RootStore } from "../stores/root-store";
-import { feedScopedPath, resolveFeedScopedRoute, type AppPage } from "../utils/app-route";
+import {
+  feedScopedPath,
+  parseRouteQuery,
+  resolveFeedScopedRoute,
+  tuneControlFromQuery,
+  whyUriFromQuery,
+  type AppPage,
+} from "../utils/app-route";
 import "../pages/feed-page";
 import "../pages/settings-page";
 import "../pages/feedback-page";
@@ -35,6 +42,8 @@ const AUTH_FAILED_MESSAGE = "We couldn't sign you in. Please try again.";
 @customElement("app-shell")
 export class AppShell extends MobxLitElement {
   private _currentRoute = "/feed";
+  // The hash query of the current route (`?why=` on the feed, `?tune=` on Tune).
+  private _routeQuery = new URLSearchParams();
   private _currentPage: AppPage = "feed";
   private _currentFeed: AlgorithmId = "your-feed";
   private _drawerOpen = false;
@@ -744,6 +753,7 @@ export class AppShell extends MobxLitElement {
               ? html`<settings-page
                   .onOpenMenu=${this.#openDrawer}
                   .selectedAlgorithm=${selectedAlgorithm}
+                  .tuneControl=${tuneControlFromQuery(this._routeQuery)}
                 ></settings-page>`
               : activePage === "feedback"
                 ? html`<feedback-page
@@ -753,6 +763,7 @@ export class AppShell extends MobxLitElement {
                 : html`<feed-page
                     .onOpenMenu=${this.#openDrawer}
                     .authFailureMessage=${this._authFailureMessage}
+                    .whyUri=${whyUriFromQuery(this._routeQuery)}
                     @auth-failure-dismissed=${this.#dismissAuthFailure}
                   ></feed-page>`
           }
@@ -880,6 +891,8 @@ export class AppShell extends MobxLitElement {
       });
       return;
     }
+
+    this._routeQuery = parseRouteQuery(rawHash);
 
     const store = getRootStore();
     if (!store) return;

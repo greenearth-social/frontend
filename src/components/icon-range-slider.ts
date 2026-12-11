@@ -199,6 +199,11 @@ export class IconRangeSlider extends LitElement {
     }
   `;
 
+  /** Focuses the range input; focusing never changes the value. */
+  focus(options?: FocusOptions): void {
+    this.renderRoot.querySelector<HTMLInputElement>('input[type="range"]')?.focus(options);
+  }
+
   render() {
     const percent = this.#percent();
     const vertical = this.orientation === "vertical";
