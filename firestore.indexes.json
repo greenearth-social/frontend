@@ -29,6 +29,76 @@
       "collectionGroup": "user_history_cache",
       "fieldPath": "*",
       "indexes": []
+    },
+    {
+      "collectionGroup": "feed_cache",
+      "fieldPath": "items",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "feed_cache",
+      "fieldPath": "items_meta",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "feed_cache",
+      "fieldPath": "item_tokens",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "feed_cache",
+      "fieldPath": "generator_diagnostics",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "feed_cache",
+      "fieldPath": "pending_discards",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "feed_cache",
+      "fieldPath": "preference_patch",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "feed_cache",
+      "fieldPath": "effective_preferences",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "feed_cache_meta",
+      "fieldPath": "items_meta",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "feed_snapshots",
+      "fieldPath": "items",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "feed_snapshots",
+      "fieldPath": "items_meta",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "feed_snapshots",
+      "fieldPath": "generator_diagnostics",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "feed_snapshots",
+      "fieldPath": "generator_legend",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "accepted_feed_slates",
+      "fieldPath": "slate",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "slate_api_slates",
+      "fieldPath": "slate",
+      "indexes": []
     }
   ]
 }
