@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FeedApiService } from "../services/api/feed-api-service";
 import { FeedApiError } from "../services/types";
+import { API_PRESETS_RESPONSE } from "./fixtures/feed-presets";
 
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -521,6 +522,93 @@ describe("FeedApiService", () => {
       author_penalty: 0.2,
       topic_penalty: 0.8,
     });
+  });
+
+  it("reads preset definitions in API order without rounding, dropping unknown feeds and keys", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        feeds: {
+          "your-feed": [
+            ...API_PRESETS_RESPONSE.feeds["your-feed"],
+            { key: "unknown", preferences: { freshness: 1 } },
+          ],
+          "not-a-feed": API_PRESETS_RESPONSE.feeds["your-feed"],
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    const presets = await service.getPresets();
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/feeds/presets", {
+      headers: { Authorization: "Bearer token" },
+    });
+    expect(Object.keys(presets)).toEqual(["your-feed"]);
+    expect(presets["your-feed"]?.map((preset) => preset.key)).toEqual([
+      "calmer",
+      "people",
+      "ideas",
+      "balanced",
+    ]);
+    expect(presets["your-feed"]?.[0]?.preferences).toEqual({
+      sourceWeights: {
+        following: 0.39,
+        networkLikes: 0.29,
+        authorsTopics: 0.26,
+        popular: 0.06,
+        llm: 0,
+      },
+      freshness: 2,
+      purpose: 0.85,
+      politics: 0,
+      authorPenalty: 0.9,
+      topicPenalty: 0.9,
+    });
+  });
+
+  it.each([
+    ["a known key", { preset: "people" }, "people"],
+    ["no field", {}, undefined],
+    ["null", { preset: null }, undefined],
+    ["an unknown key", { preset: "retired" }, undefined],
+  ] as const)("maps a saved preset given as %s", async (_label, extra, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(jsonResponse({ feeds: { "your-feed": { freshness: 5, ...extra } } })),
+    );
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    const saved = await service.getPreferences();
+
+    expect(saved["your-feed"]?.preset).toBe(expected);
+    expect(saved["your-feed"]?.freshness).toBe(5);
+  });
+
+  it("reads the prompt removal's null preset as no preset", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(jsonResponse({ freshness: 3, preset: null })),
+    );
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    await expect(service.removeLlmPrompt("key")).resolves.toEqual({ freshness: 3 });
+  });
+
+  it.each([
+    ["a key", "calmer" as const, { freshness: 2, preset: "calmer" }],
+    ["null", null, { freshness: 2, preset: null }],
+    ["nothing", undefined, { freshness: 2 }],
+  ])("sends %s as the PATCH preset and reads the reported one", async (_label, preset, body) => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ freshness: 2, preset: "calmer" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    const saved = await service.patchPreferences("your-feed", { freshness: 2 }, preset);
+
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(init.body as string)).toEqual(body);
+    expect(saved.preset).toBe("calmer");
   });
 
   it("maps the current llm prompt from snake_case", async () => {

@@ -1,6 +1,38 @@
 import { describe, expect, it } from "vitest";
 import { MockFeedApiService } from "../services/mock/mock-feed-api-service";
 
+describe("MockFeedApiService presets", () => {
+  it("reports a picked preset only while the values match, like the api", async () => {
+    const service = new MockFeedApiService();
+    const presets = await service.getPresets();
+    expect(presets["your-feed"]?.map((preset) => preset.key)).toEqual([
+      "calmer",
+      "people",
+      "ideas",
+      "balanced",
+    ]);
+    const calmer = presets["your-feed"]?.[0]?.preferences ?? {};
+
+    await expect(service.patchPreferences("your-feed", calmer, "calmer")).resolves.toMatchObject({
+      preset: "calmer",
+    });
+    expect((await service.getPreferences())["your-feed"]?.preset).toBe("calmer");
+
+    const changed = await service.patchPreferences("your-feed", { freshness: 4 }, "calmer");
+    expect(changed).not.toHaveProperty("preset");
+
+    await service.patchPreferences("your-feed", calmer, null);
+    expect((await service.getPreferences())["your-feed"]).not.toHaveProperty("preset");
+  });
+
+  it("rejects a save with no controls", async () => {
+    const service = new MockFeedApiService();
+    await expect(service.patchPreferences("your-feed", {}, "calmer")).rejects.toMatchObject({
+      status: 422,
+    });
+  });
+});
+
 describe("MockFeedApiService preferences", () => {
   it("clears the prompt persistently, redistributes its weight and allows idempotent removal", async () => {
     const service = new MockFeedApiService();

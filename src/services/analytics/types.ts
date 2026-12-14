@@ -1,4 +1,5 @@
 import type { AlgorithmId } from "../../constants/algorithms";
+import type { PresetKey } from "../types";
 
 export type FeedControlName =
   "source_weights" | "freshness" | "politics" | "purpose" | "author_penalty" | "topic_penalty";
@@ -62,7 +63,13 @@ export interface FeedControlEventProperties {
     | "source_mix_master"
     | "reset_defaults"
     | "undo"
-    | "redo";
+    | "redo"
+    | "preset"
+    | "preset_link";
+  /** The preset the save left selected (null: none). */
+  preset?: PresetKey | null;
+  /** The preset selected before the save (null: none). */
+  previous_preset?: PresetKey | null;
   previous_value?: number;
   new_value?: number;
   previous_label?: string;

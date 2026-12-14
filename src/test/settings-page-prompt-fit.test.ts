@@ -77,6 +77,7 @@ async function makeRoot(activePrompt: LlmPrompt | null = null) {
     services: {
       feedApiService: {
         getPreferences: vi.fn().mockResolvedValue(saved),
+        getPresets: vi.fn().mockResolvedValue({}),
         getLlmPrompt: vi.fn().mockResolvedValue({ enabled: true, prompt: activePrompt }),
         patchPreferences,
         fitLlmPrompt,
@@ -189,7 +190,7 @@ describe("SettingsPage prompt fit with the real stores", () => {
     await settle(reopened);
 
     expect(patchPreferences).toHaveBeenCalledTimes(1);
-    expect(patchPreferences).toHaveBeenCalledWith("your-feed", promptShare);
+    expect(patchPreferences).toHaveBeenCalledWith("your-feed", promptShare, null);
     expect(reopened.shadowRoot?.querySelector(".prompt-send-btn")?.textContent).toContain("Send");
     expect(reopened.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.disabled).toBe(
       false,
@@ -211,7 +212,7 @@ describe("SettingsPage prompt fit with the real stores", () => {
     await settle(page);
 
     expect(patchPreferences).toHaveBeenCalledTimes(1);
-    expect(patchPreferences).toHaveBeenCalledWith("your-feed", promptShare);
+    expect(patchPreferences).toHaveBeenCalledWith("your-feed", promptShare, null);
     expect(page.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.disabled).toBe(
       false,
     );

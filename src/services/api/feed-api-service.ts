@@ -2,12 +2,16 @@ import type {
   AcceptedFeedPreview,
   FeedPreferences,
   FeedPreferencesByFeed,
+  FeedPreset,
+  FeedPresetsByFeed,
   FeedPreviewSession,
   IFeedApiService,
   LlmPrompt,
   LlmPromptStatus,
+  PresetKey,
+  SavedFeedPreferences,
 } from "../types";
-import { FeedApiError } from "../types";
+import { FeedApiError, isPresetKey } from "../types";
 import { canonicalAlgorithmId, isAlgorithmId, type AlgorithmId } from "../../constants/algorithms";
 import type {
   ApiFeedItem,
@@ -30,6 +34,15 @@ interface ApiPreferences {
   topic_penalty?: number;
 }
 
+// Saved preferences as GET, PATCH and the prompt removal return them.
+interface ApiSavedPreferences extends ApiPreferences {
+  preset?: string | null;
+}
+
+interface ApiPresetsResponse {
+  feeds: Record<string, Array<{ key: string; preferences: ApiPreferences }>>;
+}
+
 interface ApiLlmPrompt {
   prompt_key: string;
   prompt: string;
@@ -37,7 +50,7 @@ interface ApiLlmPrompt {
 }
 
 interface ApiPreferencesResponse {
-  feeds: Record<string, ApiPreferences>;
+  feeds: Record<string, ApiSavedPreferences>;
 }
 
 interface ApiFeedSummary {
@@ -155,6 +168,14 @@ function mapPreferences(prefs: ApiPreferences): FeedPreferences {
   if (prefs.purpose !== undefined) mapped.purpose = prefs.purpose;
   if (prefs.author_penalty !== undefined) mapped.authorPenalty = prefs.author_penalty;
   if (prefs.topic_penalty !== undefined) mapped.topicPenalty = prefs.topic_penalty;
+  return mapped;
+}
+
+// Missing, null and keys this frontend doesn't know all mean no preset, which
+// is left out, as the api's GET does.
+function mapSavedPreferences(prefs: ApiSavedPreferences): SavedFeedPreferences {
+  const mapped: SavedFeedPreferences = mapPreferences(prefs);
+  if (isPresetKey(prefs.preset)) mapped.preset = prefs.preset;
   return mapped;
 }
 
@@ -361,7 +382,23 @@ export class FeedApiService implements IFeedApiService {
     const response = await this._fetch<ApiPreferencesResponse>("/api/feeds/preferences");
     const mapped: FeedPreferencesByFeed = {};
     for (const [feedName, preferences] of Object.entries(response.feeds)) {
-      if (isAlgorithmId(feedName)) mapped[feedName] = mapPreferences(preferences);
+      if (isAlgorithmId(feedName)) mapped[feedName] = mapSavedPreferences(preferences);
+    }
+    return mapped;
+  }
+
+  // Values pass through as the api sends them: no rounding or renormalizing,
+  // so a tile saves exactly the definition the api matches against.
+  async getPresets(): Promise<FeedPresetsByFeed> {
+    const response = await this._fetch<ApiPresetsResponse>("/api/feeds/presets");
+    const mapped: FeedPresetsByFeed = {};
+    for (const [feedName, presets] of Object.entries(response.feeds)) {
+      if (!isAlgorithmId(feedName)) continue;
+      mapped[feedName] = presets.flatMap((preset): FeedPreset[] =>
+        isPresetKey(preset.key)
+          ? [{ key: preset.key, preferences: mapPreferences(preset.preferences) }]
+          : [],
+      );
     }
     return mapped;
   }
@@ -370,16 +407,22 @@ export class FeedApiService implements IFeedApiService {
     await this._fetch<unknown>("/api/feeds/settings-visit", { method: "POST" });
   }
 
-  async patchPreferences(feedName: AlgorithmId, prefs: FeedPreferences): Promise<FeedPreferences> {
-    const response = await this._fetch<ApiPreferences>(
+  async patchPreferences(
+    feedName: AlgorithmId,
+    prefs: FeedPreferences,
+    preset?: PresetKey | null,
+  ): Promise<SavedFeedPreferences> {
+    const body: ApiSavedPreferences = serializePreferences(prefs);
+    if (preset !== undefined) body.preset = preset;
+    const response = await this._fetch<ApiSavedPreferences>(
       `/api/feeds/preferences/${encodeURIComponent(feedName)}`,
       {
         method: "PATCH",
-        body: JSON.stringify(serializePreferences(prefs)),
+        body: JSON.stringify(body),
         headers: { "Content-Type": "application/json" },
       },
     );
-    return mapPreferences(response);
+    return mapSavedPreferences(response);
   }
 
   async getLlmPrompt(): Promise<LlmPromptStatus> {
@@ -411,12 +454,12 @@ export class FeedApiService implements IFeedApiService {
     return { promptKey: response.vector_id, prompt, createdAt: new Date().toISOString() };
   }
 
-  async removeLlmPrompt(promptKey: string): Promise<FeedPreferences> {
-    const response = await this._fetch<ApiPreferences>(
+  async removeLlmPrompt(promptKey: string): Promise<SavedFeedPreferences> {
+    const response = await this._fetch<ApiSavedPreferences>(
       `/api/feeds/llm-query-vectors/current?prompt_key=${encodeURIComponent(promptKey)}`,
       { method: "DELETE" },
     );
-    return mapPreferences(response);
+    return mapSavedPreferences(response);
   }
 
   private async _fetch<T>(path: string, init?: RequestInit): Promise<T> {
