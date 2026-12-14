@@ -58,7 +58,7 @@ const CONTROL_PROPERTIES: Record<FeedControlName, keyof Preferences> = {
   topic_penalty: "topicPenalty",
 };
 
-const PROPERTY_CONTROLS: Partial<Record<keyof Preferences, FeedControlName>> = {
+export const PROPERTY_CONTROLS: Partial<Record<keyof Preferences, FeedControlName>> = {
   sourceWeights: "source_weights",
   freshness: "freshness",
   politics: "politics",
@@ -103,8 +103,16 @@ function emptyPresetsByFeed(): Record<AlgorithmId, PresetKey | null> {
 }
 
 // The preset the reset reports: Your Feed's defaults are the Balanced preset.
-function resetPresetFor(feedName: AlgorithmId): PresetKey | null {
+export function resetPresetFor(feedName: AlgorithmId): PresetKey | null {
   return feedName === LLM_PROMPT_FEED ? "balanced" : null;
+}
+
+type PresetPickOrigin = "preset" | "preset_link";
+
+function isPresetPickOrigin(
+  origin: SourceWeightChangeOrigin | undefined,
+): origin is PresetPickOrigin {
+  return origin === "preset" || origin === "preset_link";
 }
 
 // The api's saved values carry the reported preset next to the controls; the
@@ -753,9 +761,36 @@ export class PreferencesStore {
             : optimisticValues.sourceWeights,
         }),
       );
+    // A tile tap or a preset link also sends presetPicked, once the save ends.
+    // Re-tapping the selected tile sends nothing.
+    const pickOrigin = Object.values(origins).find(isPresetPickOrigin);
+    const previousPreset = this.presetFor(feedName);
+    const capturePick = (succeeded: boolean): void => {
+      if (!pickOrigin || !preset) return;
+      if (pickOrigin === "preset" && previousPreset === preset) return;
+      const properties = {
+        preset,
+        previous_preset: previousPreset,
+        change_origin: pickOrigin,
+        already_matching: changedControls.length === 0,
+        ...feedAnalyticsProperties(feedName),
+      };
+      if (succeeded) {
+        this.root.services.analyticsService.capture("presetPicked", properties);
+      } else {
+        this.root.services.analyticsService.capture("presetPickFailed", {
+          ...properties,
+          error_category: "preferences_request_failed",
+        });
+      }
+    };
+
     // Values already in place still go out when the preset differs (a tap on
     // the tile the values already match): the full patch, never the key alone.
-    if (changedControls.length === 0 && preset === this.presetFor(feedName)) return true;
+    if (changedControls.length === 0 && preset === previousPreset) {
+      capturePick(true);
+      return true;
+    }
 
     for (const control of changedControls) {
       const property = CONTROL_PROPERTIES[control];
@@ -802,9 +837,11 @@ export class PreferencesStore {
           ...feedAnalyticsProperties(feedName),
         });
       }
+      capturePick(true);
       return true;
     } catch (error) {
       if (generation === this.accountGeneration) {
+        capturePick(false);
         this.rollBackPresetChange(feedName, version, presets.previous);
         const currentValues = clonePreferences(this.valuesFor(feedName));
         for (const control of changedControls) {

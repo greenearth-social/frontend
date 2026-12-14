@@ -1428,6 +1428,118 @@ describe("PreferencesStore presets", () => {
   });
 });
 
+describe("PreferencesStore presetPicked", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const tagged = (origin: "preset" | "preset_link") =>
+    ({
+      source_weights: origin,
+      freshness: origin,
+      purpose: origin,
+      politics: origin,
+      author_penalty: origin,
+      topic_penalty: origin,
+    }) as const;
+  const picks = (capture: ReturnType<typeof vi.fn>): unknown[][] =>
+    capture.mock.calls.filter(([name]) => String(name).startsWith("presetPick"));
+  const balanced = API_PRESETS_RESPONSE.feeds["your-feed"][3].preferences;
+
+  it("reports a tap that changes values", async () => {
+    const { store, capture } = makeApiStore();
+    await loadWithPresets(store);
+
+    await store.savePatch("your-feed", definitionOf(store, "calmer"), tagged("preset"), "calmer");
+
+    expect(picks(capture)).toEqual([
+      [
+        "presetPicked",
+        expect.objectContaining({
+          preset: "calmer",
+          previous_preset: null,
+          change_origin: "preset",
+          already_matching: false,
+        }),
+      ],
+    ]);
+  });
+
+  it("reports a tap on values that already match", async () => {
+    const { store, capture } = makeApiStore({ ...balanced });
+    await loadWithPresets(store);
+
+    await store.savePatch(
+      "your-feed",
+      definitionOf(store, "balanced"),
+      tagged("preset"),
+      "balanced",
+    );
+
+    expect(picks(capture)).toEqual([
+      ["presetPicked", expect.objectContaining({ already_matching: true })],
+    ]);
+  });
+
+  it("reports nothing for a re-tap of the selected tile", async () => {
+    const { store, capture } = makeApiStore({ ...balanced, preset: "balanced" });
+    await loadWithPresets(store);
+
+    await store.savePatch(
+      "your-feed",
+      definitionOf(store, "balanced"),
+      tagged("preset"),
+      "balanced",
+    );
+
+    expect(picks(capture)).toEqual([]);
+  });
+
+  it("counts a link to the current preset", async () => {
+    const { store, capture, patchBodies } = makeApiStore({ ...balanced, preset: "balanced" });
+    await loadWithPresets(store);
+
+    await store.savePatch(
+      "your-feed",
+      definitionOf(store, "balanced"),
+      tagged("preset_link"),
+      "balanced",
+    );
+
+    expect(patchBodies()).toEqual([]);
+    expect(picks(capture)).toEqual([
+      [
+        "presetPicked",
+        expect.objectContaining({
+          change_origin: "preset_link",
+          previous_preset: "balanced",
+          already_matching: true,
+        }),
+      ],
+    ]);
+  });
+
+  it("reports a failed pick as presetPickFailed", async () => {
+    const { store, capture } = makeApiStore();
+    await loadWithPresets(store);
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("{}", { status: 500 })));
+
+    await expect(
+      store.savePatch("your-feed", definitionOf(store, "calmer"), tagged("preset"), "calmer"),
+    ).resolves.toBe(false);
+
+    expect(picks(capture)).toEqual([
+      [
+        "presetPickFailed",
+        expect.objectContaining({
+          preset: "calmer",
+          error_category: "preferences_request_failed",
+        }),
+      ],
+    ]);
+  });
+});
+
 describe("PreferencesStore.restoreDefaults presets", () => {
   it("re-selects Balanced on Your Feed and tags every event with reset_defaults", async () => {
     const patch = vi.fn().mockResolvedValue({ preset: "balanced" });

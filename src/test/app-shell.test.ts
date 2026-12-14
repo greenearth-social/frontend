@@ -82,6 +82,8 @@ const testState = vi.hoisted(() => ({
         return this.values.purpose;
       },
       load: vi.fn().mockResolvedValue(undefined),
+      presetsFor: () => [],
+      presetFor: () => null,
     },
     feedbackStore: {
       mode: "test",
@@ -633,6 +635,57 @@ describe("AppShell authentication UI", () => {
     expect(
       JSON.stringify(testState.rootStore.services.analyticsService.capture.mock.calls),
     ).not.toContain("secret-token");
+  });
+
+  it.each([
+    ["/settings/your-feed?preset=calmer", "#/settings/your-feed?preset=calmer"],
+    ["/settings?preset=ideas&other=1", "#/settings/your-feed?preset=ideas"],
+    ["/settings/your-feed?preset=nope", "#/settings/your-feed"],
+    ["/feed/your-feed?preset=calmer", "#/feed/your-feed"],
+  ])("returns a sign-in aimed at %s to %s", async (returnUrl, expected) => {
+    window.location.hash = `/auth/finish?token=t&return_url=${encodeURIComponent(returnUrl)}`;
+    const element = document.createElement("app-shell");
+    document.body.appendChild(element);
+
+    await vi.waitFor(() => {
+      expect(window.location.hash).toBe(expected);
+    });
+    // Analytics gets the path only.
+    expect(testState.rootStore.services.analyticsService.capture).toHaveBeenCalledWith(
+      "signInCompleted",
+      { auth_method: "bluesky_oauth", return_route: expected.slice(1).split("?")[0] },
+    );
+  });
+
+  it.each([true, false])(
+    "keeps a valid preset when completing a short settings path (signed in: %s)",
+    async (signedIn) => {
+      testState.rootStore.authStore.isSignedIn = signedIn;
+      window.location.hash = "/settings?preset=people&other=1";
+      const element = document.createElement("app-shell");
+      document.body.appendChild(element);
+      await element.updateComplete;
+
+      expect(window.location.hash).toBe("#/settings/your-feed?preset=people");
+    },
+  );
+
+  it("passes a valid ?preset= to Settings and ignores an unknown one", async () => {
+    window.location.hash = "/settings/your-feed?preset=people";
+    const element = document.createElement("app-shell");
+    document.body.appendChild(element);
+    await element.updateComplete;
+    const settings = () =>
+      element.shadowRoot?.querySelector<HTMLElement & { presetLink: string | null }>(
+        "settings-page",
+      );
+
+    expect(settings()?.presetLink).toBe("people");
+
+    window.location.hash = "/settings/your-feed?preset=nope";
+    await vi.waitFor(() => {
+      expect(settings()?.presetLink).toBeNull();
+    });
   });
 
   it("returns a sign-in aimed at a hidden feed to your feed", async () => {

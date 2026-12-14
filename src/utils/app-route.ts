@@ -1,4 +1,5 @@
 import { isAlgorithmId, toPanelFeed, type AlgorithmId } from "../constants/algorithms";
+import { isPresetKey, type PresetKey } from "../services/types";
 
 export type AppPage = "feed" | "settings" | "feedback";
 
@@ -53,6 +54,27 @@ export function whyUriFromQuery(query: URLSearchParams): string | null {
 export function tuneControlFromQuery(query: URLSearchParams): TuneControl | null {
   const control = query.get("tune");
   return isTuneControl(control) ? control : null;
+}
+
+/** Tune on Your Feed with a preset applied on arrival (the welcome post links). */
+export function presetPath(key: PresetKey): string {
+  return `${feedScopedPath("settings", "your-feed")}?preset=${key}`;
+}
+
+/** The preset a `?preset=` query names; anything unknown is ignored. */
+export function presetKeyFromQuery(query: URLSearchParams): PresetKey | null {
+  const key = query.get("preset");
+  return isPresetKey(key) ? key : null;
+}
+
+/**
+ * The query a route keeps when the app rewrites it (sign-in return, path
+ * normalization): a valid `?preset=` on a settings route, so a preset link
+ * still applies after sign-in. Everything else is dropped.
+ */
+export function keptRouteQuery(page: AppPage, query: URLSearchParams): string {
+  const preset = page === "settings" ? presetKeyFromQuery(query) : null;
+  return preset ? `?preset=${preset}` : "";
 }
 
 export function parseKnownRoute(path: string): ParsedRoute | null {

@@ -425,6 +425,88 @@ export const settingsPageStyles = css`
     color: var(--color-text-default);
   }
 
+  .preset-section {
+    min-width: 0;
+    padding-inline: 0.75rem;
+    box-sizing: border-box;
+  }
+
+  .preset-heading {
+    margin: 0 0 0.5rem;
+    color: var(--bluesky-text-secondary);
+    font-size: 0.8125rem;
+    font-weight: 400;
+  }
+
+  .preset-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .preset-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.3125rem;
+    min-width: 0;
+    padding: 0.625rem 0.75rem;
+    border: 1.5px solid var(--color-border-default);
+    border-radius: 14px;
+    background: var(--color-background-surface);
+    color: var(--color-text-default);
+    font: inherit;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+
+  .preset-tile wa-icon {
+    color: var(--color-border-action);
+    font-size: 1.25rem;
+  }
+
+  .preset-tile-line {
+    color: var(--bluesky-text-secondary);
+    font-size: 0.72rem;
+    font-weight: 400;
+    line-height: 1.3;
+  }
+
+  .preset-tile[aria-pressed="true"] {
+    border-color: var(--color-border-action);
+    background: var(--color-background-action);
+    color: var(--color-white);
+    font-weight: 700;
+  }
+
+  .preset-tile[aria-pressed="true"] wa-icon,
+  .preset-tile[aria-pressed="true"] .preset-tile-line {
+    color: var(--color-white);
+  }
+
+  .preset-tile:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
+  }
+
+  .preset-tile:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  .preset-status {
+    margin: 0.5rem 0 0;
+    color: var(--bluesky-text-secondary);
+    font-size: 0.8125rem;
+  }
+
+  .preset-status:empty {
+    margin: 0;
+  }
+
   .section {
     width: calc(100% - 0.5rem);
     margin-inline: 0.25rem;
@@ -1673,7 +1755,8 @@ export const settingsPageStyles = css`
       padding-inline: 0.5rem;
     }
 
-    .tune-row {
+    .tune-row,
+    .preset-section {
       padding-inline: 0.5rem;
     }
 

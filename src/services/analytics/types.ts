@@ -28,6 +28,11 @@ export interface AnalyticsEventProperties {
     FeedAnalyticsProperties & {
       error_category: "preferences_request_failed";
     };
+  /** A preset tile tap or a `?preset=` link, once its save has finished. */
+  presetPicked: PresetPickEventProperties;
+  presetPickFailed: PresetPickEventProperties & {
+    error_category: "preferences_request_failed";
+  };
   controlHelpOpened: FeedAnalyticsProperties & {
     control_name: FeedControlName;
   };
@@ -51,6 +56,14 @@ export interface FeedAnalyticsProperties {
   feed_name: AlgorithmId;
   feed_label: string;
 }
+
+export type PresetPickEventProperties = FeedAnalyticsProperties & {
+  preset: PresetKey;
+  previous_preset: PresetKey | null;
+  change_origin: "preset" | "preset_link";
+  /** The values already matched the definition before the pick. */
+  already_matching: boolean;
+};
 
 export interface FeedControlEventProperties {
   control_name: FeedControlName;

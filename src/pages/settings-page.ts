@@ -4,11 +4,16 @@ import { customElement, property, state } from "lit/decorators.js";
 import { getRootStore } from "../main";
 import type { AlgorithmId } from "../constants/algorithms";
 import type { IconRangeSlider } from "../components/icon-range-slider";
-import type { TuneControl } from "../utils/app-route";
+import { parseRouteQuery, presetKeyFromQuery, type TuneControl } from "../utils/app-route";
 import { ALGORITHMS, feedAnalyticsProperties } from "../constants/algorithms";
-import type { FeedPreferences, Preferences, SourceWeights } from "../services/types";
+import type { FeedPreferences, Preferences, PresetKey, SourceWeights } from "../services/types";
 import type { FeedControlName } from "../services/analytics/types";
-import { DEFAULT_PREFERENCES, LLM_PROMPT_FEED } from "../stores/preferences-store";
+import {
+  DEFAULT_PREFERENCES,
+  LLM_PROMPT_FEED,
+  PROPERTY_CONTROLS,
+  resetPresetFor,
+} from "../stores/preferences-store";
 import type { SourceWeightChangeOrigin } from "../stores/preferences-store";
 import type {
   BaselineRefreshOutcome,
@@ -53,8 +58,33 @@ interface SettingsHistoryEntry {
   id: number;
   before: FeedPreferences;
   after: FeedPreferences;
+  presetBefore: PresetKey | null;
+  presetAfter: PresetKey | null;
   mode: "undo" | "redo";
   previewNeededBefore: boolean;
+}
+
+// Tile copy and icons live here; the values come from the api.
+const PRESET_TILES: Record<PresetKey, { name: string; line: string; icon: string }> = {
+  calmer: { name: "Calmer", line: "Less heat, fewer repeats", icon: "preset-calmer" },
+  people: { name: "My people", line: "Mostly who you follow", icon: "preset-people" },
+  ideas: { name: "New ideas", line: "Fresh voices, thoughtful", icon: "preset-ideas" },
+  balanced: { name: "Balanced", line: "MySky's default", icon: "preset-balanced" },
+};
+
+const PROMPT_DROPPED_STATUS = "Your prompt's share is now 0%. Undo brings it back.";
+
+// The same origin on every control a save carries.
+function originsFor(
+  patch: FeedPreferences,
+  origin: SourceWeightChangeOrigin,
+): Partial<Record<FeedControlName, SourceWeightChangeOrigin>> {
+  return Object.fromEntries(
+    Object.keys(patch).flatMap((property) => {
+      const control = PROPERTY_CONTROLS[property as keyof Preferences];
+      return control ? [[control, origin]] : [];
+    }),
+  );
 }
 
 function clonePatch(patch: FeedPreferences): FeedPreferences {
@@ -140,6 +170,14 @@ export class SettingsPage extends MobxLitElement {
   /** From `?tune=`: the control to scroll to and focus once on arrival. */
   @property({ attribute: false }) tuneControl: TuneControl | null = null;
   private handledTuneControl: TuneControl | null = null;
+  /** From `?preset=`: applied and saved once on arrival, then dropped from the hash. */
+  @property({ attribute: false }) presetLink: PresetKey | null = null;
+  private handledPresetLink: PresetKey | null = null;
+  // A link with the same key changes no property, only the address.
+  private readonly handleHashChange = (): void => {
+    this.requestUpdate();
+  };
+  @state() private presetStatus = "";
   @state() private isLoading = false;
   @state() private selectedNode: string | null = null;
   private nodeTrigger: HTMLElement | null = null;
@@ -201,6 +239,7 @@ export class SettingsPage extends MobxLitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener("hashchange", this.handleHashChange);
     window.addEventListener("focus", this.requestLifecycleBaselineSync);
     window.addEventListener("pagehide", this.handleFrontendLeft);
     window.addEventListener("pageshow", this.requestLifecycleBaselineSync);
@@ -219,6 +258,7 @@ export class SettingsPage extends MobxLitElement {
     this.promptInputResizeObserver = null;
     this.observedPromptInput = null;
     this.promptInputWidth = 0;
+    window.removeEventListener("hashchange", this.handleHashChange);
     window.removeEventListener("focus", this.requestLifecycleBaselineSync);
     window.removeEventListener("pagehide", this.handleFrontendLeft);
     window.removeEventListener("pageshow", this.requestLifecycleBaselineSync);
@@ -269,6 +309,7 @@ export class SettingsPage extends MobxLitElement {
       this.previewNeeded = false;
       this.historyEntry = null;
       this.settingsError = "";
+      this.presetStatus = "";
       this.isApplyingHistory = false;
       this.settingsRevision++;
       void this.#activateSelectedFeed(this.selectedAlgorithm);
@@ -276,6 +317,7 @@ export class SettingsPage extends MobxLitElement {
     this.#applyTuneControl();
     this.#applyPromptReset();
     this.#applyFreshPrompt();
+    this.#applyPresetLink();
     const key = getRootStore()?.preferencesStore.llmPrompt?.promptKey ?? null;
     if (key !== this.activePromptKey) {
       this.activePromptKey = key;
@@ -421,6 +463,7 @@ export class SettingsPage extends MobxLitElement {
                           : this.sourcesViewOpen
                             ? this.#renderSourcesView(weights)
                             : html`
+                                ${this.#renderPresetTiles()}
                                 ${this.#renderCandidateSection(weights)}
                                 ${
                                   this.selectedAlgorithm === "random"
@@ -563,6 +606,116 @@ export class SettingsPage extends MobxLitElement {
             })
       }
     `;
+  }
+
+  // Your Feed only, and only once the definitions have arrived.
+  #renderPresetTiles(): TemplateResult | string {
+    if (this.selectedAlgorithm !== LLM_PROMPT_FEED) return "";
+    const store = getRootStore()?.preferencesStore;
+    const presets = store?.presetsFor(this.selectedAlgorithm) ?? [];
+    if (!store || presets.length === 0) return "";
+    const selected = store.presetFor(this.selectedAlgorithm);
+    return html`
+      <div class="preset-section">
+        <h2 class="preset-heading" id="preset-heading">What do you want more of?</h2>
+        <div class="preset-grid" role="group" aria-labelledby="preset-heading">
+          ${presets.map(({ key }) => {
+            const tile = PRESET_TILES[key];
+            return html`
+              <button
+                class="preset-tile"
+                type="button"
+                data-preset=${key}
+                aria-pressed=${selected === key ? "true" : "false"}
+                ?disabled=${this.#settingsBusy()}
+                @click=${() => {
+                  void this.#applyPreset(key, "preset");
+                }}
+              >
+                <wa-icon library="app" name=${tile.icon} aria-hidden="true"></wa-icon>
+                <span>${tile.name}</span>
+                <span class="preset-tile-line">${tile.line}</span>
+              </button>
+            `;
+          })}
+        </div>
+        <p class="preset-status" role="status">${this.presetStatus}</p>
+      </div>
+    `;
+  }
+
+  // Sends the api's definition unchanged, so a Prompt share goes to 0.
+  async #applyPreset(key: PresetKey, origin: "preset" | "preset_link"): Promise<void> {
+    const root = getRootStore();
+    if (!root || this.#settingsBusy()) return;
+    const store = root.preferencesStore;
+    const feedName = this.selectedAlgorithm;
+    const definition = store.presetDefinition(feedName, key);
+    if (!definition) return;
+    const current = store.valuesFor(feedName);
+    const after = clonePatch(definition.preferences);
+    const before = clonePatch(
+      Object.fromEntries(
+        Object.keys(after).map((property) => [property, current[property as keyof Preferences]]),
+      ),
+    );
+    const origins = originsFor(after, origin);
+    const promptDropped = current.sourceWeights.llm > 0 && after.sourceWeights?.llm === 0;
+    this.#clearSliderPreviews();
+
+    if (store.presetFor(feedName) === key && JSON.stringify(before) === JSON.stringify(after)) {
+      // Nothing to change or undo. A link arrival still goes to the store,
+      // which counts the pick without sending a request.
+      if (origin === "preset_link") await store.savePatch(feedName, after, origins, key);
+      return;
+    }
+
+    const change = this.#applyImmediateChange(before, after, origins, key);
+    const revision = this.settingsRevision;
+    // The selected tile shows the pick; the line only warns of a dropped prompt.
+    if ((await change) && revision === this.settingsRevision && promptDropped) {
+      this.presetStatus = PROMPT_DROPPED_STATUS;
+    }
+  }
+
+  #applyPresetLink(): void {
+    const key = this.presetLink;
+    const query = parseRouteQuery(window.location.hash);
+    const hashKey = presetKeyFromQuery(query);
+    // An unknown key is dropped; a known one is left for `presetLink`.
+    if (query.has("preset") && hashKey === null) this.#clearRouteParam("preset");
+    if (key === null) {
+      this.handledPresetLink = null;
+      return;
+    }
+    if (this.handledPresetLink === key) {
+      // The same link again: not applied, and not left for a reload to apply.
+      if (hashKey === key) this.#clearRouteParam("preset");
+      return;
+    }
+    if (this.selectedAlgorithm !== LLM_PROMPT_FEED) {
+      this.handledPresetLink = key;
+      this.#clearRouteParam("preset");
+      return;
+    }
+    // Waits for the saved settings, so Undo goes back to the person's own.
+    const store = getRootStore()?.preferencesStore;
+    if (this.isLoading || this.#settingsBusy() || !store?.hasLoaded || !store.presetsLoaded) return;
+    this.handledPresetLink = key;
+    this.#clearRouteParam("preset");
+    void this.#applyPreset(key, "preset_link");
+    this.renderRoot.querySelector(".preset-section")?.scrollIntoView({ block: "nearest" });
+  }
+
+  #clearSliderPreviews(): void {
+    this.previewSourceWeights = null;
+    this.previewPurpose = null;
+    this.previewPolitics = null;
+    this.previewFreshness = null;
+    this.previewAuthorPenalty = null;
+    this.previewTopicPenalty = null;
+    this.sourceStartWeights = null;
+    this.previewDialPosition = null;
   }
 
   #renderCandidateSection(weights: SourceWeights): TemplateResult {
@@ -890,6 +1043,7 @@ export class SettingsPage extends MobxLitElement {
     store.markLlmPromptResetApplied();
     this.previewDialPosition = null;
     this.historyEntry = null;
+    this.presetStatus = "";
     this.previewSourceWeights = null;
     this.previewPurpose = null;
     this.previewPolitics = null;
@@ -1287,6 +1441,23 @@ export class SettingsPage extends MobxLitElement {
     `;
   }
 
+  // Drops one query param from the hash without adding a history entry, so a
+  // reload or Back doesn't act on it again.
+  #clearRouteParam(name: "tune" | "preset"): void {
+    const hash = window.location.hash;
+    const queryStart = hash.indexOf("?");
+    if (queryStart === -1) return;
+    const params = new URLSearchParams(hash.slice(queryStart + 1));
+    if (!params.has(name)) return;
+    params.delete(name);
+    const rest = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${window.location.search}${hash.slice(0, queryStart)}${rest ? `?${rest}` : ""}`,
+    );
+  }
+
   // Arriving from a "Your setting ›" link: act once, then drop `?tune=` so a
   // reload or a later visit doesn't move focus again. An unknown or
   // unsupported control just leaves the page as it is.
@@ -1298,23 +1469,8 @@ export class SettingsPage extends MobxLitElement {
     }
     if (this.isLoading || this.handledTuneControl === control) return;
     this.handledTuneControl = control;
-    this.#clearTuneQuery();
+    this.#clearRouteParam("tune");
     void this.#focusTuneControl(control);
-  }
-
-  #clearTuneQuery(): void {
-    const hash = window.location.hash;
-    const queryStart = hash.indexOf("?");
-    if (queryStart === -1) return;
-    const params = new URLSearchParams(hash.slice(queryStart + 1));
-    if (!params.has("tune")) return;
-    params.delete("tune");
-    const rest = params.toString();
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${window.location.pathname}${window.location.search}${hash.slice(0, queryStart)}${rest ? `?${rest}` : ""}`,
-    );
   }
 
   async #focusTuneControl(control: TuneControl): Promise<void> {
@@ -1455,18 +1611,14 @@ export class SettingsPage extends MobxLitElement {
     const after = this.#settingsPatch(DEFAULT_PREFERENCES);
     if (JSON.stringify(before) === JSON.stringify(after)) return;
 
-    this.previewSourceWeights = null;
-    this.previewPurpose = null;
-    this.previewPolitics = null;
-    this.previewFreshness = null;
-    this.previewAuthorPenalty = null;
-    this.previewTopicPenalty = null;
-    this.sourceStartWeights = null;
-    this.previewDialPosition = null;
+    this.#clearSliderPreviews();
     this.isResetting = true;
-    await this.#applyImmediateChange(before, after, {
-      ...(after.sourceWeights ? { source_weights: "reset_defaults" as const } : {}),
-    });
+    await this.#applyImmediateChange(
+      before,
+      after,
+      originsFor(after, "reset_defaults"),
+      resetPresetFor(this.selectedAlgorithm),
+    );
     this.isResetting = false;
   }
 
@@ -1577,28 +1729,30 @@ export class SettingsPage extends MobxLitElement {
     before: FeedPreferences,
     after: FeedPreferences,
     origins: Partial<Record<FeedControlName, SourceWeightChangeOrigin>> = {},
+    presetAfter: PresetKey | null = null,
   ): Promise<boolean> {
     const root = getRootStore();
-    if (!root || this.#settingsBusy() || JSON.stringify(before) === JSON.stringify(after))
+    if (!root || this.#settingsBusy()) return false;
+    const presetBefore = root.preferencesStore.presetFor(this.selectedAlgorithm);
+    if (JSON.stringify(before) === JSON.stringify(after) && presetBefore === presetAfter)
       return false;
     const previousHistory = this.historyEntry;
     const entry: SettingsHistoryEntry = {
       id: ++this.changeSequence,
       before: clonePatch(before),
       after: clonePatch(after),
+      presetBefore,
+      presetAfter,
       mode: "undo",
       previewNeededBefore: this.previewNeeded,
     };
     this.historyEntry = entry;
     this.previewNeeded = true;
     this.settingsError = "";
+    this.presetStatus = "";
     this.settingsRevision++;
 
-    const succeeded = await root.preferencesStore.savePatch(
-      this.selectedAlgorithm,
-      clonePatch(after),
-      origins,
-    );
+    const succeeded = await this.#savePatch(clonePatch(after), origins, presetAfter);
     const currentHistory = this.#currentHistoryEntry();
     if (!succeeded && currentHistory?.id === entry.id && currentHistory.mode === "undo") {
       this.historyEntry = previousHistory;
@@ -1619,15 +1773,16 @@ export class SettingsPage extends MobxLitElement {
     this.historyEntry = { ...entry, mode: nextMode };
     this.previewNeeded = true;
     this.settingsError = "";
+    this.presetStatus = "";
     this.settingsRevision++;
     this.isApplyingHistory = true;
     const origins: Partial<Record<FeedControlName, SourceWeightChangeOrigin>> = patch.sourceWeights
       ? { source_weights: previousMode }
       : {};
-    const succeeded = await root.preferencesStore.savePatch(
-      this.selectedAlgorithm,
+    const succeeded = await this.#savePatch(
       clonePatch(patch),
       origins,
+      previousMode === "undo" ? entry.presetBefore : entry.presetAfter,
     );
     const currentHistory = this.#currentHistoryEntry();
     if (!succeeded && currentHistory?.id === entry.id && currentHistory.mode === nextMode) {
@@ -1636,6 +1791,19 @@ export class SettingsPage extends MobxLitElement {
       this.settingsError = `${previousMode === "undo" ? "Undo" : "Redo"} could not be applied. Please try again.`;
     }
     this.isApplyingHistory = false;
+  }
+
+  // A manual change leaves the preset at the store's default: none.
+  #savePatch(
+    patch: FeedPreferences,
+    origins: Partial<Record<FeedControlName, SourceWeightChangeOrigin>>,
+    preset: PresetKey | null,
+  ): Promise<boolean> {
+    const store = getRootStore()?.preferencesStore;
+    if (!store) return Promise.resolve(false);
+    return preset === null
+      ? store.savePatch(this.selectedAlgorithm, patch, origins)
+      : store.savePatch(this.selectedAlgorithm, patch, origins, preset);
   }
 
   #currentHistoryEntry(): SettingsHistoryEntry | null {
