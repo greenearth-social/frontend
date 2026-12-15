@@ -29,6 +29,31 @@ export interface Preferences {
 
 export type FeedPreferences = Partial<Preferences>;
 
+/** The preset bundles the api serves, in display order. */
+export const PRESET_KEYS = ["calmer", "people", "ideas", "balanced"] as const;
+export type PresetKey = (typeof PRESET_KEYS)[number];
+
+export function isPresetKey(value: unknown): value is PresetKey {
+  return PRESET_KEYS.some((key) => key === value);
+}
+
+/** One preset definition from `GET /api/feeds/presets`. */
+export interface FeedPreset {
+  key: PresetKey;
+  preferences: FeedPreferences;
+}
+
+export type FeedPresetsByFeed = Partial<
+  Record<import("../constants/algorithms").AlgorithmId, FeedPreset[]>
+>;
+
+/**
+ * Saved controls as the api returns them, plus the preset it reports. The
+ * api reports a preset only while the saved controls still match it; missing
+ * and null both mean none.
+ */
+export type SavedFeedPreferences = FeedPreferences & { preset?: PresetKey | null };
+
 export interface LlmPrompt {
   promptKey: string;
   prompt: string;
@@ -77,7 +102,7 @@ export class FeedApiError extends Error {
 }
 
 export type FeedPreferencesByFeed = Partial<
-  Record<import("../constants/algorithms").AlgorithmId, FeedPreferences>
+  Record<import("../constants/algorithms").AlgorithmId, SavedFeedPreferences>
 >;
 
 export interface IFeedApiService {
@@ -100,11 +125,14 @@ export interface IFeedApiService {
   ): Promise<AcceptedFeedPreview>;
   markSettingsVisited(): Promise<void>;
   getPreferences(): Promise<FeedPreferencesByFeed>;
+  getPresets(): Promise<FeedPresetsByFeed>;
+  /** `preset` goes in the body when given; the api clears the stored preset without it. */
   patchPreferences(
     feedName: import("../constants/algorithms").AlgorithmId,
     prefs: FeedPreferences,
-  ): Promise<FeedPreferences>;
+    preset?: PresetKey | null,
+  ): Promise<SavedFeedPreferences>;
   getLlmPrompt(): Promise<LlmPromptStatus>;
   fitLlmPrompt(prompt: string): Promise<LlmPrompt>;
-  removeLlmPrompt(promptKey: string): Promise<FeedPreferences>;
+  removeLlmPrompt(promptKey: string): Promise<SavedFeedPreferences>;
 }

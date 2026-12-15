@@ -1,10 +1,15 @@
 import type {
   FeedPreferences,
   FeedPreferencesByFeed,
+  FeedPresetsByFeed,
   IFeedApiService,
   LlmPrompt,
   LlmPromptStatus,
+  PresetKey,
+  SavedFeedPreferences,
+  SourceWeights,
 } from "../types";
+import type { AlgorithmId } from "../../constants/algorithms";
 import type {
   FeedListResponse,
   FeedDetailResponse,
@@ -278,10 +283,83 @@ const MOCK_FEED_DETAIL: FeedDetailResponse = {
   },
 };
 
+// Dev data standing in for `GET /api/feeds/presets` (values from the api's
+// definitions); the real app reads them from the api.
+const MOCK_PRESETS: FeedPresetsByFeed = {
+  "your-feed": [
+    {
+      key: "calmer",
+      preferences: {
+        sourceWeights: { following: 0.39, networkLikes: 0.29, authorsTopics: 0.26, popular: 0.06, llm: 0 },
+        freshness: 2,
+        purpose: 0.85,
+        politics: 0,
+        authorPenalty: 0.9,
+        topicPenalty: 0.9,
+      },
+    },
+    {
+      key: "people",
+      preferences: {
+        sourceWeights: { following: 0.52, networkLikes: 0.34, authorsTopics: 0.11, popular: 0.03, llm: 0 },
+        freshness: 5,
+        purpose: 0.5,
+        politics: 0.5,
+        authorPenalty: 0.5,
+        topicPenalty: 0.1,
+      },
+    },
+    {
+      key: "ideas",
+      preferences: {
+        sourceWeights: { following: 0.13, networkLikes: 0.18, authorsTopics: 0.4, popular: 0.29, llm: 0 },
+        freshness: 2,
+        purpose: 0.7,
+        politics: 0.5,
+        authorPenalty: 0.9,
+        topicPenalty: 0.5,
+      },
+    },
+    {
+      key: "balanced",
+      preferences: {
+        sourceWeights: { following: 0.3, networkLikes: 0.2, authorsTopics: 0.25, popular: 0.25, llm: 0 },
+        freshness: 5,
+        purpose: 0.5,
+        politics: 0.5,
+        authorPenalty: 0.7,
+        topicPenalty: 0.7,
+      },
+    },
+  ],
+};
+
+const MOCK_PRESET_TOLERANCE = 1e-6;
+
+// Same rule as the api: the stored key counts only while every value still
+// matches its definition (freshness exactly).
+function mockPresetMatches(saved: FeedPreferences, definition: FeedPreferences): boolean {
+  const close = (a: number | undefined, b: number | undefined): boolean =>
+    a !== undefined && b !== undefined && Math.abs(a - b) <= MOCK_PRESET_TOLERANCE;
+  const savedWeights = saved.sourceWeights;
+  const definedWeights = definition.sourceWeights;
+  if (definedWeights) {
+    if (!savedWeights) return false;
+    for (const key of Object.keys(definedWeights) as Array<keyof SourceWeights>) {
+      if (!close(savedWeights[key], definedWeights[key])) return false;
+    }
+  }
+  if (definition.freshness !== saved.freshness) return false;
+  return (["purpose", "politics", "authorPenalty", "topicPenalty"] as const).every(
+    (key) => definition[key] === undefined || close(saved[key], definition[key]),
+  );
+}
+
 export class MockFeedApiService implements IFeedApiService {
   private previewPreferences = new Map<string, FeedPreferences>();
   private previewSequence = 0;
   private llmPrompt: LlmPrompt | null = null;
+  private storedPresetByFeed: Partial<Record<AlgorithmId, PresetKey | null>> = {};
   private preferencesByFeed: FeedPreferencesByFeed = {
     "your-feed": {
       sourceWeights: {
@@ -418,7 +496,25 @@ export class MockFeedApiService implements IFeedApiService {
   }
 
   getPreferences(): Promise<FeedPreferencesByFeed> {
-    return Promise.resolve(structuredClone(this.preferencesByFeed));
+    const response: FeedPreferencesByFeed = {};
+    for (const [feedName, saved] of Object.entries(structuredClone(this.preferencesByFeed))) {
+      const feed = feedName as AlgorithmId;
+      response[feed] = this.withReportedPreset(feed, saved);
+    }
+    return Promise.resolve(response);
+  }
+
+  getPresets(): Promise<FeedPresetsByFeed> {
+    return Promise.resolve(structuredClone(MOCK_PRESETS));
+  }
+
+  private reportedPreset(feedName: AlgorithmId): PresetKey | null {
+    const key = this.storedPresetByFeed[feedName];
+    const definition = MOCK_PRESETS[feedName]?.find((preset) => preset.key === key);
+    const saved = this.preferencesByFeed[feedName];
+    return key && definition && saved && mockPresetMatches(saved, definition.preferences)
+      ? key
+      : null;
   }
 
   markSettingsVisited(): Promise<void> {
@@ -428,12 +524,27 @@ export class MockFeedApiService implements IFeedApiService {
   patchPreferences(
     feedName: import("../../constants/algorithms").AlgorithmId,
     prefs: FeedPreferences,
-  ): Promise<FeedPreferences> {
+    preset?: PresetKey | null,
+  ): Promise<SavedFeedPreferences> {
+    if (Object.keys(prefs).length === 0) {
+      return Promise.reject(new FeedApiError(422, "At least one control is required"));
+    }
     this.preferencesByFeed[feedName] = {
       ...this.preferencesByFeed[feedName],
       ...structuredClone(prefs),
     };
-    return Promise.resolve(structuredClone(prefs));
+    // A save without a preset clears the stored one, as on the api.
+    this.storedPresetByFeed[feedName] = preset ?? null;
+    return Promise.resolve(this.withReportedPreset(feedName, structuredClone(prefs)));
+  }
+
+  // The field is left out when no preset is reported.
+  private withReportedPreset(
+    feedName: AlgorithmId,
+    saved: SavedFeedPreferences,
+  ): SavedFeedPreferences {
+    const preset = this.reportedPreset(feedName);
+    return preset ? { ...saved, preset } : saved;
   }
 
   getLlmPrompt(): Promise<LlmPromptStatus> {
@@ -449,7 +560,7 @@ export class MockFeedApiService implements IFeedApiService {
     return Promise.resolve(this.llmPrompt);
   }
 
-  removeLlmPrompt(promptKey: string): Promise<FeedPreferences> {
+  removeLlmPrompt(promptKey: string): Promise<SavedFeedPreferences> {
     if (this.llmPrompt && this.llmPrompt.promptKey !== promptKey) {
       return Promise.reject(
         new FeedApiError(409, "Prompt changed", {
@@ -474,6 +585,8 @@ export class MockFeedApiService implements IFeedApiService {
           : redistributeSourceWeights(weights, "llm", 0);
     this.preferencesByFeed["your-feed"] = { ...current, sourceWeights };
     this.llmPrompt = null;
-    return Promise.resolve(structuredClone(this.preferencesByFeed["your-feed"]));
+    return Promise.resolve(
+      this.withReportedPreset("your-feed", structuredClone(this.preferencesByFeed["your-feed"])),
+    );
   }
 }

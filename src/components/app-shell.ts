@@ -10,7 +10,9 @@ import { ALGORITHMS, feedAnalyticsProperties, type AlgorithmId } from "../consta
 import type { RootStore } from "../stores/root-store";
 import {
   feedScopedPath,
+  keptRouteQuery,
   parseRouteQuery,
+  presetKeyFromQuery,
   resolveFeedScopedRoute,
   tuneControlFromQuery,
   whyUriFromQuery,
@@ -42,7 +44,8 @@ const AUTH_FAILED_MESSAGE = "We couldn't sign you in. Please try again.";
 @customElement("app-shell")
 export class AppShell extends MobxLitElement {
   private _currentRoute = "/feed";
-  // The hash query of the current route (`?why=` on the feed, `?tune=` on Tune).
+  // The hash query of the current route (`?why=` on the feed, `?tune=` and
+  // `?preset=` on Tune).
   private _routeQuery = new URLSearchParams();
   private _currentPage: AppPage = "feed";
   private _currentFeed: AlgorithmId = "your-feed";
@@ -754,6 +757,7 @@ export class AppShell extends MobxLitElement {
                   .onOpenMenu=${this.#openDrawer}
                   .selectedAlgorithm=${selectedAlgorithm}
                   .tuneControl=${tuneControlFromQuery(this._routeQuery)}
+                  .presetLink=${presetKeyFromQuery(this._routeQuery)}
                 ></settings-page>`
               : activePage === "feedback"
                 ? html`<feedback-page
@@ -919,10 +923,11 @@ export class AppShell extends MobxLitElement {
       this._currentFeed = route.feedName;
       this.requestUpdate();
       if (path !== route.path) {
+        // A valid preset stays in the hash, so the sign-in return route has it.
         window.history.replaceState(
           window.history.state,
           "",
-          `${window.location.pathname}${window.location.search}#${route.path}`,
+          `${window.location.pathname}${window.location.search}#${route.path}${keptRouteQuery(route.page, this._routeQuery)}`,
         );
       }
       return;
@@ -938,7 +943,7 @@ export class AppShell extends MobxLitElement {
       window.history.replaceState(
         window.history.state,
         "",
-        `${window.location.pathname}${window.location.search}#${route.path}`,
+        `${window.location.pathname}${window.location.search}#${route.path}${keptRouteQuery(route.page, this._routeQuery)}`,
       );
     }
 
@@ -1078,11 +1083,14 @@ export class AppShell extends MobxLitElement {
       store.services.analyticsService.identify(user.uid);
       const requestedReturnRoute = returnUrl.startsWith("/") ? returnUrl : "/feed";
       const routeWithoutQuery = requestedReturnRoute.split("?")[0] || "/feed";
-      const sanitizedReturnRoute =
-        (
-          resolveFeedScopedRoute(routeWithoutQuery, store.uiStore.selectedAlgorithm) ??
-          resolveFeedScopedRoute("/feed", store.uiStore.selectedAlgorithm)
-        )?.path ?? "/feed/your-feed";
+      const resolvedReturnRoute =
+        resolveFeedScopedRoute(routeWithoutQuery, store.uiStore.selectedAlgorithm) ??
+        resolveFeedScopedRoute("/feed", store.uiStore.selectedAlgorithm);
+      const sanitizedReturnRoute = resolvedReturnRoute?.path ?? "/feed/your-feed";
+      // Only a valid preset on a settings route survives sign-in.
+      const keptQuery = resolvedReturnRoute
+        ? keptRouteQuery(resolvedReturnRoute.page, parseRouteQuery(requestedReturnRoute))
+        : "";
       store.services.analyticsService.capture("signInCompleted", {
         auth_method: "bluesky_oauth",
         return_route: sanitizedReturnRoute,
@@ -1090,7 +1098,7 @@ export class AppShell extends MobxLitElement {
       window.history.replaceState(
         window.history.state,
         "",
-        `${window.location.pathname}${window.location.search}#${sanitizedReturnRoute}`,
+        `${window.location.pathname}${window.location.search}#${sanitizedReturnRoute}${keptQuery}`,
       );
       this.#updateRoute();
     } catch {

@@ -2,14 +2,42 @@ import { describe, expect, it } from "vitest";
 import {
   feedScopedPath,
   isTuneControl,
+  keptRouteQuery,
   parseKnownRoute,
   parseRouteQuery,
+  presetKeyFromQuery,
+  presetPath,
   resolveFeedScopedRoute,
   tuneControlFromQuery,
   tunePath,
   whyPath,
   whyUriFromQuery,
 } from "../utils/app-route";
+
+describe("preset routes", () => {
+  it.each(["calmer", "people", "ideas", "balanced"] as const)(
+    "builds and reads back the %s link",
+    (key) => {
+      expect(presetPath(key)).toBe(`/settings/your-feed?preset=${key}`);
+      expect(presetKeyFromQuery(parseRouteQuery(`#${presetPath(key)}`))).toBe(key);
+    },
+  );
+
+  it.each(["", "?preset=", "?preset=nope", "?preset=Calmer", "?tune=tone"])(
+    "reads no key from %s",
+    (query) => {
+      expect(presetKeyFromQuery(parseRouteQuery(`/settings/your-feed${query}`))).toBeNull();
+    },
+  );
+
+  it("keeps only a valid preset, and only on a settings route", () => {
+    const query = (value: string) => new URLSearchParams(value);
+    expect(keptRouteQuery("settings", query("preset=calmer&tune=tone"))).toBe("?preset=calmer");
+    expect(keptRouteQuery("settings", query("preset=nope"))).toBe("");
+    expect(keptRouteQuery("feed", query("preset=calmer"))).toBe("");
+    expect(keptRouteQuery("feedback", query("preset=calmer"))).toBe("");
+  });
+});
 
 describe("why and tune routes", () => {
   const uri = "at://did:plc:abc123/app.bsky.feed.post/3kxyz?x=1&y=2#frag";
