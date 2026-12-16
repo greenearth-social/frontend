@@ -356,10 +356,13 @@ export class FeedPage extends MobxLitElement {
               width="764"
               height="764"
             />
-            <h1 class="logged-out-title">MySky</h1>
-            <p class="logged-out-subtitle">Sign in to view Settings and Feed Transparency</p>
+            <h1 class="logged-out-title">Sign in to tune your feed</h1>
+            <p class="logged-out-subtitle">
+              Use your Bluesky account. You'll confirm on Bluesky, and MySky never sees your
+              password.
+            </p>
             <form class="sign-in-form" @submit=${this.#signIn}>
-              <label class="handle-label" for="account-handle">Account handle</label>
+              <label class="handle-label" for="account-handle">Your Bluesky handle</label>
               <input
                 id="account-handle"
                 class="handle-input"
@@ -387,7 +390,7 @@ export class FeedPage extends MobxLitElement {
                   : ""
               }
               <button class="logged-out-btn" type="submit" ?disabled=${this._signInPending}>
-                ${this._signInPending ? "Starting sign in..." : "Continue"}
+                ${this._signInPending ? "Starting sign in..." : "Continue with Bluesky"}
               </button>
             </form>
           </div>
@@ -400,37 +403,37 @@ export class FeedPage extends MobxLitElement {
             min-height: 100dvh;
             width: 100%;
             box-sizing: border-box;
-            padding: max(1rem, 4dvh) 1rem 1.5rem;
+            padding: 40px 18px 1.5rem;
           }
           .logged-out-content {
+            box-sizing: border-box;
             display: flex;
             flex-direction: column;
-            align-items: center;
-            text-align: center;
-            max-width: 400px;
+            align-items: flex-start;
+            gap: 1.25rem;
             width: 100%;
           }
           .logged-out-logo {
-            width: min(52vw, 190px);
+            width: 56px;
             height: auto;
-            margin-bottom: -0.625rem;
           }
           .logged-out-title {
-            font-size: clamp(2rem, 10vw, 2.5rem);
+            font-size: 1.625rem;
             font-weight: 700;
+            line-height: 1.15;
             color: var(--bluesky-text);
-            margin: 0 0 0.1rem 0;
+            margin: 0;
             font-family: var(--font-display);
           }
           .logged-out-subtitle {
-            font-size: 1rem;
+            font-size: 0.875rem;
+            line-height: 1.5;
             color: var(--bluesky-text-secondary);
-            margin: 0 0 0.875rem 0;
+            margin: 0;
           }
           .logged-out-btn {
             width: 100%;
-            max-width: 320px;
-            padding: 0.875rem 1.5rem;
+            padding: 0.8125rem 1.5rem;
             background: var(--color-background-action);
             color: var(--color-text-on-action);
             border: none;
@@ -446,16 +449,13 @@ export class FeedPage extends MobxLitElement {
           }
           .sign-in-form {
             width: 100%;
-            max-width: 320px;
             display: flex;
             flex-direction: column;
             align-items: stretch;
-            text-align: left;
-            margin-top: 0.125rem;
           }
           .handle-label {
             color: var(--bluesky-text);
-            font-size: 0.875rem;
+            font-size: 0.8125rem;
             font-weight: 700;
             margin: 0 0 0.375rem;
           }
@@ -463,64 +463,47 @@ export class FeedPage extends MobxLitElement {
             box-sizing: border-box;
             width: 100%;
             border: 1px solid var(--bluesky-border);
-            border-radius: 0.75rem;
-            padding: 0.75rem 0.875rem;
+            border-radius: 0.625rem;
+            padding: 0.6875rem 0.75rem;
             background: var(--color-background-input);
             color: var(--bluesky-text);
             font: inherit;
-            margin-bottom: 0.875rem;
+            font-size: 1rem;
+            margin-bottom: 1.25rem;
           }
           .handle-input:focus {
             outline: var(--focus-ring);
             outline-offset: var(--focus-ring-offset);
           }
           .sign-in-error {
-            margin: 0.375rem 0 0.875rem;
+            margin: -0.75rem 0 1.25rem;
             font-size: 0.8125rem;
             line-height: 1.35;
-          }
-          .sign-in-error {
-            width: 100%;
-            max-width: 320px;
-            box-sizing: border-box;
             color: var(--color-text-danger);
-            text-align: left;
           }
-          @media (max-height: 560px), (max-width: 360px) {
+          @media (min-width: 768px) {
             .logged-out-page {
-              padding-top: 0.5rem;
+              padding: 56px 18px 40px;
+            }
+            .logged-out-content {
+              max-width: 440px;
+              gap: 1.125rem;
+              padding: 2rem 2rem 1.75rem;
+              border: 1px solid var(--color-border-default);
+              border-radius: 22px;
+              background: var(--color-background-surface);
             }
             .logged-out-logo {
-              width: 124px;
-              margin-bottom: -0.5rem;
+              width: 52px;
             }
             .logged-out-title {
               font-size: 1.75rem;
             }
             .logged-out-subtitle {
-              font-size: 0.875rem;
-              margin-bottom: 0.625rem;
+              font-size: 0.9375rem;
             }
-            .logged-out-btn {
-              padding-block: 0.6875rem;
-            }
-            .sign-in-form {
-              margin-top: 0;
-            }
-          }
-          @media (min-width: 600px) and (min-height: 720px) {
-            .logged-out-page {
-              padding-top: 10dvh;
-            }
-            .logged-out-logo {
-              width: 280px;
-              margin-bottom: -1rem;
-            }
-            .logged-out-title {
-              font-size: 3rem;
-            }
-            .logged-out-subtitle {
-              font-size: 1.125rem;
+            .handle-input {
+              margin-bottom: 1.125rem;
             }
           }
         </style>

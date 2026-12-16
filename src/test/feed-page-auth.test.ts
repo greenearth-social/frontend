@@ -40,14 +40,25 @@ describe("FeedPage sign in", () => {
     expect(element.shadowRoot?.querySelector(".bluesky-sign-in")).toBeNull();
     expect(element.shadowRoot?.querySelector(".custom-pds-toggle")).toBeNull();
     expect(element.shadowRoot?.querySelector(".sign-in-divider")).toBeNull();
-    expect(element.shadowRoot?.querySelector("label")?.textContent).toContain("Account handle");
+    expect(element.shadowRoot?.querySelector("label")?.textContent).toContain(
+      "Your Bluesky handle",
+    );
+    expect(element.shadowRoot?.querySelector("h1")?.textContent).toBe("Sign in to tune your feed");
+    expect(
+      element.shadowRoot?.querySelector(".logged-out-subtitle")?.textContent.replace(/\s+/g, " "),
+    ).toContain(
+      "Use your Bluesky account. You'll confirm on Bluesky, and MySky never sees your password.",
+    );
+    expect(element.shadowRoot?.querySelector(".logged-out-logo")?.getAttribute("alt")).toBe(
+      "MySky",
+    );
     expect(
       element.shadowRoot?.querySelector<HTMLInputElement>("#account-handle")?.placeholder,
     ).toBe("alice.bsky.social");
     expect(element.shadowRoot?.querySelector("#handle-help")).toBeNull();
     expect(
       element.shadowRoot?.querySelector<HTMLButtonElement>("button[type=submit]")?.textContent,
-    ).toContain("Continue");
+    ).toContain("Continue with Bluesky");
   });
 
   it("renders and dismisses an auth callback failure through the login alert", async () => {
@@ -151,12 +162,19 @@ describe("FeedPage sign in", () => {
     expect(element.shadowRoot?.querySelector("[role=alert]")).toBeNull();
   });
 
-  it("uses a compact logo and spacing on tiny screens", async () => {
+  it("shows a column on phones and a card from 768px", async () => {
     const element = document.createElement("feed-page");
     document.body.appendChild(element);
     await element.updateComplete;
-    const styles = element.shadowRoot?.textContent ?? "";
-    expect(styles).toContain("@media (max-height: 560px), (max-width: 360px)");
-    expect(styles).toContain("width: 124px");
+    const styles = element.shadowRoot?.querySelector("style")?.textContent ?? "";
+    const [phone, wide] = styles.split("@media (min-width: 768px)");
+    expect(phone).toContain("padding: 40px 18px");
+    expect(phone).toContain("width: 56px");
+    expect(phone).toContain("font-size: 1.625rem");
+    expect(wide).toContain("max-width: 440px");
+    expect(wide).toContain("border-radius: 22px");
+    expect(wide).toContain("background: var(--color-background-surface)");
+    expect(wide).toContain("width: 52px");
+    expect(wide).toContain("font-size: 1.75rem");
   });
 });

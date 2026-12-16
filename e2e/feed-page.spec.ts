@@ -293,7 +293,36 @@ test.describe("OAuth failure recovery", () => {
 
     await expect(page).toHaveURL(/#\/feed$/);
     await expect(page.getByRole("alert")).toContainText("Sign in was canceled");
-    await expect(page.getByLabel("Account handle")).toBeVisible();
+    await expect(page.getByLabel("Your Bluesky handle")).toBeVisible();
     expect(page.url()).not.toContain("raw-provider-description");
   });
+});
+
+test.describe("Sign-in page", () => {
+  for (const width of [320, 960]) {
+    test(`shows the sign-in form without sideways scroll at ${String(width)}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 700 });
+      await page.goto("/#/feed", { waitUntil: "domcontentloaded" });
+
+      await expect(page.getByRole("heading", { name: "Sign in to tune your feed" })).toBeVisible();
+      await expect(
+        page.getByText(
+          "Use your Bluesky account. You'll confirm on Bluesky, and MySky never sees your password.",
+        ),
+      ).toBeVisible();
+      await expect(page.getByRole("img", { name: "MySky" })).toBeVisible();
+      await expect(page.getByLabel("Your Bluesky handle")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Continue with Bluesky" })).toBeVisible();
+
+      const overflow = await page.evaluate(() => {
+        const root = document.documentElement;
+        const column = document.querySelector("app-shell")?.shadowRoot?.querySelector(".center-column");
+        return {
+          page: root.scrollWidth - root.clientWidth,
+          column: column ? column.scrollWidth - column.clientWidth : 0,
+        };
+      });
+      expect(overflow).toEqual({ page: 0, column: 0 });
+    });
+  }
 });

@@ -502,9 +502,11 @@ describe("AppShell authentication UI", () => {
       expect(logo?.getAttribute("src")).toBe("/assets/mysky-large.png");
       expect(logo?.getAttribute("width")).toBe("764");
       expect(logo?.getAttribute("height")).toBe("764");
-      expect(feedPage?.shadowRoot?.querySelector("style")?.textContent).toContain(
-        "width: min(52vw, 190px)",
+      expect(logo?.getAttribute("alt")).toBe("MySky");
+      expect(feedPage?.shadowRoot?.querySelector("h1")?.textContent).toBe(
+        "Sign in to tune your feed",
       );
+      expect(feedPage?.shadowRoot?.querySelector("style")?.textContent).toContain("width: 56px");
     },
   );
 
