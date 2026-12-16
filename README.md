@@ -11,7 +11,7 @@ User-facing SPA for **Post Observability** — a Bluesky feed debugger that visu
 | **Build Tool**       | [Vite](https://vitejs.dev/) (port 3000)                                 |
 | **Language**         | TypeScript (strict mode)                                                |
 | **Auth**             | Firebase Auth (custom tokens via Bluesky OAuth)                         |
-| **Database**         | Cloud Firestore (path-based security rules)                             |
+| **Database**         | Cloud Firestore (path-based reads, create-only feedback collection)     |
 | **Styling**          | CSS custom properties (`--bluesky-*` theme) + Tailwind (light DOM only) |
 | **Testing**          | Vitest (happy-dom) + Playwright (Chromium)                              |
 | **UI Library**       | WebAwesome (buttons, spinners, avatars, icons)                          |
@@ -96,23 +96,25 @@ const rootStore = getRootStore();
 
 Hash-based SPA routing handled entirely in `app-shell.ts`:
 
-| Hash             | Page          | Description                                             |
-| ---------------- | ------------- | ------------------------------------------------------- |
-| `#/feed`         | Feed Page     | Default. Post observability feed with tabs + pagination |
-| `#/feedback`     | Feedback      | Custom PostHog-backed feedback form                     |
-| `#/settings`     | Settings      | Feed-specific controls and pipeline explanations        |
-| `#/controls`     | Redirect      | Legacy route; history-replaced with `#/settings`        |
-| `#/how-it-works` | Redirect      | Legacy route; history-replaced with `#/settings`        |
-| `#/auth/finish?token=...` | (inline) | Completes a successful OAuth callback             |
-| `#/auth/finish?error=...` | (inline) | Returns OAuth failures to the signed-out form     |
+| Hash             | Page          | Description                                                   |
+| ---------------- | ------------- | ------------------------------------------------------------- |
+| `#/feed`         | Feed Page     | Default. Post observability feed with tabs + pagination       |
+| `#/feedback`     | Feedback      | Feedback form: note saved to Firestore, event sent to PostHog |
+| `#/settings`     | Settings      | Feed-specific controls and pipeline explanations              |
+| `#/controls`     | Redirect      | Legacy route; history-replaced with `#/settings`              |
+| `#/how-it-works` | Redirect      | Legacy route; history-replaced with `#/settings`              |
+| `#/auth/finish?token=...` | (inline) | Completes a successful OAuth callback                   |
+| `#/auth/finish?error=...` | (inline) | Returns OAuth failures to the signed-out form           |
 
 ## Product analytics
 
-The frontend uses a shared PostHog client for product events. Manual survey
-submissions go directly to PostHog's capture API and show success only after a
-successful HTTP response with a positive acknowledgement. Failed or timed-out
-submissions keep the feedback text for retry. This confirms PostHog's acceptance
-of the request; subsequent ingestion and Discord delivery are asynchronous.
+The frontend uses a shared PostHog client for product events. Feedback notes are
+saved in two places: a create-only Firestore `feedback` document with the
+sender's current settings, then a survey event sent directly to PostHog's capture
+API without those settings. The form shows success only when both succeed. A
+failed or timed-out send keeps the text, and a retry sends only the missing part.
+PostHog's acknowledgement confirms it accepted the request; ingestion and Discord
+delivery happen later.
 Network capture is enabled only by the production runtime
 configuration; stage, local development, mocks, and tests use no-op analytics.
 Autocapture, generic pageviews, exception capture, heatmaps, and session replay
@@ -200,15 +202,28 @@ Rules, composite indexes, TTL policies, emulator settings, Functions, and
 Hosting configuration are all deployed from this repository. API deployments
 do not modify Firebase state.
 
-Path-based read-only access. Each user can only read their own documents:
+Each user can read only their own documents, and a signed-in user can create feedback notes:
 
 ```
 /users/{docId}                      → allow read if uid matches
 /users/{docId}/feed_debug/{reqId}   → allow read if uid matches
+/feedback/{submissionId}            → allow create if uid matches and the fields check out; no read, update or delete
 everything else                     → deny
 ```
 
 The `docId` is the user's DID with the `did:plc:` prefix stripped.
+
+### Rules tests
+
+`src/test/firestore-rules.test.ts` runs against the Firestore emulator. With the
+shared environment up, run it from `internal-tools/devenv`:
+
+```sh
+./devctl exec frontend env FIRESTORE_EMULATOR_HOST=firebase:18080 npx vitest run src/test/firestore-rules.test.ts
+```
+
+The tests are skipped when `FIRESTORE_EMULATOR_HOST` is unset, including in
+`npm run test:unit` without it and in CI.
 
 ## Environment Variables
 

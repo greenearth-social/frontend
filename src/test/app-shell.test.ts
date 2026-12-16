@@ -540,7 +540,18 @@ describe("AppShell authentication UI", () => {
     await page?.updateComplete;
     const form = page?.shadowRoot?.querySelector("feedback-form");
 
-    expect(form?.prompt).toBe("We'd love to know what you think of MySky");
+    await form?.updateComplete;
+
+    expect(page?.shadowRoot?.querySelector("h1")?.textContent).toBe("Tell us");
+    expect(form?.shadowRoot?.querySelector("label")?.textContent).toBe(
+      "Something off in your feed, or a control you wish existed? The team reads every note.",
+    );
+    expect(form?.shadowRoot?.querySelector("textarea")?.placeholder).toBe("Write anything…");
+    expect(form?.shadowRoot?.textContent).toContain("Your current settings are included.");
+    expect(form?.shadowRoot?.querySelector('button[type="submit"]')?.textContent.trim()).toBe(
+      "Send",
+    );
+    expect(form?.shadowRoot?.querySelector('input[type="checkbox"]')).toBeNull();
     expect(form?.selectedFeed).toBe("your-feed");
   });
 

@@ -1,4 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { FEEDBACK_COUNTER_FROM, FEEDBACK_MAX_LENGTH } from "../src/constants/feedback";
+
+const THANKS = "Thanks! Sent to the MySky team.";
 
 test("confirms feedback delivery and keeps a failed message available for retry", async ({
   page,
@@ -42,22 +45,23 @@ test("confirms feedback delivery and keeps a failed message available for retry"
   await page.goto("/#/auth/finish?token=test-token");
   await page.waitForSelector("feed-item-card");
   await page.goto("/#/feedback");
+  await expect(page.getByRole("heading", { name: "Tell us" })).toBeVisible();
   const form = page.locator("feedback-form");
   const textarea = form.locator("textarea");
   await textarea.fill("Please keep my feedback until it is received.");
-  await form.getByRole("button", { name: "Submit" }).click();
+  await form.getByRole("button", { name: "Send" }).click();
 
   await expect(form.getByRole("button", { name: "Sending…" })).toBeDisabled();
   await expect(textarea).toHaveValue("Please keep my feedback until it is received.");
-  await expect(form).not.toContainText("Thanks for your feedback!");
+  await expect(form).not.toContainText("Thanks!");
   failFirstDelivery();
   await expect(form.getByRole("alert")).toContainText(
     "We couldn't confirm your feedback was received.",
   );
   await expect(textarea).toHaveValue("Please keep my feedback until it is received.");
 
-  await form.getByRole("button", { name: "Submit" }).click();
-  await expect(form).toContainText("Thanks for your feedback!");
+  await form.getByRole("button", { name: "Send" }).click();
+  await expect(form).toContainText(THANKS);
   await expect(textarea).toHaveValue("");
   expect(submissions).toHaveLength(2);
   expect(submissions[1]).toMatchObject({
@@ -85,7 +89,7 @@ test("previews feedback without contacting PostHog in local test mode", async ({
 
   const form = page.locator("feedback-form");
   await form.locator("textarea").fill("Please add more topic controls.");
-  await form.getByRole("button", { name: "Submit" }).click();
+  await form.getByRole("button", { name: "Send" }).click();
 
   await expect(form).toContainText("Test mode: this feedback was not sent to PostHog.");
   await form.getByText("Preview PostHog payload").click();
@@ -101,8 +105,47 @@ test("previews feedback without contacting PostHog in local test mode", async ({
       await page.goto(`/#/${surface}/${feed}`);
       await expect(page.locator("feedback-form textarea")).toHaveAttribute(
         "placeholder",
-        "Questions? Feature requests? We will reply by DM on BlueSky, or include your email.",
+        "Write anything…",
       );
     }
   }
 });
+
+for (const width of [320, 960]) {
+  test(`counts down to the note limit without sideways scroll at ${String(width)}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto("/#/auth/finish?token=test-token");
+    await page.waitForSelector("feed-item-card");
+    await page.goto("/#/feedback");
+
+    const form = page.locator("feedback-form");
+    const textarea = form.locator("textarea");
+    const counter = form.locator(".counter");
+    const max = FEEDBACK_MAX_LENGTH.toLocaleString("en-US");
+    const atLimit = `${max} / ${max} · Limit reached`;
+
+    await textarea.fill("a".repeat(FEEDBACK_COUNTER_FROM - 1));
+    await expect(counter).toHaveText("");
+    await textarea.fill("a".repeat(FEEDBACK_COUNTER_FROM));
+    await expect(counter).toHaveText(
+      `${FEEDBACK_COUNTER_FROM.toLocaleString("en-US")} / ${max}`,
+    );
+
+    await textarea.fill("a".repeat(FEEDBACK_MAX_LENGTH));
+    await expect(counter).toHaveText(atLimit);
+    await textarea.press("End");
+    await textarea.pressSequentially("bbb");
+    await expect(textarea).toHaveValue("a".repeat(FEEDBACK_MAX_LENGTH));
+    await expect(counter).toHaveText(atLimit);
+
+    // The page scrolls inside the app's center column, so check it and the document.
+    for (const scroller of [page.locator("html"), page.locator(".center-column")]) {
+      const overflow = await scroller.evaluate(
+        (element) => element.scrollWidth - element.clientWidth,
+      );
+      expect(overflow).toBeLessThanOrEqual(0);
+    }
+  });
+}

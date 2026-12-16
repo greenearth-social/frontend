@@ -1,6 +1,5 @@
 import { LitElement, css, html } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import { ALGORITHMS } from "../constants/algorithms";
 import type { AlgorithmId } from "../constants/algorithms";
 import "../components/feedback-form";
 
@@ -62,7 +61,15 @@ export class FeedbackPage extends LitElement {
       height: 22px;
     }
     .content {
-      padding: 1.5rem;
+      padding: 1rem 1.125rem;
+    }
+    @media (min-width: 768px) {
+      .content {
+        box-sizing: border-box;
+        max-width: calc(460px + 3rem);
+        margin: 0 auto;
+        padding: 1.5rem;
+      }
     }
     @media (max-width: 1023px) {
       .hamburger-btn {
@@ -97,14 +104,13 @@ export class FeedbackPage extends LitElement {
               <line x1="3" y1="18" x2="21" y2="18" />
             </svg>
           </button>
-          <h1>Feedback</h1>
+          <h1>Tell us</h1>
         </div>
       </div>
       <div class="content">
         <feedback-form
           surface="general"
           .selectedFeed=${this.selectedAlgorithm}
-          .prompt=${`We'd love to know what you think of ${ALGORITHMS[this.selectedAlgorithm].label}`}
         ></feedback-form>
       </div>
     `;
