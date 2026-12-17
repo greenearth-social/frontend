@@ -81,6 +81,7 @@ describe("AuthStore account changes", () => {
         unavailableReasonFor: vi.fn().mockReturnValue(null),
         submit: vi.fn(),
       },
+      feedbackRecordService: { save: vi.fn() },
     });
     const reset = vi.spyOn(root.feedStore, "reset");
     const accountA = { uid: "did:plc:a", email: null, displayName: "Alice" };
@@ -124,6 +125,7 @@ describe("AuthStore account changes", () => {
         unavailableReasonFor: vi.fn().mockReturnValue(null),
         submit: vi.fn(),
       },
+      feedbackRecordService: { save: vi.fn() },
     });
 
     expect(root.authStore.isInitialized).toBe(false);

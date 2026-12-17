@@ -16,20 +16,6 @@ const submission: FeedbackSubmission = {
   feedName: "your-feed",
   feedLabel: "GreenEarth",
   apiReleaseSha: "api-sha",
-  preferences: {
-    sourceWeights: {
-      following: 0.3,
-      networkLikes: 0.2,
-      authorsTopics: 0.25,
-      popular: 0.25,
-      llm: 0,
-    },
-    freshness: 5,
-    politics: 1,
-    purpose: 0.5,
-    authorPenalty: 0.7,
-    topicPenalty: 0.7,
-  },
   snapshot: {
     requestId: "request-1",
     feedName: "your-feed",
@@ -79,14 +65,6 @@ describe("feedback event payload", () => {
         app_route: "/settings",
         api_release_sha: "api-sha",
         snapshot_context_available: true,
-        source_following_weight: 0.3,
-        source_network_likes_weight: 0.2,
-        source_authors_topics_weight: 0.25,
-        source_popular_weight: 0.25,
-        source_llm_weight: 0,
-        freshness: 5,
-        politics: 1,
-        purpose: 0.5,
         feed_snapshot_id: "request-1",
         feed_generated_at: "2026-07-27T18:42:10Z",
         feed_stored_item_count: 30,
@@ -96,6 +74,60 @@ describe("feedback event payload", () => {
       },
     });
     expect(JSON.stringify(payload)).not.toContain("at://");
+  });
+
+  // #173: the sender's settings go to the Firestore record only.
+  it.each([
+    "source_following_weight",
+    "source_network_likes_weight",
+    "source_authors_topics_weight",
+    "source_popular_weight",
+    "source_llm_weight",
+    "freshness",
+    "politics",
+    "purpose",
+  ])("does not send the %s setting", (property) => {
+    const payload = buildFeedbackEvent(submission, {
+      surveyId: "survey-1",
+      questionId: "question-1",
+    });
+
+    expect(payload.properties).not.toHaveProperty(property);
+  });
+
+  it("keeps the feed snapshot and the note while sending no settings", () => {
+    const payload = buildFeedbackEvent(submission, {
+      surveyId: "survey-1",
+      questionId: "question-1",
+    });
+
+    expect(payload.properties).toMatchObject({
+      "$survey_response_question-1": "Let me tune topic diversity.",
+      feed_snapshot_id: "request-1",
+      feed_stored_item_count: 30,
+      feed_displayed_item_count: 26,
+      feed_publicly_filtered_count: 2,
+      feed_unavailable_count: 2,
+    });
+    expect(
+      Object.keys(payload.properties).filter((key) =>
+        /weight|freshness|politics|purpose|penalty|preset|settings/.test(key),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["general", "general"],
+    ["controls", "controls"],
+    ["howItWorks", "how_it_works"],
+  ] as const)("writes the %s surface as the Firestore record does (%s)", (surface, value) => {
+    const payload = buildFeedbackEvent(
+      { ...submission, surface },
+      { surveyId: "survey-1", questionId: "question-1" },
+    );
+
+    expect(payload.properties.feedback_surface).toBe(value);
+    expect(payload.properties.feedback_context_key).toBe(`${value}:your-feed`);
   });
 
   it("drops snapshot metadata when it belongs to a different selected feed", () => {
@@ -174,6 +206,11 @@ describe("confirmed feedback delivery", () => {
         api_release_sha: "api-sha",
       }) as unknown,
     });
+    const sentProperties = (JSON.parse(options.body as string) as { properties: object })
+      .properties;
+    for (const setting of ["source_following_weight", "freshness", "politics", "purpose"]) {
+      expect(sentProperties).not.toHaveProperty(setting);
+    }
   });
 
   it("does not report success while the delivery receipt is pending", async () => {

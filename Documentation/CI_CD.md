@@ -39,7 +39,7 @@ Git push to main
 | `public/config.json` | Default (dev) runtime config. Swapped per environment during deploy |
 | `functions/.env` | Function env vars. Generated during deploy from GitHub Variables |
 | `firebase.json` / `firebase.stage.json` | Hosting rewrites, named Firestore databases, emulator ports, function source directory |
-| `firestore.rules` | Path-based read-only security rules |
+| `firestore.rules` | Security rules: path-based `users` reads and a create-only `feedback` collection (read, update and delete refused) |
 | `firestore.indexes.json` | Canonical composite indexes for both named databases |
 | `scripts/deploy-firestore.sh` | Deploys rules, indexes, and TTL policies for one environment |
 

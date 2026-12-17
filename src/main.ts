@@ -29,7 +29,7 @@ async function init() {
   let services: ServiceProvider;
 
   if (useMock) {
-    const { MockAuthService, MockFeedApiService } =
+    const { MockAuthService, MockFeedApiService, MockFeedbackRecordService } =
       await import("./services/mock");
 
     services = {
@@ -37,10 +37,11 @@ async function init() {
       feedApiService: new MockFeedApiService(),
       analyticsService,
       feedbackService,
+      feedbackRecordService: new MockFeedbackRecordService(),
     };
   } else {
     const useEmulators = import.meta.env.VITE_USE_FIREBASE_EMULATORS === "true";
-    const { initFirestore } = await import("./services/firebase/firebase-init");
+    const { initFirestore, getDb } = await import("./services/firebase/firebase-init");
     if (!useEmulators && runtimeConfig.firestoreDatabase) {
       initFirestore(runtimeConfig.firestoreDatabase);
     }
@@ -50,6 +51,9 @@ async function init() {
     );
     const { FeedApiService } = await import(
       "./services/api/feed-api-service"
+    );
+    const { FirestoreFeedbackRecordService } = await import(
+      "./services/firebase/firestore-feedback-record-service"
     );
 
     const apiBaseUrl: string = (import.meta.env.VITE_API_BASE_URL as string) || "";
@@ -61,6 +65,9 @@ async function init() {
       feedApiService: new FeedApiService(apiBaseUrl, () => authService.getIdToken()),
       analyticsService,
       feedbackService,
+      // Emulator locally, otherwise the runtime config's database. Null
+      // (no database configured) makes each save fail with a clear error.
+      feedbackRecordService: new FirestoreFeedbackRecordService(getDb),
     };
   }
 

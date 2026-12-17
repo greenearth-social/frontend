@@ -502,9 +502,11 @@ describe("AppShell authentication UI", () => {
       expect(logo?.getAttribute("src")).toBe("/assets/mysky-large.png");
       expect(logo?.getAttribute("width")).toBe("764");
       expect(logo?.getAttribute("height")).toBe("764");
-      expect(feedPage?.shadowRoot?.querySelector("style")?.textContent).toContain(
-        "width: min(52vw, 190px)",
+      expect(logo?.getAttribute("alt")).toBe("MySky");
+      expect(feedPage?.shadowRoot?.querySelector("h1")?.textContent).toBe(
+        "Sign in to tune your feed",
       );
+      expect(feedPage?.shadowRoot?.querySelector("style")?.textContent).toContain("width: 56px");
     },
   );
 
@@ -540,7 +542,18 @@ describe("AppShell authentication UI", () => {
     await page?.updateComplete;
     const form = page?.shadowRoot?.querySelector("feedback-form");
 
-    expect(form?.prompt).toBe("We'd love to know what you think of MySky");
+    await form?.updateComplete;
+
+    expect(page?.shadowRoot?.querySelector("h1")?.textContent).toBe("Tell us");
+    expect(form?.shadowRoot?.querySelector("label")?.textContent).toBe(
+      "Something off in your feed, or a control you wish existed? The team reads every note.",
+    );
+    expect(form?.shadowRoot?.querySelector("textarea")?.placeholder).toBe("Write anything…");
+    expect(form?.shadowRoot?.textContent).toContain("Your current settings are included.");
+    expect(form?.shadowRoot?.querySelector('button[type="submit"]')?.textContent.trim()).toBe(
+      "Send",
+    );
+    expect(form?.shadowRoot?.querySelector('input[type="checkbox"]')).toBeNull();
     expect(form?.selectedFeed).toBe("your-feed");
   });
 

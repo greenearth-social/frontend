@@ -3,6 +3,7 @@ import type {
   RuntimeConfig,
   SurveyRuntimeConfig,
 } from "../../config/runtime-config";
+import { FEEDBACK_RECORD_SURFACES } from "./feedback-record";
 import type {
   FeedbackEventPayload,
   FeedbackSubmission,
@@ -25,12 +26,6 @@ const PREVIEW_SURVEYS: Record<FeedbackSurface, SurveyRuntimeConfig> = {
   },
 };
 
-const SURFACE_EVENT_VALUES: Record<FeedbackSurface, string> = {
-  general: "general",
-  controls: "controls",
-  howItWorks: "how_it_works",
-};
-
 const DELIVERY_TIMEOUT_MS = 10_000;
 const DELIVERY_ERROR =
   "We couldn't confirm your feedback was received. Check your connection or browser's tracking protection, then try again.";
@@ -46,7 +41,8 @@ export function buildFeedbackEvent(
   submission: FeedbackSubmission,
   survey: SurveyRuntimeConfig,
 ): FeedbackEventPayload {
-  const surface = SURFACE_EVENT_VALUES[submission.surface];
+  // The same value as the Firestore record's `surface`, so the two can be matched.
+  const surface = FEEDBACK_RECORD_SURFACES[submission.surface];
   const snapshot =
     submission.snapshot?.feedName === submission.feedName ? submission.snapshot : null;
   const properties: FeedbackEventPayload["properties"] = {
@@ -62,14 +58,7 @@ export function buildFeedbackEvent(
     app_route: submission.appRoute,
     api_release_sha: submission.apiReleaseSha,
     snapshot_context_available: snapshot !== null,
-    source_following_weight: submission.preferences.sourceWeights.following,
-    source_network_likes_weight: submission.preferences.sourceWeights.networkLikes,
-    source_authors_topics_weight: submission.preferences.sourceWeights.authorsTopics,
-    source_popular_weight: submission.preferences.sourceWeights.popular,
-    source_llm_weight: submission.preferences.sourceWeights.llm,
-    freshness: submission.preferences.freshness,
-    politics: submission.preferences.politics,
-    purpose: submission.preferences.purpose,
+    // The sender's settings are not sent: the Firestore record holds them.
   };
 
   if (snapshot) {

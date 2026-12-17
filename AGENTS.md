@@ -237,7 +237,10 @@ Frontend `app-shell` handles `#/auth/finish` by calling `signInWithCustomToken` 
 
 ## Firestore security rules
 
-Located at `firestore.rules`. Path-based only — no `resource.data` inspection.
+Located at `firestore.rules`. The `users` read rules are path-based. The only client
+write allowed is a create in `feedback/{submissionId}`, whose rule checks the
+signed-in sender, the id and the fields in `request.resource.data`. Read, update
+and delete on `feedback` are refused.
 This repository is the sole owner of Firebase rules, indexes, TTL policies,
 emulator configuration, Functions, Hosting, and their deployment.
 
