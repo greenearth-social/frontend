@@ -3,11 +3,14 @@ import {
   getAuth,
   connectAuthEmulator,
 } from "firebase/auth";
+// Firestore Lite: plain request-and-reply writes with no offline queue or
+// local cache, so a write that fails reports it instead of being retried
+// silently later. Nothing here listens for changes (no onSnapshot).
 import {
   getFirestore,
   connectFirestoreEmulator,
   type Firestore,
-} from "firebase/firestore";
+} from "firebase/firestore/lite";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY as string,

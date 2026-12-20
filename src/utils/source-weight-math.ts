@@ -10,6 +10,7 @@ export const SOURCE_WEIGHT_BOUNDS: Record<SourceWeightKey, { min: number; max: n
   networkLikes: { min: 0, max: 1 },
   authorsTopics: { min: 0, max: 1 },
   popular: { min: 0, max: 1 },
+  llm: { min: 0, max: 1 },
 };
 
 const FRIENDS_PRESET: SourceWeights = {
@@ -17,24 +18,25 @@ const FRIENDS_PRESET: SourceWeights = {
   networkLikes: 0,
   authorsTopics: 0,
   popular: 0,
+  llm: 0,
 };
 const EVERYONE_PRESET: SourceWeights = {
   following: 0,
   networkLikes: 0.1,
   authorsTopics: 0.45,
   popular: 0.45,
+  llm: 0,
 };
 
 export const SOURCE_RANK_PRESETS: readonly SourceWeights[] = [
   FRIENDS_PRESET,
-  { following: 0.7, networkLikes: 0.1, authorsTopics: 0.1, popular: 0.1 },
-  { following: 0.5, networkLikes: 0.2, authorsTopics: 0.15, popular: 0.15 },
-  { following: 0.3, networkLikes: 0.2, authorsTopics: 0.25, popular: 0.25 },
+  { following: 0.7, networkLikes: 0.1, authorsTopics: 0.1, popular: 0.1, llm: 0 },
+  { following: 0.5, networkLikes: 0.2, authorsTopics: 0.15, popular: 0.15, llm: 0 },
+  { following: 0.3, networkLikes: 0.2, authorsTopics: 0.25, popular: 0.25, llm: 0 },
   EVERYONE_PRESET,
 ];
 
 const SOURCE_KEYS = Object.keys(SOURCE_WEIGHT_BOUNDS) as SourceWeightKey[];
-const SOURCE_RANK_LABELS = ["Friends", "Closer", "Middle", "Balanced", "All"];
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -195,15 +197,23 @@ export function sourceRankPosition(weights: SourceWeights): number {
   return SOURCE_RANK_MAX;
 }
 
-export function sourceRankValueText(value: number): string {
-  const clamped = clamp(value, SOURCE_RANK_MIN, SOURCE_RANK_MAX);
-  const rounded = Math.round(clamped);
-  if (Math.abs(clamped - rounded) < 0.005) {
-    return SOURCE_RANK_LABELS[rounded] ?? "Source mix";
-  }
-  const lower = Math.floor(clamped);
-  const upper = Math.ceil(clamped);
-  return `Between ${SOURCE_RANK_LABELS[lower] ?? "Friends"} and ${SOURCE_RANK_LABELS[upper] ?? "All"}`;
+// Where the Source dial sits. Prompt has its own slider, so the dial reads the
+// other four sources as if they shared the whole feed.
+export function sourceDialPosition(weights: SourceWeights): number {
+  const others = SOURCE_KEYS.filter((key) => key !== "llm");
+  const total = others.reduce((sum, key) => sum + weights[key], 0);
+  if (total <= 0) return SOURCE_RANK_MIN;
+  return sourceRankPosition({
+    ...Object.fromEntries(others.map((key) => [key, weights[key] / total])),
+    llm: 0,
+  } as unknown as SourceWeights);
+}
+
+// The mix for a dial position. A Prompt share stays as it is and the preset
+// is fitted into what is left.
+export function sourceWeightsForDial(current: SourceWeights, position: number): SourceWeights {
+  const preset = sourceWeightsAtRank(Math.round(position));
+  return current.llm > 0 ? applySourceLocks(current, preset, ["llm"]) : preset;
 }
 
 export function sourceWeightsAtRank(requestedRank: number): SourceWeights {

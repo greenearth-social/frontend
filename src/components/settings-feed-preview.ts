@@ -2,46 +2,34 @@ import { LitElement, css, html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import type { FeedItemView, FilteringCounts } from "../models/feed-debug-snapshot";
-import { countedMediaLabels } from "../utils/media-labels";
+import { previewMovement, type PostMovement } from "../models/preview-movement";
+import { compactRelativeTime } from "../utils/relative-time";
 import { generatorPresentation } from "./generator-presentation";
+import { postMediaStyles, renderPostAvatar, renderPostGallery } from "./post-media";
 import "@awesome.me/webawesome/dist/components/icon/icon.js";
 
-export type RankMovement =
-  | { kind: "new"; delta: null; icon: "seedling"; label: "New post" }
-  | {
-      kind: "up" | "down" | "unchanged";
-      delta: number;
-      icon: "arrow-up" | "arrow-down" | "minus";
-      label: string;
-    };
+export interface MovementChip {
+  kind: "up" | "down" | "new";
+  icon: "arrow-up" | "arrow-down" | "seedling";
+  text: string;
+  label: string;
+}
 
-export function rankMovement(
-  atUri: string,
-  before: FeedItemView[],
-  after: FeedItemView[],
-): RankMovement {
-  const oldIndex = before.findIndex((item) => item.atUri === atUri);
-  if (oldIndex < 0) return { kind: "new", delta: null, icon: "seedling", label: "New post" };
-  const newIndex = after.findIndex((item) => item.atUri === atUri);
-  const delta = oldIndex - newIndex;
-  if (delta === 0) {
-    return { kind: "unchanged", delta, icon: "minus", label: "Rank unchanged" };
+/** The chip for a post's movement, or null when the post did not move. */
+export function movementChip(movement: PostMovement | undefined): MovementChip | null {
+  if (!movement || movement.kind === "none") return null;
+  if (movement.kind === "new") {
+    return { kind: "new", icon: "seedling", text: "New", label: "New post" };
   }
-  if (delta > 0) {
-    return {
-      kind: "up",
-      delta,
-      icon: "arrow-up",
-      label: `Moved up ${String(delta)} ${delta === 1 ? "position" : "positions"}`,
-    };
-  }
-  const absoluteDelta = Math.abs(delta);
-  return {
-    kind: "down",
-    delta,
-    icon: "arrow-down",
-    label: `Moved down ${String(absoluteDelta)} ${absoluteDelta === 1 ? "position" : "positions"}`,
-  };
+  const places = `${String(movement.delta)} ${movement.delta === 1 ? "position" : "positions"}`;
+  return movement.kind === "up"
+    ? { kind: "up", icon: "arrow-up", text: String(movement.delta), label: `Moved up ${places}` }
+    : {
+        kind: "down",
+        icon: "arrow-down",
+        text: String(movement.delta),
+        label: `Moved down ${places}`,
+      };
 }
 
 function delay(milliseconds: number): Promise<void> {
@@ -56,7 +44,6 @@ export const PREVIEW_ANIMATION_TIMINGS = {
   move: 1550,
   fadeIn: 450,
   fadeInStagger: 225,
-  reducedMotion: 160,
 } as const;
 
 export function deletionCascadeDelay(index: number, count: number): number {
@@ -110,28 +97,52 @@ function blueskyPostUrl(item: FeedItemView): string | null {
   return `https://bsky.app/profile/${match[1]}/post/${encodeURIComponent(match[2])}`;
 }
 
+const COUNT_FORMAT = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
+function linkSite(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+function renderCount(icon: string, count: number, singular: string, plural: string) {
+  const label = `${String(count)} ${count === 1 ? singular : plural}`;
+  return html`<span class="count ${plural}" aria-label=${label} title=${label}>
+    <wa-icon library="app" name=${icon}></wa-icon>${COUNT_FORMAT.format(count)}
+  </span>`;
+}
+
 @customElement("settings-feed-preview")
 export class SettingsFeedPreview extends LitElement {
   @property({ attribute: false }) items: FeedItemView[] = [];
   @property({ type: Boolean }) loading = false;
   @property({ type: String }) error = "";
   @property({ attribute: false }) filteringCounts: FilteringCounts | null = null;
+  /** The feed as it was when the page opened; movement chips compare with it. */
+  @property({ attribute: false }) baselineItems: FeedItemView[] = [];
   @state() private renderedItems: FeedItemView[] = [];
-  @state() private comparisonItems: FeedItemView[] = [];
   @state() private currentPage = 1;
   @state() private phase: "idle" | "fade-out" | "move" | "fade-in" = "idle";
   @state() private removedUris = new Set<string>();
   @state() private newUris = new Set<string>();
+  @state() private failedImageUrls = new Set<string>();
   private isAnimating = false;
   private animationOperation = 0;
   private activeAnimations = new Set<Animation>();
   private currentSlate: FeedItemView[] = [];
 
   static styles = css`
+    ${postMediaStyles}
+
     :host {
       display: block;
       min-height: 100%;
-      color: var(--text-primary, #e7e9ea);
+      color: var(--color-text-default);
     }
 
     .status {
@@ -139,7 +150,7 @@ export class SettingsFeedPreview extends LitElement {
       min-height: 15rem;
       place-items: center;
       padding: 2rem;
-      color: var(--text-secondary, #71767b);
+      color: var(--color-bluesky-text-secondary);
       text-align: center;
     }
 
@@ -155,7 +166,7 @@ export class SettingsFeedPreview extends LitElement {
       justify-content: center;
       gap: 0.75rem;
       padding: 0.25rem 0.75rem 1rem;
-      color: var(--text-secondary, #8b98a5);
+      color: var(--color-bluesky-text-secondary);
       font-size: 0.75rem;
       font-variant-numeric: tabular-nums;
     }
@@ -166,18 +177,22 @@ export class SettingsFeedPreview extends LitElement {
       min-height: 2.75rem;
       place-items: center;
       padding: 0;
-      border: 1px solid var(--bluesky-border, #2f3336);
+      border: 1px solid var(--color-bluesky-pill-border);
       border-radius: 999px;
-      background: color-mix(in srgb, var(--surface, #16181c) 88%, transparent);
-      color: var(--text-primary, #e7e9ea);
+      background: var(--color-bluesky-pill);
+      color: var(--color-bluesky-text);
+      font-family: inherit;
       cursor: pointer;
     }
 
     .page-button:hover:not(:disabled),
     .page-button:focus-visible {
-      border-color: var(--bluesky-brand, #1083fe);
-      background: color-mix(in srgb, var(--bluesky-brand, #1083fe) 12%, transparent);
-      outline: none;
+      background: var(--color-background-post-hover);
+    }
+
+    .page-button:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
 
     .page-button:disabled {
@@ -192,31 +207,43 @@ export class SettingsFeedPreview extends LitElement {
     }
 
     .card {
+      position: relative;
       box-sizing: border-box;
       display: block;
       overflow: hidden;
       min-height: 4.375rem;
-      max-height: 8rem;
       padding: 0.75rem;
-      border: 2px solid var(--source-border);
+      border: 1px solid var(--color-bluesky-line);
       border-radius: 0.875rem;
-      background: var(--surface, #16181c);
-      color: inherit;
+      background: transparent;
+      color: var(--color-bluesky-text);
+      font-family: var(--font-bluesky);
       opacity: 1;
       text-decoration: none;
       transition: opacity 450ms ease;
       will-change: transform, opacity;
     }
 
-    a.card {
+    .card.linked {
       cursor: pointer;
     }
 
-    a.card:hover,
-    a.card:focus-visible {
-      background: color-mix(in srgb, var(--surface, #16181c) 92%, white);
-      outline: 2px solid var(--bluesky-brand, #1083fe);
-      outline-offset: 1px;
+    .card.linked:hover,
+    .card.linked:has(.card-link:focus-visible) {
+      background: var(--color-background-post-hover);
+    }
+
+    /* The link covers the whole card, so a click anywhere opens the post. The
+       "Why? ›" button sits above it; a button cannot be nested in a link. */
+    .card-link {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+    }
+
+    .card-link:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: calc(var(--focus-ring-offset) * -1);
     }
 
     .metadata {
@@ -227,14 +254,47 @@ export class SettingsFeedPreview extends LitElement {
       line-height: 1.25rem;
     }
 
+    .avatar-placeholder {
+      background: var(--color-bluesky-pill);
+      color: var(--color-bluesky-text);
+    }
+
+    .identity {
+      display: grid;
+      min-width: 0;
+      flex: 1;
+    }
+
     .author {
       overflow: hidden;
-      flex: 1;
-      color: var(--source-color);
+      color: var(--color-bluesky-text);
       font-size: 0.875rem;
       font-weight: 700;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+
+    .byline {
+      display: flex;
+      min-width: 0;
+      color: var(--color-bluesky-text-secondary);
+      font-size: 0.8125rem;
+    }
+
+    .handle {
+      overflow: hidden;
+      min-width: 0;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .post-time {
+      flex: none;
+      white-space: pre;
+    }
+
+    .post-time::before {
+      content: " · ";
     }
 
     .card.partial {
@@ -242,42 +302,92 @@ export class SettingsFeedPreview extends LitElement {
     }
 
     .card.partial .author {
-      color: var(--text-secondary, #8b98a5);
+      color: var(--color-text-muted);
     }
 
-    .content-row {
-      display: flex;
-      overflow: hidden;
-      min-height: 1.375rem;
-      max-height: 1.375rem;
-      align-items: center;
-      gap: 0.25rem;
-      margin-top: 0.25rem;
-      opacity: 1;
-      transition:
-        min-height 400ms ease,
-        max-height 400ms ease,
-        margin 400ms ease,
-        opacity 300ms ease;
-    }
-
-    .source-pill,
-    .content-pill {
+    .source-pill {
       overflow: hidden;
       min-width: 0;
+      flex: none;
+      align-self: flex-start;
       padding: 0.125rem 0.45rem;
-      border: 1px solid var(--source-border);
+      border: 1px solid var(--color-bluesky-pill-border);
       border-radius: 999px;
-      background: color-mix(in srgb, var(--source-color) 12%, transparent);
-      color: var(--source-color);
+      background: var(--color-bluesky-pill);
+      color: var(--color-bluesky-text);
       font-size: 0.625rem;
-      font-weight: 650;
+      font-weight: 700;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
 
-    .source-pill {
+    .engagement {
+      display: flex;
+      min-height: 1.25rem;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.25rem 1.25rem;
+      margin-top: 0.625rem;
+      color: var(--color-bluesky-text-secondary);
+      font-size: 0.75rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .count {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+
+    .count wa-icon {
+      width: 1rem;
+      height: 1rem;
+      font-size: 1rem;
+    }
+
+    /* Movement chip and "Why? ›" in one pill at the end of the row. */
+    .rank-pill {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      min-width: 0;
       flex: none;
+      align-items: center;
+      margin-left: auto;
+      padding: 0.125rem 0.625rem;
+      border: 1px solid var(--color-bluesky-pill-border);
+      border-radius: 999px;
+      background: var(--color-bluesky-pill);
+    }
+
+    .pill-sep {
+      margin: 0 0.4rem;
+      color: var(--color-text-muted);
+      font-weight: 700;
+    }
+
+    .why-btn {
+      position: relative;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--color-text-link);
+      font: inherit;
+      font-size: 0.75rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    /* A 44px-high tap area without making the pill taller. */
+    .why-btn::after {
+      position: absolute;
+      inset: -0.875rem -0.5rem;
+      content: "";
+    }
+
+    .why-btn:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
 
     .movement {
@@ -285,10 +395,10 @@ export class SettingsFeedPreview extends LitElement {
       flex: none;
       align-items: center;
       gap: 0.125rem;
-      color: var(--text-secondary, #8b98a5);
+      color: var(--color-text-muted);
       font-size: 0.6875rem;
       font-variant-numeric: tabular-nums;
-      font-weight: 650;
+      font-weight: 700;
     }
 
     .movement wa-icon {
@@ -298,36 +408,107 @@ export class SettingsFeedPreview extends LitElement {
     }
 
     .movement.up {
-      color: var(--bluesky-brand, #1083fe);
+      color: var(--color-text-success);
     }
 
     .movement.down {
-      color: var(--bluesky-danger, #f4212e);
+      color: var(--color-text-danger);
     }
 
     .movement.new {
-      color: var(--bluesky-repost, #00ba7c);
+      color: var(--color-text-link);
     }
 
-    .movement.unchanged {
-      color: var(--text-secondary, #8b98a5);
+    .post-body {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.625rem;
+      margin-top: 0.5rem;
     }
 
-    .snippet {
-      display: -webkit-box;
-      overflow: hidden;
-      max-height: 2.5rem;
-      margin-top: 0.45rem;
-      color: var(--text-primary, #e7e9ea);
-      font-size: 0.8125rem;
+    .post-text {
+      margin: 0;
+      color: var(--color-bluesky-text);
+      font-size: 0.875rem;
       line-height: 1.25rem;
-      opacity: 1;
-      transition:
-        max-height 400ms ease,
-        margin 400ms ease,
-        opacity 300ms ease;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 2;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+
+    .media-tile {
+      background: var(--color-bluesky-pill);
+      color: var(--color-bluesky-text-secondary);
+    }
+
+    .video-box,
+    .link-image {
+      position: relative;
+      display: grid;
+      overflow: hidden;
+      width: 100%;
+      place-items: center;
+    }
+
+    .video-box {
+      box-sizing: border-box;
+      aspect-ratio: 16 / 9;
+      border: 1px solid var(--color-bluesky-line);
+      border-radius: 0.5rem;
+      background: var(--color-bluesky-bg);
+    }
+
+    .video-thumbnail,
+    .link-image img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .video-thumbnail {
+      filter: brightness(0.75);
+    }
+
+    .video-label {
+      position: relative;
+      padding: 0.375rem 0.75rem;
+      border-radius: 999px;
+      background: var(--color-bluesky-bg);
+      color: var(--color-bluesky-text);
+      font-size: 0.8125rem;
+      font-weight: 700;
+    }
+
+    .link-card {
+      overflow: hidden;
+      border: 1px solid var(--color-bluesky-line);
+      border-radius: 0.5rem;
+    }
+
+    .link-image {
+      aspect-ratio: 1.91 / 1;
+      background: var(--color-bluesky-pill);
+      color: var(--color-bluesky-text-secondary);
+    }
+
+    .link-details {
+      display: grid;
+      gap: 0.125rem;
+      padding: 0.5rem 0.75rem;
+      overflow-wrap: anywhere;
+    }
+
+    .link-title {
+      color: var(--color-bluesky-text);
+      font-size: 0.8125rem;
+      font-weight: 700;
+      line-height: 1.125rem;
+    }
+
+    .link-site {
+      color: var(--color-bluesky-text-secondary);
+      font-size: 0.75rem;
     }
 
     .fade-out .card.removed {
@@ -354,27 +535,19 @@ export class SettingsFeedPreview extends LitElement {
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .card,
-      .snippet {
-        transition-duration: 80ms;
+      .card {
+        transition: none;
       }
     }
   `;
 
   protected willUpdate(changed: PropertyValues<this>): void {
     if (changed.has("items")) {
-      const interruptedAnimation = this.isAnimating;
-      if (interruptedAnimation) this.cancelActiveAnimation();
+      this.failedImageUrls = new Set();
+      if (this.isAnimating) this.cancelActiveAnimation();
       this.currentSlate = [...this.items];
       this.currentPage = Math.min(this.currentPage, this.totalPagesFor(this.currentSlate));
       this.renderedItems = this.pageItems(this.currentSlate, this.currentPage);
-      if (interruptedAnimation || this.currentSlate.length === 0) {
-        // A feed switch or lifecycle refresh supersedes the old comparison
-        // origin, so the incoming baseline settles to unchanged markers.
-        this.comparisonItems = this.currentSlate;
-      } else if (this.comparisonItems.length === 0) {
-        this.comparisonItems = this.currentSlate;
-      }
     }
   }
 
@@ -395,7 +568,6 @@ export class SettingsFeedPreview extends LitElement {
       this.currentPage = nextPage;
       if (fromItems || supersedesAnimation) {
         this.currentSlate = current;
-        this.comparisonItems = current;
         this.renderedItems = currentVisible;
         this.removedUris = new Set();
         this.newUris = new Set();
@@ -405,21 +577,13 @@ export class SettingsFeedPreview extends LitElement {
       }
       const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (reducedMotion) {
-        const animation = this.animate([{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }], {
-          duration: PREVIEW_ANIMATION_TIMINGS.reducedMotion,
-          easing: "ease-out",
-        });
-        const animationFinished = this.waitForAnimation(animation);
-        this.comparisonItems = current;
+        // No animation at all: the new order appears in one render.
         this.currentSlate = next;
         this.renderedItems = nextVisible;
         await this.updateComplete;
-        if (!this.isCurrentAnimation(animationOperation)) return;
-        await animationFinished;
         return;
       }
 
-      this.comparisonItems = current;
       // Only the visible page participates in the animation. The complete
       // `next` slate is still adopted below so pagination exposes every
       // off-page change as soon as the transition finishes.
@@ -494,9 +658,8 @@ export class SettingsFeedPreview extends LitElement {
       if (this.isCurrentAnimation(animationOperation)) {
         // Re-assert the final page before marking the animation idle so a
         // delayed Lit update can never leave a card paired with the wrong
-        // comparison badge.
+        // movement chip.
         this.currentSlate = next;
-        this.comparisonItems = current;
         this.currentPage = nextPage;
         this.renderedItems = nextVisible;
         this.removedUris = new Set();
@@ -511,7 +674,6 @@ export class SettingsFeedPreview extends LitElement {
     if (this.isAnimating) this.cancelActiveAnimation();
     const settled = [...items];
     this.currentSlate = settled;
-    this.comparisonItems = settled;
     this.currentPage = 1;
     this.renderedItems = settled.slice(0, PREVIEW_PAGE_SIZE);
     this.removedUris = new Set();
@@ -562,12 +724,18 @@ export class SettingsFeedPreview extends LitElement {
     }
     const totalPages = this.totalPagesFor(this.currentSlate);
     const paginationDisabled = this.loading || this.phase !== "idle";
+    // Chips compare with the opening feed and show only once a run has
+    // finished. Without a baseline there is nothing to compare with.
+    const movements =
+      this.phase === "idle" && this.baselineItems.length > 0
+        ? previewMovement(this.baselineItems, this.currentSlate).byUri
+        : null;
     return html`
-      <div class="feed ${this.phase}" aria-live="polite">
+      <div class="feed ${this.phase}">
         ${repeat(
           this.renderedItems,
           (item) => item.atUri,
-          (item) => this.renderCard(item),
+          (item) => this.renderCard(item, movements),
         )}
       </div>
       ${
@@ -619,14 +787,129 @@ export class SettingsFeedPreview extends LitElement {
     this.renderedItems = this.pageItems(this.currentSlate, nextPage);
   }
 
-  private renderCard(item: FeedItemView) {
+  private markImageFailed(url: string): void {
+    this.failedImageUrls = new Set([...this.failedImageUrls, url]);
+  }
+
+  private renderVideo(thumbnailUrl: string | null) {
+    return html`<div class="video-box">
+      ${
+        thumbnailUrl && !this.failedImageUrls.has(thumbnailUrl)
+          ? html`<img
+              class="video-thumbnail"
+              src=${thumbnailUrl}
+              alt=""
+              width="640"
+              height="360"
+              loading="lazy"
+              decoding="async"
+              @error=${() => {
+                this.markImageFailed(thumbnailUrl);
+              }}
+            />`
+          : nothing
+      }
+      <span class="video-label">Watch on Bluesky</span>
+    </div>`;
+  }
+
+  private renderLinkCard(linkCard: NonNullable<FeedItemView["linkCard"]>) {
+    const { imageUrl, title, url } = linkCard;
+    const site = linkSite(url);
+    return html`<div class="link-card">
+      ${
+        imageUrl
+          ? html`<div class="link-image">
+              ${
+                this.failedImageUrls.has(imageUrl)
+                  ? html`<span
+                      class="image-unavailable"
+                      role="img"
+                      aria-label="Link preview image unavailable"
+                      >Image unavailable</span
+                    >`
+                  : html`<img
+                      src=${imageUrl}
+                      alt=""
+                      width="600"
+                      height="314"
+                      loading="lazy"
+                      decoding="async"
+                      @error=${() => {
+                        this.markImageFailed(imageUrl);
+                      }}
+                    />`
+              }
+            </div>`
+          : nothing
+      }
+      <div class="link-details">
+        <span class="link-title">${title || site}</span>
+        ${title ? html`<span class="link-site">${site}</span>` : nothing}
+      </div>
+    </div>`;
+  }
+
+  private renderPostBody(item: FeedItemView, displayName: string, postUrl: string | null) {
+    if (item.isPartial) {
+      // .post-text keeps whitespace, so nothing may surround the text in the template.
+      const fallback = postUrl
+        ? "Ranked by MySky. Open this post in Bluesky."
+        : "Ranked by MySky. Full post details are temporarily unavailable.";
+      return html`<div class="post-body">
+        <p class="post-text">${fallback}</p>
+      </div>`;
+    }
+
+    // A link card's only image is its thumbnail, so it is not repeated as a gallery.
+    const imageUrls = item.linkCard ? [] : item.imageUrls;
+    const hasVideo = Boolean(item.videoUrl || item.videoThumbnailUrl);
+    const hasMedia = imageUrls.length > 0 || hasVideo || item.linkCard !== null;
+    const text = item.content.trim()
+      ? item.content
+      : hasMedia
+        ? ""
+        : item.mediaLabels.join(", ") || "Post";
+
+    return html`<div class="post-body">
+      ${text ? html`<p class="post-text">${text}</p>` : nothing}
+      ${renderPostGallery({
+        imageUrls,
+        displayName,
+        failedUrls: this.failedImageUrls,
+        tileHref: null,
+        onImageError: (url) => {
+          this.markImageFailed(url);
+        },
+      })}
+      ${hasVideo ? this.renderVideo(item.videoThumbnailUrl) : nothing}
+      ${item.linkCard ? this.renderLinkCard(item.linkCard) : nothing}
+    </div>`;
+  }
+
+  /**
+   * Puts focus on a post's "Why? ›" without scrolling: the post with `uri`, or
+   * the first post when `uri` is null or not on this page.
+   */
+  focusWhyButton(uri: string | null): void {
+    const cards = [...this.renderRoot.querySelectorAll<HTMLElement>(".feed > [data-uri]")];
+    const card = (uri === null ? null : cards.find((c) => c.dataset["uri"] === uri)) ?? cards[0];
+    card?.querySelector<HTMLButtonElement>(".why-btn")?.focus({ preventScroll: true });
+  }
+
+  private openWhy(uri: string): void {
+    this.dispatchEvent(
+      new CustomEvent("open-why", { detail: { uri }, bubbles: true, composed: true }),
+    );
+  }
+
+  private renderCard(item: FeedItemView, movements: Map<string, PostMovement> | null) {
     const source = generatorPresentation(item.generators[0]?.name);
-    const contentLabels = countedMediaLabels(item);
+    const displayName = item.displayName || item.author;
+    const handle = item.author.startsWith("@") ? item.author : `@${item.author}`;
+    const postAge = compactRelativeTime(item.createdAt);
     const postUrl = blueskyPostUrl(item);
-    const movement = rankMovement(item.atUri, this.comparisonItems, this.currentSlate);
-    const delta = movement.delta === null ? "" : String(Math.abs(movement.delta));
-    const movementText =
-      movement.kind === "new" ? "New" : movement.kind === "unchanged" ? "" : delta;
+    const chip = movementChip(movements?.get(item.atUri));
     const removedItems = this.renderedItems.filter((candidate) =>
       this.removedUris.has(candidate.atUri),
     );
@@ -637,51 +920,80 @@ export class SettingsFeedPreview extends LitElement {
     const revealDelay = revealCascadeDelay(revealIndex, newItems.length);
     const content = html`
       <div class="metadata">
-        <span class="author"
-          >${item.isPartial ? "Post details unavailable" : item.displayName || item.author}</span
-        >
+        ${item.isPartial ? nothing : renderPostAvatar(item.avatarUrl, displayName.replace(/^@/, ""))}
+        <div class="identity">
+          <span class="author">${item.isPartial ? "Post details unavailable" : displayName}</span>
+          ${
+            item.isPartial
+              ? nothing
+              : html`<span class="byline">
+                  <span class="handle">${handle}</span>
+                  ${
+                    postAge
+                      ? html`<time class="post-time" datetime=${item.createdAt}>${postAge}</time>`
+                      : nothing
+                  }
+                </span>`
+          }
+        </div>
         <span class="source-pill candidate-pill">${source.label}</span>
-        <span
-          class="movement ${movement.kind}"
-          aria-label=${movement.label}
-          title=${movement.label}
-        >
-          <wa-icon library="app" name=${movement.icon}></wa-icon>${movementText || nothing}
-        </span>
       </div>
-      <div class="snippet">
+      ${this.renderPostBody(item, displayName, postUrl)}
+      <div class="engagement">
         ${
           item.isPartial
-            ? postUrl
-              ? "Ranked by MySky. Open this post in Bluesky."
-              : "Ranked by MySky. Full post details are temporarily unavailable."
-            : item.content || item.mediaLabels.join(", ") || "Post"
+            ? nothing
+            : [
+                renderCount("chat", item.replyCount, "reply", "replies"),
+                renderCount("repost", item.repostCount, "repost", "reposts"),
+                renderCount("heart", item.likeCount, "like", "likes"),
+              ]
         }
+        <span class="rank-pill">
+          ${
+            chip
+              ? html`<span
+                    class="movement ${chip.kind}"
+                    aria-label=${chip.label}
+                    title=${chip.label}
+                  >
+                    <wa-icon library="app" name=${chip.icon}></wa-icon>${chip.text}
+                  </span>
+                  <span class="pill-sep" aria-hidden="true">·</span>`
+              : nothing
+          }
+          <button
+            class="why-btn"
+            type="button"
+            aria-label="Why? See why the post by ${displayName} is in your feed"
+            @click=${() => {
+              this.openWhy(item.atUri);
+            }}
+          >
+            Why? <span aria-hidden="true">›</span>
+          </button>
+        </span>
       </div>
+    `;
+    const className = `card ${postUrl ? "linked" : ""} ${item.isPartial ? "partial" : ""} ${this.removedUris.has(item.atUri) ? "removed" : ""} ${this.newUris.has(item.atUri) ? "new" : ""}`;
+    const style = `--removal-delay:${String(removalDelay)}ms;--reveal-delay:${String(revealDelay)}ms`;
+    // The link is a sibling of the content (not its parent) so the "Why? ›"
+    // button is not nested inside a link. It comes last so it paints over any
+    // positioned media; the pill has a z-index and stays above it.
+    return html`<article class=${className} data-uri=${item.atUri} style=${style}>
+      ${content}
       ${
-        contentLabels.length > 0
-          ? html`<div class="content-row">
-              ${contentLabels.map((label) => html`<span class="content-pill">${label}</span>`)}
-            </div>`
+        postUrl
+          ? html`<a
+              class="card-link"
+              href=${postUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Open post by ${displayName} in Bluesky"
+            ></a>`
           : nothing
       }
-    `;
-    const className = `card ${item.isPartial ? "partial" : ""} ${this.removedUris.has(item.atUri) ? "removed" : ""} ${this.newUris.has(item.atUri) ? "new" : ""}`;
-    const style = `--source-border:${source.border};--source-color:${source.color};--removal-delay:${String(removalDelay)}ms;--reveal-delay:${String(revealDelay)}ms`;
-    return postUrl
-      ? html`<a
-          class=${className}
-          data-uri=${item.atUri}
-          style=${style}
-          href=${postUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Open post by ${item.displayName || item.author} in Bluesky"
-          >${content}</a
-        >`
-      : html`<article class=${className} data-uri=${item.atUri} style=${style}>
-          ${content}
-        </article>`;
+    </article>`;
   }
 }
 

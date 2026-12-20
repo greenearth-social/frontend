@@ -40,6 +40,7 @@ firebase --config "$FIREBASE_CONFIG" deploy \
 
 readonly TTL_COLLECTIONS=(
   feed_cache
+  feed_cache_meta
   seen_posts
   discarded_posts
   feed_debug

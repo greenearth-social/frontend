@@ -2,10 +2,16 @@ import type {
   AcceptedFeedPreview,
   FeedPreferences,
   FeedPreferencesByFeed,
+  FeedPreset,
+  FeedPresetsByFeed,
   FeedPreviewSession,
   IFeedApiService,
+  LlmPrompt,
+  LlmPromptStatus,
+  PresetKey,
+  SavedFeedPreferences,
 } from "../types";
-import { FeedApiError } from "../types";
+import { FeedApiError, isPresetKey } from "../types";
 import { canonicalAlgorithmId, isAlgorithmId, type AlgorithmId } from "../../constants/algorithms";
 import type {
   ApiFeedItem,
@@ -19,14 +25,32 @@ interface ApiPreferences {
     network_likes?: number;
     authors_topics: number;
     popular: number;
+    llm?: number;
   };
   freshness?: number;
   politics?: number;
   purpose?: number;
+  author_penalty?: number;
+  topic_penalty?: number;
+}
+
+// Saved preferences as GET, PATCH and the prompt removal return them.
+interface ApiSavedPreferences extends ApiPreferences {
+  preset?: string | null;
+}
+
+interface ApiPresetsResponse {
+  feeds: Record<string, Array<{ key: string; preferences: ApiPreferences }>>;
+}
+
+interface ApiLlmPrompt {
+  prompt_key: string;
+  prompt: string;
+  created_at: string;
 }
 
 interface ApiPreferencesResponse {
-  feeds: Record<string, ApiPreferences>;
+  feeds: Record<string, ApiSavedPreferences>;
 }
 
 interface ApiFeedSummary {
@@ -34,7 +58,6 @@ interface ApiFeedSummary {
   generated_at: string;
   feed_name: string;
   api_release_sha?: string | null;
-  applied_social_radius?: number | null;
   generator_diagnostics?: Array<{
     name: string;
     weight: number;
@@ -77,10 +100,16 @@ interface ApiFeedItemResponse {
     score: number;
     author_penalty: number;
     content_penalty: number;
+    author_penalty_setting?: number;
+    topic_penalty_setting?: number;
+    relevance_weight?: number;
+    author_penalty_weight?: number;
+    topic_penalty_weight?: number;
   } | null;
   media: {
     image_urls: string[];
     video_url: string | null;
+    video_thumbnail_url?: string | null;
     link_card_url: string | null;
     link_card_title: string | null;
     link_card_description: string | null;
@@ -103,6 +132,8 @@ interface ApiFeedDetailResponse {
   stored_item_count?: number;
   displayed_item_count?: number;
   publicly_filtered_count?: number;
+  blocked_item_count?: number;
+  block_check_unavailable_count?: number;
   unavailable_count?: number;
   partial_item_count?: number;
   generator_diagnostics?: ApiFeedSummary["generator_diagnostics"];
@@ -129,11 +160,22 @@ function mapPreferences(prefs: ApiPreferences): FeedPreferences {
       networkLikes: prefs.source_weights.network_likes ?? 0,
       authorsTopics: prefs.source_weights.authors_topics,
       popular: prefs.source_weights.popular,
+      llm: prefs.source_weights.llm ?? 0,
     };
   }
   if (prefs.freshness !== undefined) mapped.freshness = prefs.freshness;
   if (prefs.politics !== undefined) mapped.politics = prefs.politics;
   if (prefs.purpose !== undefined) mapped.purpose = prefs.purpose;
+  if (prefs.author_penalty !== undefined) mapped.authorPenalty = prefs.author_penalty;
+  if (prefs.topic_penalty !== undefined) mapped.topicPenalty = prefs.topic_penalty;
+  return mapped;
+}
+
+// Missing, null and keys this frontend doesn't know all mean no preset, which
+// is left out, as the api's GET does.
+function mapSavedPreferences(prefs: ApiSavedPreferences): SavedFeedPreferences {
+  const mapped: SavedFeedPreferences = mapPreferences(prefs);
+  if (isPresetKey(prefs.preset)) mapped.preset = prefs.preset;
   return mapped;
 }
 
@@ -145,11 +187,14 @@ function serializePreferences(prefs: FeedPreferences): ApiPreferences {
       network_likes: prefs.sourceWeights.networkLikes,
       authors_topics: prefs.sourceWeights.authorsTopics,
       popular: prefs.sourceWeights.popular,
+      llm: prefs.sourceWeights.llm,
     };
   }
   if (prefs.freshness !== undefined) serialized.freshness = prefs.freshness;
   if (prefs.politics !== undefined) serialized.politics = prefs.politics;
   if (prefs.purpose !== undefined) serialized.purpose = prefs.purpose;
+  if (prefs.authorPenalty !== undefined) serialized.author_penalty = prefs.authorPenalty;
+  if (prefs.topicPenalty !== undefined) serialized.topic_penalty = prefs.topicPenalty;
   return serialized;
 }
 
@@ -183,12 +228,18 @@ function mapFeedItem(item: ApiFeedItemResponse): ApiFeedItem {
           score: item.diversification.score,
           authorPenalty: item.diversification.author_penalty,
           contentPenalty: item.diversification.content_penalty,
+          authorPenaltySetting: item.diversification.author_penalty_setting ?? 0.7,
+          topicPenaltySetting: item.diversification.topic_penalty_setting ?? 0.7,
+          relevanceWeight: item.diversification.relevance_weight ?? 0.3,
+          authorPenaltyWeight: item.diversification.author_penalty_weight ?? 0.35,
+          topicPenaltyWeight: item.diversification.topic_penalty_weight ?? 0.35,
         }
       : null,
     media: item.media
       ? {
           imageUrls: item.media.image_urls,
           videoUrl: item.media.video_url,
+          videoThumbnailUrl: item.media.video_thumbnail_url ?? null,
           linkCardUrl: item.media.link_card_url,
           linkCardTitle: item.media.link_card_title,
           linkCardDescription: item.media.link_card_description,
@@ -217,6 +268,8 @@ function mapFeedDetail(response: ApiFeedDetailResponse): FeedDetailResponse {
       storedItemCount: response.stored_item_count ?? response.items.length,
       displayedItemCount: response.displayed_item_count ?? response.items.length,
       publiclyFilteredCount: response.publicly_filtered_count ?? 0,
+      blockedItemCount: response.blocked_item_count ?? 0,
+      blockCheckUnavailableCount: response.block_check_unavailable_count ?? 0,
       unavailableCount: response.unavailable_count ?? 0,
       partialItemCount: response.partial_item_count ?? 0,
     },
@@ -251,7 +304,6 @@ export class FeedApiService implements IFeedApiService {
             generatedAt: feed.generated_at,
             feedName,
             apiReleaseSha: feed.api_release_sha ?? null,
-            appliedSocialRadius: feed.applied_social_radius ?? null,
             generatorDiagnostics: (feed.generator_diagnostics ?? []).map((diagnostic) => ({
               name: diagnostic.name,
               weight: diagnostic.weight,
@@ -330,7 +382,23 @@ export class FeedApiService implements IFeedApiService {
     const response = await this._fetch<ApiPreferencesResponse>("/api/feeds/preferences");
     const mapped: FeedPreferencesByFeed = {};
     for (const [feedName, preferences] of Object.entries(response.feeds)) {
-      if (isAlgorithmId(feedName)) mapped[feedName] = mapPreferences(preferences);
+      if (isAlgorithmId(feedName)) mapped[feedName] = mapSavedPreferences(preferences);
+    }
+    return mapped;
+  }
+
+  // Values pass through as the api sends them: no rounding or renormalizing,
+  // so a tile saves exactly the definition the api matches against.
+  async getPresets(): Promise<FeedPresetsByFeed> {
+    const response = await this._fetch<ApiPresetsResponse>("/api/feeds/presets");
+    const mapped: FeedPresetsByFeed = {};
+    for (const [feedName, presets] of Object.entries(response.feeds)) {
+      if (!isAlgorithmId(feedName)) continue;
+      mapped[feedName] = presets.flatMap((preset): FeedPreset[] =>
+        isPresetKey(preset.key)
+          ? [{ key: preset.key, preferences: mapPreferences(preset.preferences) }]
+          : [],
+      );
     }
     return mapped;
   }
@@ -339,16 +407,59 @@ export class FeedApiService implements IFeedApiService {
     await this._fetch<unknown>("/api/feeds/settings-visit", { method: "POST" });
   }
 
-  async patchPreferences(feedName: AlgorithmId, prefs: FeedPreferences): Promise<FeedPreferences> {
-    const response = await this._fetch<ApiPreferences>(
+  async patchPreferences(
+    feedName: AlgorithmId,
+    prefs: FeedPreferences,
+    preset?: PresetKey | null,
+  ): Promise<SavedFeedPreferences> {
+    const body: ApiSavedPreferences = serializePreferences(prefs);
+    if (preset !== undefined) body.preset = preset;
+    const response = await this._fetch<ApiSavedPreferences>(
       `/api/feeds/preferences/${encodeURIComponent(feedName)}`,
       {
         method: "PATCH",
-        body: JSON.stringify(serializePreferences(prefs)),
+        body: JSON.stringify(body),
         headers: { "Content-Type": "application/json" },
       },
     );
-    return mapPreferences(response);
+    return mapSavedPreferences(response);
+  }
+
+  async getLlmPrompt(): Promise<LlmPromptStatus> {
+    let response: ApiLlmPrompt | null;
+    try {
+      response = await this._fetch<ApiLlmPrompt | null>("/api/feeds/llm-query-vectors/current");
+    } catch (error) {
+      // 403 is the api saying the llm-cg feature flag is off for this account.
+      if (error instanceof FeedApiError && error.status === 403) return { enabled: false };
+      throw error;
+    }
+    if (response == null) return { enabled: true, prompt: null };
+    return {
+      enabled: true,
+      prompt: {
+        promptKey: response.prompt_key,
+        prompt: response.prompt,
+        createdAt: response.created_at,
+      },
+    };
+  }
+
+  async fitLlmPrompt(prompt: string): Promise<LlmPrompt> {
+    const response = await this._fetch<{ vector_id: string }>("/api/feeds/llm-query-vectors/fit", {
+      method: "POST",
+      body: JSON.stringify({ prompt }),
+      headers: { "Content-Type": "application/json" },
+    });
+    return { promptKey: response.vector_id, prompt, createdAt: new Date().toISOString() };
+  }
+
+  async removeLlmPrompt(promptKey: string): Promise<SavedFeedPreferences> {
+    const response = await this._fetch<ApiSavedPreferences>(
+      `/api/feeds/llm-query-vectors/current?prompt_key=${encodeURIComponent(promptKey)}`,
+      { method: "DELETE" },
+    );
+    return mapSavedPreferences(response);
   }
 
   private async _fetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -366,7 +477,29 @@ export class FeedApiService implements IFeedApiService {
     });
     if (!res.ok) {
       const body = await res.text().catch(() => "unknown error");
-      throw new FeedApiError(res.status, `API ${String(res.status)}: ${body}`);
+      let detail: unknown;
+      try {
+        const parsed: unknown = JSON.parse(body);
+        if (typeof parsed === "object" && parsed !== null && "detail" in parsed) {
+          detail = parsed.detail;
+        }
+      } catch {
+        // Proxies can return HTML or plain text instead of the API's JSON.
+      }
+      const retryAfter = res.headers.get("Retry-After");
+      const seconds = retryAfter?.trim() ? Number(retryAfter) : NaN;
+      const retryAt = retryAfter && !Number.isFinite(seconds) ? Date.parse(retryAfter) : NaN;
+      const retryAfterSeconds =
+        Number.isFinite(seconds) && seconds >= 0
+          ? seconds
+          : Number.isFinite(retryAt)
+            ? Math.max(0, Math.ceil((retryAt - Date.now()) / 1000))
+            : undefined;
+      throw new FeedApiError(res.status, `API ${String(res.status)}: ${body}`, {
+        detail,
+        retryAfterSeconds,
+        requestId: res.headers.get("x-request-id") ?? undefined,
+      });
     }
     if (res.status === 204) return undefined as T;
     return res.json() as Promise<T>;

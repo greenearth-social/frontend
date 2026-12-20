@@ -3,17 +3,6 @@ import { customElement, property } from "lit/decorators.js";
 
 export type IconRangeOrientation = "horizontal" | "vertical";
 
-export function iconIndexForValue(
-  value: number,
-  min: number,
-  max: number,
-  iconCount: number,
-): number {
-  if (iconCount <= 1 || max <= min) return 0;
-  const normalized = Math.max(0, Math.min(1, (value - min) / (max - min)));
-  return Math.min(iconCount - 1, Math.floor(normalized * iconCount));
-}
-
 @customElement("icon-range-slider")
 export class IconRangeSlider extends LitElement {
   @property({ type: Number }) min = 0;
@@ -22,44 +11,30 @@ export class IconRangeSlider extends LitElement {
   @property({ attribute: false }) scaleMax: number | null = null;
   @property({ type: Number }) step = 0.01;
   @property({ type: Number }) value = 0;
-  @property({ type: Array }) icons: string[] = [];
   @property({ type: String }) valueText = "";
   @property({ type: String }) ariaLabel = "Setting";
   @property({ type: String }) orientation: IconRangeOrientation = "horizontal";
   @property({ type: Boolean }) disabled = false;
-  @property({ type: Boolean }) showValue = true;
-  @property({ type: Number }) thumbIconSize = 30;
   private previewValue: number | null = null;
   private activeTouchPointerId: number | null = null;
   private touchStartValue: number | null = null;
 
   static styles = css`
     :host {
-      --icon-thumb-size: 32px;
-      --icon-thumb-overhang: 16px;
+      --icon-thumb-size: 24px;
+      --icon-thumb-overhang: 12px;
       --icon-control-height: 34px;
       --icon-endpoint-inset: 3px;
-      --icon-track-color: rgba(148, 163, 184, 0.3);
+      --icon-track-color: var(--color-background-track);
       --icon-fill-color: var(--bluesky-brand);
-      --icon-tick-color: rgba(255, 255, 255, 0.35);
       display: block;
       min-width: 0;
     }
 
     .slider {
       display: grid;
-      gap: 0.2rem;
       width: 100%;
       min-width: 0;
-    }
-
-    .value {
-      color: var(--bluesky-text);
-      font-size: 0.75rem;
-      font-weight: 700;
-      font-variant-numeric: tabular-nums;
-      line-height: 1.2;
-      text-align: center;
     }
 
     .range-shell {
@@ -78,7 +53,7 @@ export class IconRangeSlider extends LitElement {
       top: 50%;
       left: 0;
       right: 0;
-      height: 8px;
+      height: 6px;
       border-radius: 9999px;
       transform: translateY(-50%);
       pointer-events: none;
@@ -86,7 +61,6 @@ export class IconRangeSlider extends LitElement {
 
     .track {
       background: var(--icon-track-color);
-      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
     }
 
     .fill {
@@ -94,21 +68,26 @@ export class IconRangeSlider extends LitElement {
       background: var(--icon-fill-color);
     }
 
-    .ticks {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 0 3px;
-      pointer-events: none;
+    /* The track runs under the thumb at both ends. The fill's own box stays
+       on the value scale, so its left end is drawn by ::before. */
+    .slider:not(.vertical) .track {
+      left: calc(-1 * var(--icon-thumb-overhang));
+      right: calc(-1 * var(--icon-thumb-overhang));
     }
 
-    .tick {
-      width: 2px;
-      height: 10px;
-      border-radius: 9999px;
-      background: var(--icon-tick-color);
+    .slider:not(.vertical) .fill {
+      border-radius: 0 9999px 9999px 0;
+    }
+
+    .slider:not(.vertical) .fill::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      right: 100%;
+      width: var(--icon-thumb-overhang);
+      border-radius: 9999px 0 0 9999px;
+      background: inherit;
     }
 
     input[type="range"] {
@@ -121,6 +100,7 @@ export class IconRangeSlider extends LitElement {
       height: 44px;
       margin: 0;
       opacity: 0;
+      font-family: inherit;
       cursor: pointer;
       transform: translateY(-50%);
       touch-action: pan-y;
@@ -128,33 +108,22 @@ export class IconRangeSlider extends LitElement {
     }
 
     input[type="range"]:focus-visible + .icon-thumb {
-      outline: 3px solid rgba(145, 189, 63, 0.65);
-      outline-offset: 3px;
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
 
     .icon-thumb {
       position: absolute;
       top: 50%;
       z-index: 1;
-      display: grid;
-      place-items: center;
       width: var(--icon-thumb-size);
       height: var(--icon-thumb-size);
       box-sizing: border-box;
-      border: 2px solid rgba(255, 255, 255, 0.75);
       border-radius: 9999px;
-      background: var(--bluesky-bg-card);
-      box-shadow:
-        0 3px 10px rgba(0, 0, 0, 0.35),
-        0 0 0 2px rgba(16, 131, 254, 0.25);
+      background: var(--color-text-default);
+      box-shadow: var(--shadow-thumb);
       transform: translate(-50%, -50%);
       pointer-events: none;
-    }
-
-    .icon-thumb img {
-      max-width: 24px;
-      max-height: 24px;
-      object-fit: contain;
     }
 
     .disabled {
@@ -169,7 +138,6 @@ export class IconRangeSlider extends LitElement {
       width: 48px;
       height: 100%;
       min-height: 220px;
-      grid-template-rows: 1fr auto;
       justify-items: center;
     }
 
@@ -180,7 +148,6 @@ export class IconRangeSlider extends LitElement {
       );
       min-height: 180px;
       margin: calc(var(--icon-thumb-overhang) + var(--icon-endpoint-inset)) 0;
-      grid-row: 1;
     }
 
     .vertical .track,
@@ -189,23 +156,13 @@ export class IconRangeSlider extends LitElement {
       bottom: 0;
       left: 50%;
       right: auto;
-      width: 8px;
+      width: 6px;
       height: auto;
       transform: translateX(-50%);
     }
 
     .vertical .fill {
       bottom: auto;
-    }
-
-    .vertical .ticks {
-      flex-direction: column;
-      padding: 3px 0;
-    }
-
-    .vertical .tick {
-      width: 10px;
-      height: 2px;
     }
 
     .vertical input[type="range"] {
@@ -225,20 +182,9 @@ export class IconRangeSlider extends LitElement {
       transform: translate(-50%, -50%);
     }
 
-    .vertical .value {
-      max-width: 54px;
-    }
-
     @media (max-width: 375px) {
       :host {
-        --icon-thumb-size: 28px;
-        --icon-thumb-overhang: 14px;
         --icon-control-height: 32px;
-      }
-
-      .icon-thumb img {
-        max-width: 22px;
-        max-height: 22px;
       }
     }
 
@@ -253,11 +199,13 @@ export class IconRangeSlider extends LitElement {
     }
   `;
 
+  /** Focuses the range input; focusing never changes the value. */
+  focus(options?: FocusOptions): void {
+    this.renderRoot.querySelector<HTMLInputElement>('input[type="range"]')?.focus(options);
+  }
+
   render() {
     const percent = this.#percent();
-    const scaleMin = this.scaleMin ?? this.min;
-    const scaleMax = this.scaleMax ?? this.max;
-    const icon = this.icons[iconIndexForValue(this.value, scaleMin, scaleMax, this.icons.length)];
     const vertical = this.orientation === "vertical";
     const positionStyle = vertical ? `top: ${String(percent)}%;` : `left: ${String(percent)}%;`;
     const fillStyle = vertical ? `height: ${String(percent)}%;` : `width: ${String(percent)}%;`;
@@ -271,9 +219,6 @@ export class IconRangeSlider extends LitElement {
         <div class="range-shell" style=${shellStyle}>
           <div class="track"></div>
           <div class="fill" style=${fillStyle}></div>
-          <div class="ticks" aria-hidden="true">
-            ${this.icons.map(() => html`<span class="tick"></span>`)}
-          </div>
           <input
             type="range"
             min=${this.min}
@@ -294,21 +239,8 @@ export class IconRangeSlider extends LitElement {
             @pointerup=${this.#handlePointerEnd}
             @pointercancel=${this.#handlePointerEnd}
           />
-          <span class="icon-thumb" style=${positionStyle} aria-hidden="true">
-            ${
-              icon
-                ? html`<img
-                    src=${icon}
-                    alt=""
-                    width=${this.thumbIconSize}
-                    height=${this.thumbIconSize}
-                    style=${`width: ${String(this.thumbIconSize)}px; height: ${String(this.thumbIconSize)}px;`}
-                  />`
-                : ""
-            }
-          </span>
+          <span class="icon-thumb" style=${positionStyle} aria-hidden="true"></span>
         </div>
-        ${this.showValue ? html`<div class="value" aria-hidden="true">${displayValue}</div>` : ""}
       </div>
     `;
   }

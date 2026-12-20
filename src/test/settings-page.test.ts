@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { FeedApiService } from "../services/api/feed-api-service";
+import type { FeedPreferences, FeedPreset, PresetKey } from "../services/types";
+import { API_PRESETS_RESPONSE } from "./fixtures/feed-presets";
 
 const testState = vi.hoisted(() => {
   const values = {
@@ -7,10 +10,13 @@ const testState = vi.hoisted(() => {
       networkLikes: 0.2,
       authorsTopics: 0.25,
       popular: 0.25,
+      llm: 0,
     },
     freshness: 5,
-    politics: 1,
+    politics: 0.5,
     purpose: 0.5,
+    authorPenalty: 0.7,
+    topicPenalty: 0.7,
   };
   return {
     values,
@@ -19,22 +25,31 @@ const testState = vi.hoisted(() => {
     rootStore: {
       preferencesStore: {
         hasLoaded: true,
+        llmCgEnabled: true,
+        llmPromptFitted: false,
+        llmPrompt: null as { promptKey: string; prompt: string; createdAt: string } | null,
+        isFittingLlmPrompt: false,
+        isRemovingLlmPrompt: false,
+        llmPromptFresh: false,
+        fitLlmPrompt: vi.fn(),
+        markLlmPromptApplied: vi.fn(),
         valuesFor: vi.fn((_feedName: string) => values),
         supportsControl: vi.fn((_feedName: string, _control: string) => false),
         load: vi.fn().mockResolvedValue(undefined),
         save: vi.fn(),
         savePatch: vi.fn(),
+        presetsLoaded: false,
+        presetsFor: vi.fn((_feedName: string): unknown[] => []),
+        presetFor: vi.fn((feedName: string): string | null =>
+          feedName === "your-feed" ? "balanced" : null,
+        ),
+        presetDefinition: vi.fn<(feedName: string, key: string) => unknown>(),
         syncSnapshot: vi.fn().mockResolvedValue(true),
         waitForPendingSaves: vi.fn().mockResolvedValue(true),
         restoreDefaults: vi.fn().mockResolvedValue(true),
       },
       services: {
         analyticsService: { capture: vi.fn() },
-      },
-      feedbackStore: {
-        mode: "test",
-        unavailableReason: null,
-        unavailableReasonFor: vi.fn().mockReturnValue(null),
       },
       settingsPreviewStore: {
         activateFeed: vi.fn().mockResolvedValue(undefined),
@@ -43,8 +58,9 @@ const testState = vi.hoisted(() => {
         acceptGeneratedPreview: vi.fn().mockResolvedValue(null),
         markPreviewSyncFailure: vi.fn(),
         acceptPreview: vi.fn(),
-        baselineItems: [],
-        displayedItems: [],
+        baselineItems: [] as { atUri: string }[],
+        displayedItems: [] as { atUri: string }[],
+        displayedGeneratorDiagnostics: [] as unknown[],
         displayedFilteringCounts: null,
         isLoadingBaseline: false,
         isRefreshingBaseline: false,
@@ -70,6 +86,19 @@ import { settingsPageStyles } from "../pages/settings-page.styles";
 
 const POLITICS_FEEDS = ["your-feed", "best-of-friends"] as const;
 
+// A reset tags every control in the patch.
+const RESET_ORIGINS = {
+  source_weights: "reset_defaults",
+  freshness: "reset_defaults",
+  purpose: "reset_defaults",
+  politics: "reset_defaults",
+  author_penalty: "reset_defaults",
+  topic_penalty: "reset_defaults",
+};
+
+// Only Your Feed has a preset for a save to send.
+const presetArgs = (feedName: string): string[] => (feedName === "your-feed" ? ["balanced"] : []);
+
 function politicsSlider(element: HTMLElement): IconRangeSlider {
   const slider = element.shadowRoot?.querySelector<IconRangeSlider>(
     ".politics-card icon-range-slider",
@@ -78,8 +107,119 @@ function politicsSlider(element: HTMLElement): IconRangeSlider {
   return slider;
 }
 
+function purposeSlider(element: HTMLElement): IconRangeSlider {
+  const slider = element.shadowRoot?.querySelector<IconRangeSlider>(
+    ".tone-card icon-range-slider",
+  );
+  if (!slider) throw new Error("Tone slider was not rendered");
+  return slider;
+}
+
+function penaltySlider(element: HTMLElement, ariaLabel: string): IconRangeSlider {
+  const slider = Array.from(
+    element.shadowRoot?.querySelectorAll<IconRangeSlider>(".penalty-card icon-range-slider") ?? [],
+  ).find((candidate) => candidate.ariaLabel === ariaLabel);
+  if (!slider) throw new Error(`${ariaLabel} slider was not rendered`);
+  return slider;
+}
+
 function changeSlider(slider: IconRangeSlider, value: number, type = "slider-change"): void {
   slider.dispatchEvent(new CustomEvent(type, { bubbles: true, composed: true, detail: { value } }));
+}
+
+type SettingsElement = HTMLElementTagNameMap["settings-page"];
+
+function slider(element: HTMLElement, ariaLabel: string): IconRangeSlider {
+  const found = Array.from(
+    element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
+  ).find((candidate) => candidate.ariaLabel === ariaLabel);
+  if (!found) throw new Error(`${ariaLabel} slider was not rendered`);
+  return found;
+}
+
+// The visible value in the label row above a slider.
+function labelValue(target: IconRangeSlider): HTMLElement {
+  const value = target
+    .closest(".control-card, .tune-row, .source-row")
+    ?.querySelector(".control-value");
+  if (!(value instanceof HTMLElement)) throw new Error(`${target.ariaLabel} has no label value`);
+  return value;
+}
+
+function resetLink(element: HTMLElement): HTMLButtonElement {
+  const link = element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-link");
+  if (!link) throw new Error("Reset link was not rendered");
+  return link;
+}
+
+async function mountSettings(
+  feedName: SettingsElement["selectedAlgorithm"] = "your-feed",
+): Promise<SettingsElement> {
+  const element = document.createElement("settings-page");
+  element.selectedAlgorithm = feedName;
+  document.body.appendChild(element);
+  await element.updateComplete;
+  await Promise.resolve();
+  await element.updateComplete;
+  return element;
+}
+
+async function clickAndSettle(element: SettingsElement, selector: string): Promise<void> {
+  const button = element.shadowRoot?.querySelector<HTMLButtonElement>(selector);
+  if (!button) throw new Error(`${selector} was not rendered`);
+  button.click();
+  await element.updateComplete;
+  // Focus moves after the page's own wait for the same render.
+  await Promise.resolve();
+}
+
+async function openVarietyView(element: SettingsElement): Promise<void> {
+  if (element.shadowRoot?.querySelector(".variety-view")) return;
+  await clickAndSettle(element, ".variety-edit-btn");
+}
+
+async function closeVarietyView(element: SettingsElement): Promise<void> {
+  await clickAndSettle(element, ".variety-back-btn");
+}
+
+async function openSourcesView(element: SettingsElement): Promise<void> {
+  if (element.shadowRoot?.querySelector(".sources-view")) return;
+  await clickAndSettle(element, ".source-value-link");
+}
+
+async function closeSourcesView(element: SettingsElement): Promise<void> {
+  await clickAndSettle(element, ".sources-view .variety-back-btn");
+}
+
+// The four rows on "Where posts come from", by their slider names.
+const SOURCE_ROW_NAMES = [
+  "People you follow",
+  "Liked by them",
+  "Your interests",
+  "Popular",
+] as const;
+
+function sourceShares(element: HTMLElement): number[] {
+  return SOURCE_ROW_NAMES.map((name) => slider(element, `${name} amount`).value);
+}
+
+function mix(
+  following: number,
+  networkLikes: number,
+  authorsTopics: number,
+  popular: number,
+  llm = 0,
+) {
+  return { following, networkLikes, authorsTopics, popular, llm };
+}
+
+// What the mock store's savePatch was last asked to save for source weights.
+function lastSavedWeights(): Record<string, number> {
+  const calls = testState.rootStore.preferencesStore.savePatch.mock.calls;
+  const call = calls[calls.length - 1] as [string, { sourceWeights?: Record<string, number> }];
+  const weights = call[1].sourceWeights;
+  if (!weights) throw new Error("The last save had no source weights");
+  return weights;
 }
 
 describe("SettingsPage", () => {
@@ -90,16 +230,32 @@ describe("SettingsPage", () => {
       networkLikes: 0.2,
       authorsTopics: 0.25,
       popular: 0.25,
+      llm: 0,
     };
     testState.values.freshness = 5;
-    testState.values.politics = 1;
+    testState.values.politics = 0.5;
     testState.values.purpose = 0.5;
+    testState.values.authorPenalty = 0.7;
+    testState.values.topicPenalty = 0.7;
+    testState.rootStore.preferencesStore.llmCgEnabled = true;
+    testState.rootStore.preferencesStore.llmPromptFitted = false;
+    testState.rootStore.preferencesStore.llmPrompt = null;
+    testState.rootStore.preferencesStore.isFittingLlmPrompt = false;
+    testState.rootStore.preferencesStore.llmPromptFresh = false;
+    testState.rootStore.preferencesStore.fitLlmPrompt.mockReset();
+    testState.rootStore.preferencesStore.markLlmPromptApplied.mockReset();
+    testState.rootStore.preferencesStore.markLlmPromptApplied.mockImplementation(() => {
+      testState.rootStore.preferencesStore.llmPromptFresh = false;
+    });
     testState.rootStore.preferencesStore.valuesFor.mockReset();
     testState.rootStore.preferencesStore.valuesFor.mockReturnValue(testState.values);
     testState.rootStore.preferencesStore.supportsControl.mockReset();
     testState.rootStore.preferencesStore.supportsControl.mockImplementation((feedName, control) => {
       if (control === "source_weights") return feedName === "your-feed";
       if (control === "purpose" || control === "politics") return feedName !== "random";
+      if (control === "author_penalty" || control === "topic_penalty") {
+        return feedName !== "random";
+      }
       return control === "freshness";
     });
     testState.rootStore.preferencesStore.save.mockReset();
@@ -151,6 +307,9 @@ describe("SettingsPage", () => {
     testState.rootStore.settingsPreviewStore.warning = null;
     testState.rootStore.settingsPreviewStore.baselineRefreshError = null;
     testState.rootStore.settingsPreviewStore.lastPreviewRequestId = null;
+    testState.rootStore.settingsPreviewStore.baselineItems = [];
+    testState.rootStore.settingsPreviewStore.displayedItems = [];
+    testState.rootStore.settingsPreviewStore.displayedGeneratorDiagnostics = [];
   });
 
   afterEach(() => {
@@ -168,14 +327,13 @@ describe("SettingsPage", () => {
     const sectionTitles = Array.from(
       element.shadowRoot?.querySelectorAll(".section-title") ?? [],
     ).map((title) => title.textContent.trim());
-    expect(sectionTitles).toEqual(["Sources", "Ranking", "Diversification"]);
+    // No "Sources" or "Ranking" heading: only the team box keeps one.
+    expect(sectionTitles).toEqual(["Features in progress (visible to team only)"]);
     expect(element.shadowRoot?.querySelector(".politics-card .coming-soon")).toBeNull();
     expect(
-      element.shadowRoot?.querySelector(".section-ranking .ranking-grid > .politics-card"),
+      element.shadowRoot?.querySelector(".diagram-wrapper > .tune-row.politics-card"),
     ).not.toBeNull();
-    expect(settingsPageStyles.cssText).toMatch(
-      /\.politics-card\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s,
-    );
+    expect(element.shadowRoot?.querySelector(".ranking-grid")).toBeNull();
     const politics = Array.from(
       element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
     ).find((slider) => slider.ariaLabel.startsWith("Politics"));
@@ -184,54 +342,62 @@ describe("SettingsPage", () => {
     expect(politics?.max).toBe(2);
     expect(politics?.step).toBe(0.5);
     expect(politics?.ariaLabel).toBe("Politics multiplier");
-    expect(politics?.valueText).toBe("1.0 · Default");
-    expect(politics?.showValue).toBe(true);
-    await politics?.updateComplete;
-    expect(politics?.shadowRoot?.querySelector(".value")?.textContent).toContain("1.0 · Default");
+    expect(politics?.valueText).toBe("Less politics");
+    if (!politics) throw new Error("Politics slider was not rendered");
+    expect(labelValue(politics).textContent).toBe("Less politics");
 
     const sliders = Array.from(
       element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
     );
-    const sources = sliders.filter((slider) => slider.ariaLabel.endsWith(" amount"));
-    expect(sources).toHaveLength(4);
-    expect(sources.every((slider) => slider.min === 0 && slider.max === 1)).toBe(true);
-    expect(sources.map((slider) => slider.valueText)).toEqual(["30%", "20%", "25%", "25%"]);
-    expect(sources.every((slider) => slider.showValue)).toBe(true);
-    expect(element.shadowRoot?.querySelectorAll(".source-lock-btn")).toHaveLength(4);
-    const sourceCards = element.shadowRoot?.querySelectorAll(".source-slider-card");
-    expect(sourceCards).toHaveLength(4);
-    for (const card of sourceCards ?? []) {
-      expect(
-        Array.from(card.children).some((child) => child.classList.contains("source-lock-btn")),
-      ).toBe(true);
-      expect(
-        Array.from(card.children).some((child) => child.classList.contains("component-title")),
-      ).toBe(true);
-      expect(card.querySelector(".source-slider-main icon-range-slider")).not.toBeNull();
-    }
+    // One Source dial in Sources; the only per-source slider left on the main
+    // page is Prompt, inside the Features in progress box.
+    const dial = slider(element, "Source");
+    expect([dial.min, dial.max, dial.step]).toEqual([0, 4, 1]);
+    expect(dial.value).toBeCloseTo(3, 6);
+    expect(dial.valueText).toBe("Mostly new voices");
+    expect(sliders.filter((candidate) => candidate.ariaLabel.endsWith(" amount"))).toHaveLength(1);
+    const promptSlider = slider(element, "Prompt amount");
+    expect(promptSlider.min === 0 && promptSlider.max === 1).toBe(true);
+    expect(promptSlider.valueText).toBe("0%");
+    expect(labelValue(promptSlider).textContent).toBe("0%");
+    expect(element.shadowRoot?.querySelectorAll(".source-slider-card")).toHaveLength(1);
+    expect(element.shadowRoot?.querySelector(".source-lock-btn")).toBeNull();
+    expect(
+      element.shadowRoot?.querySelector(".source-dial-card .component-title")?.textContent,
+    ).toContain("Source");
+    const link = element.shadowRoot?.querySelector<HTMLButtonElement>(".source-value-link");
+    expect(link?.textContent.replace(/\s+/g, " ").trim()).toBe("Mostly new voices ›");
+    expect(link?.getAttribute("aria-label")).toBe(
+      "Where posts come from, currently Mostly new voices",
+    );
 
-    const timeWindow = sliders.find((slider) => slider.ariaLabel === "Time Window");
-    expect(timeWindow?.thumbIconSize).toBe(20);
+    expect(sliders.find((slider) => slider.ariaLabel === "Show posts from")).toBeUndefined();
+    await Promise.all(sliders.map((slider) => slider.updateComplete));
+    for (const slider of sliders) {
+      expect(slider.hasAttribute("ticks")).toBe(false);
+      expect(slider.shadowRoot?.querySelector(".tick, .value")).toBeNull();
+      expect("icons" in slider).toBe(false);
+      expect(slider.shadowRoot?.querySelector(".icon-thumb img")).toBeNull();
+    }
     expect(sliders.find((slider) => slider.ariaLabel === "Source rank")).toBeUndefined();
     expect(element.shadowRoot?.querySelector(".source-master-column")).toBeNull();
-    expect(element.shadowRoot?.textContent).toContain("Liked by Following");
-    expect(element.shadowRoot?.textContent).toContain("Liked Authors/Topics");
-    expect(
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.disabled,
-    ).toBe(true);
-    expect(
-      element.shadowRoot?.querySelector(".reset-defaults-btn > svg path")?.getAttribute("d"),
-    ).toContain("M320 128C426 128");
-    expect(element.shadowRoot?.querySelector(".reset-label")?.textContent).toBe("Defaults");
-    expect(element.shadowRoot?.querySelector("h1")?.getAttribute("aria-label")).toBe(
-      "MySky Settings",
-    );
+    expect(element.shadowRoot?.textContent).not.toContain("Liked by Following");
+    expect(element.shadowRoot?.textContent).not.toContain("Liked Authors/Topics");
+    expect(element.shadowRoot?.querySelector("h1")?.textContent.trim()).toBe("Tune your feed");
     expect(
       element.shadowRoot?.querySelector<HTMLButtonElement>('[aria-label="Refresh current feed"]'),
     ).toBeNull();
     expect(
       element.shadowRoot?.querySelector<HTMLButtonElement>('[aria-label="Show post color legend"]'),
     ).toBeNull();
+
+    await openVarietyView(element);
+    const timeWindow = slider(element, "Show posts from");
+    await timeWindow.updateComplete;
+    expect(timeWindow.shadowRoot?.querySelector(".tick, .value")).toBeNull();
+    expect(labelValue(timeWindow).textContent).toBe("Past 7 days");
+    expect(resetLink(element).disabled).toBe(true);
+    expect(resetLink(element).textContent.trim()).toBe("Reset everything to defaults");
   });
 
   it("waits for saved preferences instead of briefly showing fallback defaults", async () => {
@@ -257,6 +423,7 @@ describe("SettingsPage", () => {
       networkLikes: 0.15,
       authorsTopics: 0.2,
       popular: 0.1,
+      llm: 0,
     };
     testState.values.freshness = 2;
     testState.values.purpose = 0.65;
@@ -265,12 +432,16 @@ describe("SettingsPage", () => {
     await Promise.resolve();
     await element.updateComplete;
 
-    const sliders = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    );
-    expect(sliders.find((slider) => slider.ariaLabel === "Following amount")?.value).toBe(0.55);
-    expect(sliders.find((slider) => slider.ariaLabel === "Time Window")?.value).toBe(2);
-    expect(sliders.find((slider) => slider.ariaLabel === "Constructive weight")?.value).toBe(0.65);
+    // 55% following sits between "Mostly people you follow" and "Balanced".
+    expect(slider(element, "Source").value).toBeCloseTo(1.83, 2);
+    expect(slider(element, "Source").valueText).toBe("Balanced");
+    await openSourcesView(element);
+    expect(slider(element, "People you follow amount").value).toBe(0.55);
+    await closeSourcesView(element);
+    expect(purposeSlider(element).value).toBe(0.65);
+    expect(labelValue(purposeSlider(element)).textContent).toBe("Leans constructive");
+    await openVarietyView(element);
+    expect(slider(element, "Show posts from").value).toBe(2);
   });
 
   it("resets the selected feed immediately and records one undoable change", async () => {
@@ -279,6 +450,7 @@ describe("SettingsPage", () => {
       networkLikes: 0.1,
       authorsTopics: 0.1,
       popular: 0.1,
+      llm: 0,
     };
     testState.values.freshness = 2;
     testState.values.purpose = 0.65;
@@ -288,9 +460,10 @@ describe("SettingsPage", () => {
     await Promise.resolve();
     await element.updateComplete;
 
-    const reset = element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn");
-    expect(reset?.disabled).toBe(false);
-    reset?.click();
+    await openVarietyView(element);
+    const reset = resetLink(element);
+    expect(reset.disabled).toBe(false);
+    reset.click();
     await Promise.resolve();
     await element.updateComplete;
 
@@ -302,14 +475,18 @@ describe("SettingsPage", () => {
           networkLikes: 0.2,
           authorsTopics: 0.25,
           popular: 0.25,
+          llm: 0,
         },
         freshness: 5,
         purpose: 0.5,
-        politics: 1,
+        politics: 0.5,
+        authorPenalty: 0.7,
+        topicPenalty: 0.7,
       },
-      { source_weights: "reset_defaults" },
+      RESET_ORIGINS,
+      "balanced",
     );
-    expect(reset?.disabled).toBe(true);
+    expect(reset.disabled).toBe(true);
     expect(
       element.shadowRoot?.querySelector<HTMLButtonElement>(
         '[aria-label="Undo last settings change"]',
@@ -326,6 +503,7 @@ describe("SettingsPage", () => {
       networkLikes: 0.1,
       authorsTopics: 0.1,
       popular: 0.1,
+      llm: 0,
     };
     let finishReset: ((value: boolean) => void) | undefined;
     testState.rootStore.preferencesStore.savePatch.mockImplementation(
@@ -344,37 +522,43 @@ describe("SettingsPage", () => {
     await Promise.resolve();
     await element.updateComplete;
 
-    element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.click();
+    await openVarietyView(element);
+    resetLink(element).click();
     await Promise.resolve();
     await element.updateComplete;
+    await closeVarietyView(element);
 
-    const following = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Following amount");
-    expect(following?.value).toBe(0.3);
-    expect(following?.disabled).toBe(false);
+    const dial = slider(element, "Source");
+    expect(dial.value).toBeCloseTo(3, 6);
+    expect(dial.valueText).toBe("Mostly new voices");
+    expect(dial.disabled).toBe(false);
+    await openSourcesView(element);
+    expect(sourceShares(element)).toEqual([0.3, 0.2, 0.25, 0.25]);
 
     finishReset?.(true);
     await Promise.resolve();
   });
 
-  it("renders only Time Window and the fixed source pipeline for Random", async () => {
+  it("renders only the fixed source pipeline and the time window view for Random", async () => {
     const element = document.createElement("settings-page");
     element.selectedAlgorithm = "random";
     document.body.appendChild(element);
     await element.updateComplete;
 
     expect(element.shadowRoot?.querySelector(".section-ranking")).toBeNull();
-    expect(element.shadowRoot?.querySelector(".section-diversification")).toBeNull();
     expect(element.shadowRoot?.querySelector(".politics-card")).toBeNull();
     expect(element.shadowRoot?.textContent).toContain("Random");
     expect(element.shadowRoot?.textContent).not.toContain("Fixed source");
-    expect(element.shadowRoot?.querySelector("h1")?.getAttribute("aria-label")).toBe(
-      "Random Settings",
-    );
-    expect(element.shadowRoot?.querySelector(".page-title-full")?.textContent).toBe(
-      "Random Settings",
-    );
+    expect(element.shadowRoot?.querySelector("h1")?.textContent.trim()).toBe("Tune Random");
+    expect(element.shadowRoot?.querySelector(".page-title-full, .page-title-short")).toBeNull();
+
+    await openVarietyView(element);
+    const timeWindow = slider(element, "Show posts from");
+    await timeWindow.updateComplete;
+    expect(timeWindow.shadowRoot?.querySelector(".tick, .value")).toBeNull();
+    expect(labelValue(timeWindow).textContent).toBe("Past 7 days");
+    expect(element.shadowRoot?.querySelector(".section-variety")).toBeNull();
+    expect(element.shadowRoot?.querySelectorAll("icon-range-slider")).toHaveLength(1);
   });
 
   it("omits a weight from fixed Following details", async () => {
@@ -383,11 +567,11 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelector("h1")?.getAttribute("aria-label")).toBe(
-      "Best of Friends Settings",
+    expect(element.shadowRoot?.querySelector("h1")?.textContent.trim()).toBe(
+      "Tune Best of Friends",
     );
     expect(politicsSlider(element).disabled).toBe(false);
-    expect(politicsSlider(element).value).toBe(1);
+    expect(politicsSlider(element).value).toBe(0.5);
 
     element.shadowRoot
       ?.querySelector<HTMLButtonElement>('[aria-label="Learn more about Following"]')
@@ -400,7 +584,7 @@ describe("SettingsPage", () => {
     );
   });
 
-  it("links Constructive details to the long-form explanation", async () => {
+  it("links Tone details to the Constructive long-form explanation", async () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
@@ -408,16 +592,26 @@ describe("SettingsPage", () => {
     await element.updateComplete;
 
     element.shadowRoot
-      ?.querySelector<HTMLButtonElement>('[aria-label="Learn more about Constructive"]')
+      ?.querySelector<HTMLButtonElement>('[aria-label="Learn more about Tone"]')
       ?.click();
     await element.updateComplete;
+
+    const description = element.shadowRoot?.querySelector(".popup-description")?.textContent;
+    expect(description).toBe(
+      "Every post gets two scores: how likely you are to engage with it, and how constructive it reads. Tone sets how the two are blended.",
+    );
+    expect(testState.rootStore.services.analyticsService.capture).toHaveBeenCalledWith(
+      "howItWorksComponentClicked",
+      expect.objectContaining({ component_id: "tone" }),
+    );
 
     const link = element.shadowRoot?.querySelector<HTMLAnchorElement>(".popup-more");
     expect(link?.textContent).toContain("More");
     expect(link?.href).toBe("https://www.greenearth.social/p/what-does-constructive-mean");
     expect(link?.target).toBe("_blank");
     const row = element.shadowRoot?.querySelector(".popup-detail-row");
-    expect(row?.querySelector(".popup-metric-value")?.textContent).toBe("0.50");
+    expect(row?.querySelector(".popup-metric-label")?.textContent).toBe("Current");
+    expect(row?.querySelector(".popup-metric-value")?.textContent).toBe("A mix");
     expect(row?.lastElementChild).toBe(link);
   });
 
@@ -426,35 +620,17 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const following = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Following amount");
-    expect(following).toBeDefined();
+    await openSourcesView(element);
+    const following = slider(element, "People you follow amount");
 
-    following?.dispatchEvent(
-      new CustomEvent("slider-preview", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0.53 },
-      }),
-    );
+    changeSlider(following, 0.53, "slider-preview");
     await element.updateComplete;
-    following?.dispatchEvent(
-      new CustomEvent("slider-preview", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0.6 },
-      }),
-    );
+    changeSlider(following, 0.6, "slider-preview");
     await element.updateComplete;
-    expect(following?.valueText).toBe("60%");
-    following?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0.6 },
-      }),
-    );
+    expect(following.valueText).toBe("Most, 60%");
+    expect(labelValue(following).textContent).toBe("Most");
+    expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    changeSlider(following, 0.6);
 
     expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
       "your-feed",
@@ -464,6 +640,7 @@ describe("SettingsPage", () => {
           networkLikes: 0.12,
           authorsTopics: 0.14,
           popular: 0.14,
+          llm: 0,
         },
       },
       { source_weights: "following" },
@@ -475,24 +652,12 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const following = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Following amount");
-    following?.dispatchEvent(
-      new CustomEvent("slider-preview", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0 },
-      }),
-    );
+    await openSourcesView(element);
+    const following = slider(element, "People you follow amount");
+    changeSlider(following, 0, "slider-preview");
     await element.updateComplete;
-    following?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0 },
-      }),
-    );
+    expect(following.valueText).toBe("None, 0%");
+    changeSlider(following, 0);
 
     expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
       "your-feed",
@@ -502,105 +667,813 @@ describe("SettingsPage", () => {
           networkLikes: 0.28,
           authorsTopics: 0.36,
           popular: 0.36,
+          llm: 0,
         },
       },
       { source_weights: "following" },
     );
   });
 
-  it("edits source percentages while preserving locked sources", async () => {
+  it("hides the Prompt source when the llm-cg flag is off for this account", async () => {
+    testState.rootStore.preferencesStore.llmCgEnabled = false;
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const networkLock = element.shadowRoot?.querySelector<HTMLButtonElement>(
-      '[aria-label="Lock Liked by Following weight"]',
-    );
-    networkLock?.click();
-    await element.updateComplete;
-    expect(networkLock?.getAttribute("aria-pressed")).toBe("true");
-    const slidersAfterLock = Array.from(
+    expect(element.shadowRoot?.querySelector(".section-features")).toBeNull();
+    expect(element.shadowRoot?.querySelector(".prompt-card")).toBeNull();
+    expect(element.shadowRoot?.querySelector(".prompt-input")).toBeNull();
+    const labels = Array.from(
       element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    );
-    expect(
-      slidersAfterLock.find((slider) => slider.ariaLabel === "Liked by Following amount")?.disabled,
-    ).toBe(true);
-    expect(slidersAfterLock.find((slider) => slider.ariaLabel === "Source rank")).toBeUndefined();
-    const cappedFollowing = slidersAfterLock.find(
-      (slider) => slider.ariaLabel === "Following amount",
-    );
-    expect(cappedFollowing?.max).toBe(0.8);
-    expect(cappedFollowing?.scaleMin).toBe(0);
-    expect(cappedFollowing?.scaleMax).toBe(1);
-    cappedFollowing?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0.4 },
-      }),
-    );
+    ).map((slider) => slider.ariaLabel);
+    expect(labels).not.toContain("Prompt amount");
+    expect(labels).toContain("Source");
+  });
 
-    expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
+  it("puts the Prompt card in the Features in progress box, not under Sources", async () => {
+    const element = document.createElement("settings-page");
+    document.body.appendChild(element);
+    await element.updateComplete;
+
+    expect(element.shadowRoot?.querySelector(".section-features .prompt-card")).not.toBeNull();
+    expect(element.shadowRoot?.querySelector(".diagram-wrapper > .prompt-card")).toBeNull();
+    expect(
+      element.shadowRoot?.querySelectorAll(".diagram-wrapper > .source-slider-card"),
+    ).toHaveLength(0);
+    expect(
+      element.shadowRoot?.querySelector(".diagram-wrapper > .source-dial-card"),
+    ).not.toBeNull();
+  });
+
+  it("hides the Features in progress box on feeds without the Prompt source", async () => {
+    const element = document.createElement("settings-page");
+    element.selectedAlgorithm = "best-of-friends";
+    document.body.appendChild(element);
+    await element.updateComplete;
+
+    expect(element.shadowRoot?.querySelector(".section-features")).toBeNull();
+  });
+
+  it("keeps the Prompt source faded and inert until a prompt is fitted", async () => {
+    const element = document.createElement("settings-page");
+    document.body.appendChild(element);
+    await element.updateComplete;
+
+    const card = element.shadowRoot?.querySelector(".source-slider-card.inactive");
+    expect(card?.textContent).toContain("Prompt");
+    const slider = Array.from(
+      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
+    ).find((candidate) => candidate.ariaLabel === "Prompt amount");
+    expect(slider?.disabled).toBe(true);
+    expect(slider?.value).toBe(0);
+    expect(element.shadowRoot?.querySelector(".source-lock-btn")).toBeNull();
+  });
+
+  it("wakes the Prompt slider at 20% only after the fit succeeds", async () => {
+    const store = testState.rootStore.preferencesStore;
+    store.fitLlmPrompt.mockImplementation((prompt: string) => {
+      store.llmPromptFitted = true;
+      store.llmPromptFresh = true;
+      store.llmPrompt = { promptKey: "v1", prompt, createdAt: "2026-09-17T10:00:00Z" };
+      return Promise.resolve(store.llmPrompt);
+    });
+    const element = document.createElement("settings-page");
+    document.body.appendChild(element);
+    await element.updateComplete;
+
+    const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
+    const send = element.shadowRoot?.querySelector<HTMLButtonElement>(".prompt-send-btn");
+    expect(send?.disabled).toBe(true);
+    if (!input) throw new Error("Expected prompt input");
+    input.value = "hopeful science";
+    input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    await element.updateComplete;
+    expect(send?.disabled).toBe(false);
+
+    send?.click();
+    await element.updateComplete;
+    await Promise.resolve();
+    await element.updateComplete;
+
+    expect(store.fitLlmPrompt).toHaveBeenCalledWith("hopeful science");
+    expect(store.savePatch).toHaveBeenCalledWith(
       "your-feed",
       {
         sourceWeights: {
-          following: 0.4,
-          networkLikes: 0.2,
+          following: 0.24,
+          networkLikes: 0.16,
           authorsTopics: 0.2,
           popular: 0.2,
+          llm: 0.2,
         },
       },
-      { source_weights: "following" },
+      { source_weights: "llm" },
     );
+    expect(element.shadowRoot?.querySelector(".source-slider-card.inactive")).toBeNull();
+  });
 
-    element.shadowRoot
-      ?.querySelector<HTMLButtonElement>('[aria-label="Lock Liked Authors/Topics weight"]')
-      ?.click();
-    element.shadowRoot
-      ?.querySelector<HTMLButtonElement>('[aria-label="Lock Popular weight"]')
-      ?.click();
+  it("drops a fit that finished for another account", async () => {
+    const store = testState.rootStore.preferencesStore;
+    store.fitLlmPrompt.mockResolvedValue(null);
+    const element = document.createElement("settings-page");
+    document.body.appendChild(element);
     await element.updateComplete;
-    expect(
-      element.shadowRoot?.querySelector<HTMLButtonElement>('[aria-label="Lock Following weight"]')
-        ?.disabled,
-    ).toBe(true);
-    const derivedFollowing = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Following amount");
-    expect(derivedFollowing?.disabled).toBe(true);
-    expect(derivedFollowing?.min).toBe(0);
-    expect(derivedFollowing?.max).toBe(1);
-    expect(derivedFollowing?.value).toBe(0.4);
-    expect(derivedFollowing?.showValue).toBe(true);
-    expect(derivedFollowing?.valueText).toBe("40%");
 
-    derivedFollowing?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 0.9 },
-      }),
+    const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
+    if (!input) throw new Error("Expected prompt input");
+    input.value = "anything";
+    input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    await element.updateComplete;
+    element.shadowRoot?.querySelector<HTMLButtonElement>(".prompt-send-btn")?.click();
+    await element.updateComplete;
+    await Promise.resolve();
+    await element.updateComplete;
+
+    expect(store.savePatch).not.toHaveBeenCalled();
+    expect(input.value).toBe("");
+    expect(element.shadowRoot?.querySelector(".prompt-error")).toBeNull();
+  });
+
+  it("gives the prompt its share once the user is back on Your Feed after a mid-fit switch", async () => {
+    const store = testState.rootStore.preferencesStore;
+    let finishFit!: () => void;
+    store.fitLlmPrompt.mockImplementation(
+      (prompt: string) =>
+        new Promise((resolve) => {
+          finishFit = () => {
+            store.llmPromptFitted = true;
+            store.llmPromptFresh = true;
+            store.llmPrompt = { promptKey: "v1", prompt, createdAt: "2026-09-30T10:00:00Z" };
+            resolve(store.llmPrompt);
+          };
+        }),
     );
-    expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledTimes(1);
+    const element = document.createElement("settings-page");
+    document.body.appendChild(element);
+    await element.updateComplete;
 
-    expect(
-      element.shadowRoot
-        ?.querySelector('[aria-label="Unlock Liked by Following weight"] svg path')
-        ?.getAttribute("d"),
-    ).toContain("M256 160L256 224");
-    expect(
-      element.shadowRoot
-        ?.querySelector('[aria-label="Lock Following weight"] svg path')
-        ?.getAttribute("d"),
-    ).toContain("M416 160C416 124.7");
+    const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
+    if (!input) throw new Error("Expected prompt input");
+    input.value = "hopeful science";
+    input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    await element.updateComplete;
+    element.shadowRoot?.querySelector<HTMLButtonElement>(".prompt-send-btn")?.click();
+    await element.updateComplete;
+
+    element.selectedAlgorithm = "best-of-friends";
+    await element.updateComplete;
+    await element.updateComplete;
+    finishFit();
+    await Promise.resolve();
+    await element.updateComplete;
+
+    expect(store.savePatch).not.toHaveBeenCalled();
+    expect(element.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.disabled).toBe(
+      true,
+    );
+
+    element.selectedAlgorithm = "your-feed";
+    await element.updateComplete;
+    await element.updateComplete;
+
+    expect(store.savePatch).toHaveBeenCalledTimes(1);
+    expect(store.savePatch).toHaveBeenCalledWith(
+      "your-feed",
+      expect.objectContaining({
+        sourceWeights: expect.objectContaining({ llm: 0.2 }) as unknown,
+      }),
+      { source_weights: "llm" },
+    );
+    expect(element.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.disabled).toBe(
+      false,
+    );
+  });
+
+  it("carries a running fit over to a reopened settings page", async () => {
+    const store = testState.rootStore.preferencesStore;
+    let finishFit!: () => void;
+    store.fitLlmPrompt.mockImplementation((prompt: string) => {
+      store.isFittingLlmPrompt = true;
+      return new Promise((resolve) => {
+        finishFit = () => {
+          store.isFittingLlmPrompt = false;
+          store.llmPromptFitted = true;
+          store.llmPromptFresh = true;
+          store.llmPrompt = { promptKey: "v1", prompt, createdAt: "2026-09-30T10:00:00Z" };
+          resolve(store.llmPrompt);
+        };
+      });
+    });
+    const closed = document.createElement("settings-page");
+    document.body.appendChild(closed);
+    await closed.updateComplete;
+    const input = closed.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
+    if (!input) throw new Error("Expected prompt input");
+    input.value = "hopeful science";
+    input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    await closed.updateComplete;
+    closed.shadowRoot?.querySelector<HTMLButtonElement>(".prompt-send-btn")?.click();
+    await closed.updateComplete;
+    closed.remove();
+
+    const reopened = document.createElement("settings-page");
+    document.body.appendChild(reopened);
+    await reopened.updateComplete;
+    const send = reopened.shadowRoot?.querySelector<HTMLButtonElement>(".prompt-send-btn");
+    expect(send?.textContent).toContain("Thinking…");
+    expect(send?.disabled).toBe(true);
+
+    finishFit();
+    await Promise.resolve();
+    await closed.updateComplete;
+    expect(store.savePatch).not.toHaveBeenCalled();
+    // The real store is observable and re-renders the page; this mock is not.
+    reopened.requestUpdate();
+    await reopened.updateComplete;
+    await reopened.updateComplete;
+
+    expect(store.savePatch).toHaveBeenCalledTimes(1);
+    expect(store.savePatch).toHaveBeenCalledWith(
+      "your-feed",
+      expect.objectContaining({
+        sourceWeights: expect.objectContaining({ following: 0.24, llm: 0.2 }) as unknown,
+      }),
+      { source_weights: "llm" },
+    );
+    expect(reopened.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.disabled).toBe(
+      false,
+    );
+    expect(reopened.shadowRoot?.querySelector(".prompt-send-btn")?.textContent).toContain("Send");
+  });
+
+  it("waits for the saved settings before giving a new prompt its share", async () => {
+    const store = testState.rootStore.preferencesStore;
+    store.hasLoaded = false;
+    store.fitLlmPrompt.mockImplementation((prompt: string) => {
+      store.llmPromptFitted = true;
+      store.llmPromptFresh = true;
+      store.llmPrompt = { promptKey: "v1", prompt, createdAt: "2026-09-30T10:00:00Z" };
+      return Promise.resolve(store.llmPrompt);
+    });
+    const element = document.createElement("settings-page");
+    document.body.appendChild(element);
+    await element.updateComplete;
+    await Promise.resolve();
+    await element.updateComplete;
+
+    const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
+    if (!input) throw new Error("Expected prompt input");
+    input.value = "hopeful science";
+    input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    await element.updateComplete;
+    element.shadowRoot?.querySelector<HTMLButtonElement>(".prompt-send-btn")?.click();
+    await element.updateComplete;
+    await Promise.resolve();
+    await element.updateComplete;
+
+    expect(store.fitLlmPrompt).toHaveBeenCalledWith("hopeful science");
+    expect(store.savePatch).not.toHaveBeenCalled();
+    expect(store.llmPromptFresh).toBe(true);
+  });
+
+  it("wakes a Prompt slider at zero when the prompt is replaced", async () => {
+    const store = testState.rootStore.preferencesStore;
+    store.llmPromptFitted = true;
+    store.llmPrompt = { promptKey: "v1", prompt: "old", createdAt: "2026-09-17T10:00:00Z" };
+    store.fitLlmPrompt.mockImplementation((prompt: string) => {
+      store.llmPromptFresh = true;
+      store.llmPrompt = { promptKey: "v2", prompt, createdAt: "2026-09-30T10:00:00Z" };
+      return Promise.resolve(store.llmPrompt);
+    });
+    const element = document.createElement("settings-page");
+    document.body.appendChild(element);
+    await element.updateComplete;
+
+    const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
+    if (!input) throw new Error("Expected prompt input");
+    input.value = "new";
+    input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    await element.updateComplete;
+    element.shadowRoot?.querySelector<HTMLButtonElement>(".prompt-send-btn")?.click();
+    await element.updateComplete;
+    await Promise.resolve();
+    await element.updateComplete;
+
+    expect(store.savePatch).toHaveBeenCalledWith(
+      "your-feed",
+      {
+        sourceWeights: {
+          following: 0.24,
+          networkLikes: 0.16,
+          authorsTopics: 0.2,
+          popular: 0.2,
+          llm: 0.2,
+        },
+      },
+      { source_weights: "llm" },
+    );
+  });
+
+  it("stops the prompt at the api's length limit and shows the count", async () => {
+    const element = document.createElement("settings-page");
+    document.body.appendChild(element);
+    await element.updateComplete;
+
+    const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
+    if (!input) throw new Error("Expected prompt input");
+    expect(input.getAttribute("maxlength")).toBe("2000");
+    input.value = "hopeful science";
+    input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    await element.updateComplete;
+
+    expect(element.shadowRoot?.querySelector(".prompt-count")?.textContent).toBe("15 / 2000");
+  });
+
+  it("asks for a new preview when a fitted prompt is replaced", async () => {
+    const store = testState.rootStore.preferencesStore;
+    testState.values.sourceWeights = {
+      following: 0.24,
+      networkLikes: 0.16,
+      authorsTopics: 0.2,
+      popular: 0.2,
+      llm: 0.2,
+    };
+    store.llmPromptFitted = true;
+    store.llmPrompt = { promptKey: "v1", prompt: "old", createdAt: "2026-09-17T10:00:00Z" };
+    store.fitLlmPrompt.mockImplementation((prompt: string) => {
+      store.llmPromptFresh = true;
+      store.llmPrompt = { promptKey: "v2", prompt, createdAt: "2026-09-29T10:00:00Z" };
+      return Promise.resolve(store.llmPrompt);
+    });
+    const element = document.createElement("settings-page");
+    document.body.appendChild(element);
+    await element.updateComplete;
+    const preview = element.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview");
+    expect(preview?.disabled).toBe(true);
+
+    const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
+    if (!input) throw new Error("Expected prompt input");
+    input.value = "new";
+    input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    await element.updateComplete;
+    element.shadowRoot?.querySelector<HTMLButtonElement>(".prompt-send-btn")?.click();
+    await element.updateComplete;
+    await Promise.resolve();
+    await element.updateComplete;
+
+    expect(store.savePatch).not.toHaveBeenCalled();
+    expect(preview?.disabled).toBe(false);
+  });
+
+  describe("Source dial", () => {
+    const FITTED_MIX = mix(0.24, 0.16, 0.2, 0.2, 0.2);
+
+    function fitPrompt(): void {
+      const store = testState.rootStore.preferencesStore;
+      store.llmPromptFitted = true;
+      store.llmPrompt = { promptKey: "v1", prompt: "old", createdAt: "2026-09-17T10:00:00Z" };
+    }
+
+    it.each([
+      { position: 0, label: "People you follow", shares: mix(1, 0, 0, 0) },
+      { position: 1, label: "Mostly people you follow", shares: mix(0.7, 0.1, 0.1, 0.1) },
+      { position: 2, label: "Balanced", shares: mix(0.5, 0.2, 0.15, 0.15) },
+      { position: 4, label: "New voices", shares: mix(0, 0.1, 0.45, 0.45) },
+    ])(
+      "sets the $position stop's mix, $label, and saves it with source_mix_master",
+      async ({ position, label, shares }) => {
+        const element = await mountSettings();
+        const dial = slider(element, "Source");
+
+        changeSlider(dial, position, "slider-preview");
+        await element.updateComplete;
+        expect(dial.valueText).toBe(label);
+        expect(element.shadowRoot?.querySelector(".source-value-link")?.textContent).toContain(
+          label,
+        );
+        expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+
+        changeSlider(dial, position);
+        expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledTimes(1);
+        expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
+          "your-feed",
+          { sourceWeights: shares },
+          { source_weights: "source_mix_master" },
+        );
+      },
+    );
+
+    it("saves nothing when the dial is released on the mix it already has", async () => {
+      const element = await mountSettings();
+      changeSlider(slider(element, "Source"), 3, "slider-preview");
+      await element.updateComplete;
+      changeSlider(slider(element, "Source"), 3);
+      expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { shares: mix(0.62, 0.14, 0.12, 0.12), position: 1.4, label: "Mostly people you follow" },
+      { shares: mix(0.58, 0.16, 0.13, 0.13), position: 1.6, label: "Balanced" },
+      { shares: mix(0.42, 0.2, 0.19, 0.19), position: 2.4, label: "Balanced" },
+      { shares: mix(0.38, 0.2, 0.21, 0.21), position: 2.6, label: "Mostly new voices" },
+    ])("shows the nearest label for a mix at $position", async ({ shares, position, label }) => {
+      testState.values.sourceWeights = shares;
+      const element = await mountSettings();
+      const dial = slider(element, "Source");
+      expect(dial.value).toBeCloseTo(position, 1);
+      expect(dial.valueText).toBe(label);
+      expect(element.shadowRoot?.querySelector(".source-value-link")?.textContent).toContain(label);
+    });
+
+    it("keeps a Prompt share and fits the stop's mix around it", async () => {
+      fitPrompt();
+      testState.values.sourceWeights = FITTED_MIX;
+      const element = await mountSettings();
+      const dial = slider(element, "Source");
+      // The Prompt share doesn't move the dial: the other four are still the default mix.
+      expect(dial.value).toBeCloseTo(3, 6);
+
+      changeSlider(dial, 0, "slider-preview");
+      await element.updateComplete;
+      changeSlider(dial, 0);
+
+      expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
+        "your-feed",
+        { sourceWeights: mix(0.8, 0, 0, 0, 0.2) },
+        { source_weights: "source_mix_master" },
+      );
+    });
+
+    // What the store holds is what the sliders show, on any fresh render (a
+    // reload, or another device that loads the same saved shares).
+    it("reads each saved stop back as the same position after a fresh render", async () => {
+      const presets = [
+        mix(1, 0, 0, 0),
+        mix(0.7, 0.1, 0.1, 0.1),
+        mix(0.5, 0.2, 0.15, 0.15),
+        mix(0.3, 0.2, 0.25, 0.25),
+        mix(0, 0.1, 0.45, 0.45),
+      ];
+      for (const [index, preset] of presets.entries()) {
+        testState.values.sourceWeights = preset;
+        for (let render = 0; render < 2; render++) {
+          document.body.replaceChildren();
+          const element = await mountSettings();
+          expect(slider(element, "Source").value).toBeCloseTo(index, 6);
+          await openSourcesView(element);
+          expect(sourceShares(element)).toEqual([
+            preset.following,
+            preset.networkLikes,
+            preset.authorsTopics,
+            preset.popular,
+          ]);
+        }
+      }
+    });
+  });
+
+  describe("Where posts come from", () => {
+    it("opens from the value link, then closes with focus back on the link", async () => {
+      const element = await mountSettings();
+      expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+
+      await openSourcesView(element);
+      expect(element.shadowRoot?.querySelector(".source-dial-card")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".tone-card")).toBeNull();
+      const back = element.shadowRoot?.querySelector<HTMLButtonElement>(
+        ".sources-view .variety-back-btn",
+      );
+      expect(back?.textContent.replace(/\s+/g, " ").trim()).toBe("Where posts come from");
+      expect(element.shadowRoot?.activeElement).toBe(back);
+      expect(element.shadowRoot?.querySelector(".variety-subtitle")?.textContent.trim()).toBe(
+        "Move one and the others make room. The bar shows what your feed holds now.",
+      );
+      expect(element.shadowRoot?.querySelector(".mix-panel-title")?.textContent).toBe(
+        "In your feed now",
+      );
+
+      await closeSourcesView(element);
+      expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+      expect(element.shadowRoot?.activeElement).toBe(
+        element.shadowRoot?.querySelector(".source-value-link"),
+      );
+      expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    });
+
+    it("has four bare rows with a dot, name, description, words and a slider", async () => {
+      const element = await mountSettings();
+      await openSourcesView(element);
+
+      const rows = Array.from(element.shadowRoot?.querySelectorAll(".source-row") ?? []);
+      expect(rows.map((row) => row.querySelector(".source-row-name")?.textContent.trim())).toEqual([
+        "People you follow",
+        "Liked by them",
+        "Your interests",
+        "Popular",
+      ]);
+      expect(
+        rows.map((row) => row.querySelector(".source-row-description")?.textContent.trim()),
+      ).toEqual([
+        "Posts from accounts you follow",
+        "Posts the people you follow liked",
+        "Authors and topics you've liked before",
+        "Trending across all of Bluesky",
+      ]);
+      expect(rows.every((row) => row.querySelector(".source-dot") !== null)).toBe(true);
+      expect(rows.some((row) => row.classList.contains("control-card"))).toBe(false);
+      expect(rows.map((row) => row.getAttribute("style"))).toEqual([
+        "--source-color: var(--bluesky-brand);",
+        "--source-color: var(--color-data-liked);",
+        "--source-color: var(--color-data-interests);",
+        "--source-color: var(--color-data-popular);",
+      ]);
+      expect(rows.map((row) => row.querySelector(".control-value")?.textContent)).toEqual([
+        "Some",
+        "Some",
+        "Some",
+        "Some",
+      ]);
+      for (const name of SOURCE_ROW_NAMES) {
+        const row = slider(element, `${name} amount`);
+        expect([row.min, row.max, row.step]).toEqual([0, 1, 0.01]);
+        expect([row.scaleMin, row.scaleMax]).toEqual([0, 1]);
+      }
+      expect(slider(element, "People you follow amount").valueText).toBe("Some, 30%");
+      expect(slider(element, "Your interests amount").valueText).toBe("Some, 25%");
+      expect(element.shadowRoot?.querySelector(".prompt-card")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".mix-bar")?.nextElementSibling).toBeNull();
+    });
+
+    it("draws a bar that matches the saved shares, with a text alternative", async () => {
+      testState.values.sourceWeights = mix(0.55, 0.15, 0.2, 0.1);
+      const element = await mountSettings();
+      await openSourcesView(element);
+
+      const bar = element.shadowRoot?.querySelector<HTMLElement>(".mix-bar");
+      expect(bar?.getAttribute("role")).toBe("img");
+      expect(bar?.getAttribute("aria-label")).toBe(
+        "In your feed now: People you follow 55%, Liked by them 15%, Your interests 20%, Popular 10%",
+      );
+      // Segments are sized by flex-grow (share times 100) from a zero basis.
+      const grows = Array.from(bar?.querySelectorAll<HTMLElement>(".mix-segment") ?? []).map(
+        (segment) => Number.parseFloat(segment.style.flexGrow),
+      );
+      expect(grows).toHaveLength(4);
+      grows.forEach((grow, index) => {
+        expect(grow).toBeCloseTo([55, 15, 20, 10][index] ?? -1, 6);
+      });
+      expect(grows.reduce((sum, grow) => sum + grow, 0)).toBeCloseTo(100, 6);
+      expect(
+        Array.from(bar?.querySelectorAll<HTMLElement>(".mix-segment") ?? []).some(
+          (segment) => segment.style.width !== "",
+        ),
+      ).toBe(false);
+      expect(settingsPageStyles.cssText).toMatch(
+        /\.mix-segment\s*\{[^}]*flex:\s*0 0 0[^}]*transition:\s*flex-grow/s,
+      );
+      expect(bar?.querySelector("legend, .legend")).toBeNull();
+    });
+
+    it("adds a Prompt segment only while its share is above zero", async () => {
+      const store = testState.rootStore.preferencesStore;
+      store.llmPromptFitted = true;
+      store.llmPrompt = { promptKey: "v1", prompt: "old", createdAt: "2026-09-17T10:00:00Z" };
+      testState.values.sourceWeights = mix(0.24, 0.16, 0.2, 0.2, 0.2);
+      const element = await mountSettings();
+      await openSourcesView(element);
+
+      const bar = element.shadowRoot?.querySelector<HTMLElement>(".mix-bar");
+      expect(bar?.querySelectorAll(".mix-segment")).toHaveLength(5);
+      expect(bar?.getAttribute("aria-label")).toBe(
+        "In your feed now: People you follow 24%, Liked by them 16%, Your interests 20%, Popular 20%, Prompt 20%",
+      );
+      expect(bar?.lastElementChild?.getAttribute("style")).toContain("var(--color-data-prompt)");
+      // Prompt has no row here: its slider stays in Features in progress.
+      expect(element.shadowRoot?.querySelectorAll(".source-row")).toHaveLength(4);
+
+      document.body.replaceChildren();
+      testState.values.sourceWeights = mix(0.3, 0.2, 0.25, 0.25);
+      const without = await mountSettings();
+      await openSourcesView(without);
+      expect(without.shadowRoot?.querySelectorAll(".mix-segment")).toHaveLength(4);
+      expect(
+        without.shadowRoot?.querySelector(".mix-bar")?.getAttribute("aria-label"),
+      ).not.toContain("Prompt");
+    });
+
+    it.each([
+      { share: 0, word: "None" },
+      { share: 0.01, word: "Very few" },
+      { share: 0.09, word: "Very few" },
+      { share: 0.1, word: "A few" },
+      { share: 0.19, word: "A few" },
+      { share: 0.2, word: "Some" },
+      { share: 0.34, word: "Some" },
+      { share: 0.35, word: "A lot" },
+      { share: 0.49, word: "A lot" },
+      { share: 0.5, word: "Most" },
+      { share: 0.99, word: "Most" },
+      { share: 1, word: "All" },
+    ])("says $word for a share of $share", async ({ share, word }) => {
+      testState.values.sourceWeights = mix(share, Math.round((1 - share) * 100) / 100, 0, 0);
+      const element = await mountSettings();
+      await openSourcesView(element);
+
+      const following = slider(element, "People you follow amount");
+      expect(labelValue(following).textContent).toBe(word);
+      expect(following.valueText).toBe(`${word}, ${String(Math.round(share * 100))}%`);
+      // The visible words are hidden from screen readers; the slider says them.
+      expect(labelValue(following).getAttribute("aria-hidden")).toBe("true");
+    });
+
+    it.each([
+      {
+        name: "People you follow",
+        origin: "following",
+        expected: mix(0.5, 0.14, 0.18, 0.18),
+      },
+      {
+        name: "Liked by them",
+        origin: "network_likes",
+        expected: mix(0.19, 0.5, 0.16, 0.15),
+      },
+      {
+        name: "Your interests",
+        origin: "authors_topics",
+        expected: mix(0.2, 0.13, 0.5, 0.17),
+      },
+      {
+        name: "Popular",
+        origin: "popular",
+        expected: mix(0.2, 0.13, 0.17, 0.5),
+      },
+    ])(
+      "moving $name to 50% shares what is left among the others and saves with $origin",
+      async ({ name, origin, expected }) => {
+        const element = await mountSettings();
+        await openSourcesView(element);
+        const row = slider(element, `${name} amount`);
+
+        changeSlider(row, 0.5, "slider-preview");
+        await element.updateComplete;
+        // The words, the other rows and the bar follow the drag before anything is saved.
+        expect(row.valueText).toBe("Most, 50%");
+        expect(sourceShares(element)).toEqual([
+          expected.following,
+          expected.networkLikes,
+          expected.authorsTopics,
+          expected.popular,
+        ]);
+        const label = element.shadowRoot?.querySelector(".mix-bar")?.getAttribute("aria-label");
+        expect(label).toContain(`${name} 50%`);
+        expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+
+        changeSlider(row, 0.5);
+        expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledTimes(1);
+        expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
+          "your-feed",
+          { sourceWeights: expected },
+          { source_weights: origin },
+        );
+      },
+    );
+
+    it("keeps the others in proportion to what they had", async () => {
+      const element = await mountSettings();
+      await openSourcesView(element);
+      changeSlider(slider(element, "People you follow amount"), 0.58, "slider-preview");
+      await element.updateComplete;
+
+      // 0.2 : 0.25 : 0.25 before; 0.42 shared out after.
+      const [, networkLikes, authorsTopics, popular] = sourceShares(element);
+      expect(networkLikes).toBeCloseTo(0.12, 2);
+      expect(authorsTopics).toBeCloseTo(0.15, 2);
+      expect(popular).toBeCloseTo(0.15, 2);
+      expect((networkLikes ?? 0) + (authorsTopics ?? 0) + (popular ?? 0) + 0.58).toBeCloseTo(1, 10);
+    });
+
+    it("lets a source go to None, and gives the mix back when dragged home in one drag", async () => {
+      const element = await mountSettings();
+      await openSourcesView(element);
+      const following = slider(element, "People you follow amount");
+
+      changeSlider(following, 0, "slider-preview");
+      await element.updateComplete;
+      expect(sourceShares(element)).toEqual([0, 0.28, 0.36, 0.36]);
+      expect(labelValue(following).textContent).toBe("None");
+
+      changeSlider(following, 0.3, "slider-preview");
+      await element.updateComplete;
+      expect(sourceShares(element)).toEqual([0.3, 0.2, 0.25, 0.25]);
+      expect(labelValue(following).textContent).toBe("Some");
+
+      // Released where it started: the mix is unchanged, so nothing is saved.
+      changeSlider(following, 0.3);
+      expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    });
+
+    it("starts the next drag from the saved mix, not from the last preview", async () => {
+      const element = await mountSettings();
+      await openSourcesView(element);
+      const following = slider(element, "People you follow amount");
+      changeSlider(following, 0.6, "slider-preview");
+      await element.updateComplete;
+      changeSlider(following, 0.6);
+      expect(lastSavedWeights().following).toBe(0.6);
+      await element.updateComplete;
+
+      // The mock store keeps what was saved, as the real one does.
+      expect(sourceShares(element)[0]).toBeCloseTo(0.6, 6);
+    });
+
+    it("closes when the feed changes and does not come back", async () => {
+      const element = await mountSettings();
+      await openSourcesView(element);
+      expect(element.shadowRoot?.querySelector(".sources-view")).not.toBeNull();
+
+      element.selectedAlgorithm = "best-of-friends";
+      await element.updateComplete;
+      await element.updateComplete;
+      expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+
+      element.selectedAlgorithm = "your-feed";
+      await element.updateComplete;
+      await element.updateComplete;
+      expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".source-dial-card")).not.toBeNull();
+    });
+  });
+
+  describe("source locks are gone", () => {
+    it.each([
+      { feed: "your-feed", fitted: false },
+      { feed: "your-feed", fitted: true },
+      { feed: "best-of-friends", fitted: false },
+      { feed: "random", fitted: false },
+    ] as const)(
+      "has no lock button on $feed (prompt fitted: $fitted)",
+      async ({ feed, fitted }) => {
+        const store = testState.rootStore.preferencesStore;
+        if (fitted) {
+          store.llmPromptFitted = true;
+          store.llmPrompt = { promptKey: "v1", prompt: "old", createdAt: "2026-09-17T10:00:00Z" };
+          testState.values.sourceWeights = mix(0.24, 0.16, 0.2, 0.2, 0.2);
+        }
+        const element = await mountSettings(feed);
+        const noLocks = (): void => {
+          expect(element.shadowRoot?.querySelector(".source-lock-btn")).toBeNull();
+          expect(
+            element.shadowRoot?.querySelector('[aria-pressed]:not([aria-pressed="false"])'),
+          ).toBeNull();
+          const labels = Array.from(element.shadowRoot?.querySelectorAll("button") ?? []).map(
+            (button) => button.getAttribute("aria-label") ?? "",
+          );
+          expect(labels.filter((label) => /lock/i.test(label))).toEqual([]);
+        };
+        noLocks();
+        if (feed === "your-feed") {
+          await openSourcesView(element);
+          noLocks();
+        }
+      },
+    );
+
+    it("lets every source be moved, including all but one at zero", async () => {
+      testState.values.sourceWeights = mix(0, 0, 0, 1);
+      const element = await mountSettings();
+      await openSourcesView(element);
+      for (const name of SOURCE_ROW_NAMES) {
+        const row = slider(element, `${name} amount`);
+        expect(row.disabled).toBe(false);
+        expect(row.max).toBe(1);
+      }
+    });
+  });
+
+  describe("Best of Friends and Random", () => {
+    it.each(["best-of-friends", "random"] as const)(
+      "keep the fixed source card and have no Source dial on %s",
+      async (feed) => {
+        const element = await mountSettings(feed);
+        expect(element.shadowRoot?.querySelector(".source-dial-card")).toBeNull();
+        expect(element.shadowRoot?.querySelector(".source-value-link")).toBeNull();
+        expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+        const fixed = element.shadowRoot?.querySelector(".fixed-source");
+        expect(fixed?.textContent).toContain(feed === "random" ? "Random" : "Following");
+        const labels = Array.from(
+          element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
+        ).map((candidate) => candidate.ariaLabel);
+        expect(labels).not.toContain("Source");
+      },
+    );
   });
 
   it.each([
-    { value: 0, label: "0 · Min Politics" },
-    { value: 0.5, label: "0.5 · Less Politics" },
-    { value: 1, label: "1.0 · Default" },
-    { value: 1.5, label: "1.5 · More Politics" },
-    { value: 2, label: "2.0 · Max Politics" },
+    { value: 0, label: "Far less politics" },
+    { value: 0.5, label: "Less politics" },
+    { value: 1, label: "No change" },
+    { value: 1.5, label: "More politics" },
+    { value: 2, label: "Far more politics" },
   ])(
     "shows saved Politics $value with its label in the slider and explanation",
     async ({ value, label }) => {
@@ -621,6 +1494,42 @@ describe("SettingsPage", () => {
     },
   );
 
+  it.each(["your-feed", "best-of-friends"] as const)(
+    "renders and independently saves variety sliders for %s",
+    async (feedName) => {
+      testState.values.authorPenalty = 0.2;
+      testState.values.topicPenalty = 0.8;
+      const element = document.createElement("settings-page");
+      element.selectedAlgorithm = feedName;
+      document.body.appendChild(element);
+      await element.updateComplete;
+      await openVarietyView(element);
+
+      const author = penaltySlider(element, "Same person again");
+      const topic = penaltySlider(element, "Same topic again");
+      // The sliders run the other way from the saved values.
+      expect(author.value).toBe(0.8);
+      expect(author.min).toBe(0);
+      expect(author.max).toBe(1);
+      expect(author.step).toBe(0.1);
+      expect(topic.value).toBe(0.2);
+
+      changeSlider(author, 0.4, "slider-preview");
+      await element.updateComplete;
+      expect(author.value).toBe(0.4);
+      expect(topic.value).toBe(0.2);
+      expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+
+      changeSlider(author, 0.4);
+      await Promise.resolve();
+      expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledExactlyOnceWith(
+        feedName,
+        { authorPenalty: 0.6 },
+        {},
+      );
+    },
+  );
+
   it.each(POLITICS_FEEDS)(
     "previews Politics input locally and commits %s on release",
     async (feedName) => {
@@ -629,21 +1538,21 @@ describe("SettingsPage", () => {
       document.body.appendChild(element);
       await element.updateComplete;
 
-      changeSlider(politicsSlider(element), 0.5, "slider-preview");
+      changeSlider(politicsSlider(element), 1, "slider-preview");
       await element.updateComplete;
-      expect(politicsSlider(element).value).toBe(0.5);
-      expect(testState.values.politics).toBe(1);
+      expect(politicsSlider(element).value).toBe(1);
+      expect(testState.values.politics).toBe(0.5);
       expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
 
-      changeSlider(politicsSlider(element), 0.5);
+      changeSlider(politicsSlider(element), 1);
       await Promise.resolve();
       await element.updateComplete;
       expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledExactlyOnceWith(
         feedName,
-        { politics: 0.5 },
+        { politics: 1 },
         {},
       );
-      expect(testState.values.politics).toBe(0.5);
+      expect(testState.values.politics).toBe(1);
       expect(
         element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
       ).toBe(false);
@@ -711,9 +1620,9 @@ describe("SettingsPage", () => {
       changeSlider(politicsSlider(element), 2);
       await Promise.resolve();
       await element.updateComplete;
-      expect(
-        element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.disabled,
-      ).toBe(false);
+      await openVarietyView(element);
+      expect(resetLink(element).disabled).toBe(false);
+      await closeVarietyView(element);
 
       element.shadowRoot
         ?.querySelector<HTMLButtonElement>('[aria-label="Undo last settings change"]')
@@ -722,10 +1631,11 @@ describe("SettingsPage", () => {
       await element.updateComplete;
       expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenLastCalledWith(
         feedName,
-        { politics: 1 },
+        { politics: 0.5 },
         {},
+        ...presetArgs(feedName),
       );
-      expect(politicsSlider(element).value).toBe(1);
+      expect(politicsSlider(element).value).toBe(0.5);
 
       element.shadowRoot
         ?.querySelector<HTMLButtonElement>('[aria-label="Redo last settings change"]')
@@ -739,18 +1649,19 @@ describe("SettingsPage", () => {
       );
       expect(politicsSlider(element).value).toBe(2);
 
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.click();
+      await openVarietyView(element);
+      resetLink(element).click();
       await Promise.resolve();
       await element.updateComplete;
       expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenLastCalledWith(
         feedName,
-        expect.objectContaining({ politics: 1 }),
-        feedName === "your-feed" ? { source_weights: "reset_defaults" } : {},
+        expect.objectContaining({ politics: 0.5 }),
+        expect.objectContaining({ politics: "reset_defaults" }),
+        ...presetArgs(feedName),
       );
-      expect(politicsSlider(element).value).toBe(1);
-      expect(
-        element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.disabled,
-      ).toBe(true);
+      expect(resetLink(element).disabled).toBe(true);
+      await closeVarietyView(element);
+      expect(politicsSlider(element).value).toBe(0.5);
 
       element.shadowRoot
         ?.querySelector<HTMLButtonElement>('[aria-label="Undo last settings change"]')
@@ -761,6 +1672,7 @@ describe("SettingsPage", () => {
         feedName,
         expect.objectContaining({ politics: 2 }),
         feedName === "your-feed" ? { source_weights: "undo" } : {},
+        ...presetArgs(feedName),
       );
       expect(politicsSlider(element).value).toBe(2);
     },
@@ -775,13 +1687,13 @@ describe("SettingsPage", () => {
       document.body.appendChild(element);
       await element.updateComplete;
 
-      changeSlider(politicsSlider(element), 0.5, "slider-preview");
+      changeSlider(politicsSlider(element), 1, "slider-preview");
       await element.updateComplete;
-      changeSlider(politicsSlider(element), 0.5);
+      changeSlider(politicsSlider(element), 1);
       await Promise.resolve();
       await element.updateComplete;
 
-      expect(politicsSlider(element).value).toBe(1);
+      expect(politicsSlider(element).value).toBe(0.5);
       expect(element.shadowRoot?.querySelector(".settings-error")?.textContent).toContain(
         "Settings could not be updated",
       );
@@ -823,6 +1735,8 @@ describe("SettingsPage", () => {
         freshness: testState.values.freshness,
         purpose: testState.values.purpose,
         politics: 0,
+        authorPenalty: 0.7,
+        topicPenalty: 0.7,
         ...(feedName === "your-feed" ? { sourceWeights: testState.values.sourceWeights } : {}),
       };
       expect(testState.rootStore.settingsPreviewStore.preview).toHaveBeenCalledExactlyOnceWith(
@@ -851,18 +1765,13 @@ describe("SettingsPage", () => {
       document.body.appendChild(element);
       await element.updateComplete;
       expect(element.shadowRoot?.querySelector(".politics-card")).toBeNull();
-      expect(
-        element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.disabled,
-      ).toBe(true);
+      await openVarietyView(element);
+      expect(resetLink(element).disabled).toBe(true);
 
-      const freshness = Array.from(
-        element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-      ).find((slider) => slider.ariaLabel === "Time Window");
-      if (!freshness) throw new Error("Time Window slider was not rendered");
-      changeSlider(freshness, 2);
+      changeSlider(slider(element, "Show posts from"), 2);
       await Promise.resolve();
       await element.updateComplete;
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.click();
+      resetLink(element).click();
       await Promise.resolve();
       await element.updateComplete;
       const resetPatch: unknown =
@@ -887,29 +1796,40 @@ describe("SettingsPage", () => {
     },
   );
 
-  it("persists Ranking controls immediately and enables Preview", async () => {
+  it("uses one continuous Tone slider for Ranking and enables Preview", async () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
-    const sliders = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    );
 
-    sliders
-      .find((slider) => slider.ariaLabel === "Constructive weight")
-      ?.dispatchEvent(
-        new CustomEvent("slider-change", {
-          bubbles: true,
-          composed: true,
-          detail: { value: 0.65 },
-        }),
-      );
+    const balance = purposeSlider(element);
+    expect(balance).toMatchObject({
+      min: 0,
+      max: 1,
+      step: 0.01,
+      value: 0.5,
+      valueText: "A mix",
+    });
+    await balance.updateComplete;
+    expect(balance.shadowRoot?.querySelector(".value")).toBeNull();
+    expect(balance.ariaLabel).toBe("Tone");
+    expect(labelValue(balance).textContent).toBe("A mix");
+    expect(labelValue(balance).getAttribute("aria-hidden")).toBe("true");
+    expect(element.shadowRoot?.querySelectorAll(".tone-card icon-range-slider")).toHaveLength(1);
+    expect(element.shadowRoot?.querySelectorAll(".tone-card .component-title")).toHaveLength(1);
+    expect(element.shadowRoot?.querySelector(".tone-card")?.textContent).not.toContain("%");
+
+    changeSlider(balance, 0.63, "slider-preview");
+    await element.updateComplete;
+    expect(labelValue(purposeSlider(element)).textContent).toBe("Leans constructive");
+    expect(purposeSlider(element).valueText).toBe("Leans constructive");
+
+    changeSlider(purposeSlider(element), 0.63);
     await Promise.resolve();
     await element.updateComplete;
 
-    expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
+    expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenLastCalledWith(
       "your-feed",
-      { purpose: 0.65 },
+      { purpose: 0.63 },
       {},
     );
     expect(
@@ -923,20 +1843,23 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const settingsHistory = element.shadowRoot?.querySelector<HTMLButtonElement>(
-      ".header-row > .history-btn",
+    const historyButtons = Array.from(
+      element.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+        ".header-row > .history-actions > .history-btn",
+      ) ?? [],
     );
-    expect(settingsHistory?.textContent.trim()).toBe("Undo");
-    expect(settingsHistory?.querySelector("wa-icon")?.getAttribute("name")).toBe("undo");
+    expect(
+      historyButtons.map((button) => button.querySelector("wa-icon")?.getAttribute("name")),
+    ).toEqual(["undo", "redo"]);
     expect(settingsPageStyles.cssText).toMatch(/\.history-btn\s*\{[^}]*background:\s*transparent/s);
     expect(settingsPageStyles.cssText).toMatch(
-      /\.history-btn\s*\{[^}]*border-color:\s*var\(--bluesky-border\)/s,
+      /\.history-btn\s*\{[^}]*border-color:\s*var\(--color-border-default\)/s,
     );
     expect(settingsPageStyles.cssText).toMatch(
-      /\.mobile-preview-btn\s*\{[^}]*background:\s*var\(--bluesky-brand\)/s,
+      /\.mobile-preview-btn\s*\{[^}]*background:\s*var\(--color-background-action\)/s,
     );
     expect(settingsPageStyles.cssText).toMatch(
-      /\.update-preview-btn\s*\{[^}]*background:\s*var\(--bluesky-brand\)/s,
+      /\.update-preview-btn\s*\{[^}]*background:\s*var\(--color-background-action\)/s,
     );
     expect(settingsPageStyles.cssText).toMatch(
       /@media \(min-width: 1024px\)[\s\S]*\.update-preview-btn\s*\{[^}]*left:\s*50%/s,
@@ -944,10 +1867,10 @@ describe("SettingsPage", () => {
     expect(
       Array.from(element.shadowRoot?.querySelector(".header-row")?.children ?? [])
         .filter((child) =>
-          ["mobile-preview-row", "history-btn", "reset-defaults-btn"].includes(child.className),
+          ["mobile-preview-row", "history-actions", "reset-defaults-btn"].includes(child.className),
         )
         .map((child) => child.className),
-    ).toEqual(["mobile-preview-row", "history-btn", "reset-defaults-btn"]);
+    ).toEqual(["mobile-preview-row", "history-actions"]);
     expect(
       element.shadowRoot?.querySelector(".mobile-preview-row > .mobile-preview-btn"),
     ).not.toBeNull();
@@ -967,7 +1890,7 @@ describe("SettingsPage", () => {
     expect(element.shadowRoot?.querySelector(".percentage-suffix")).toBeNull();
     expect(element.shadowRoot?.textContent).not.toContain("Enter a whole percentage");
     expect(settingsPageStyles.cssText).toMatch(
-      /@media \(max-width: 767px\)[\s\S]*grid-template-columns:\s*36px max-content minmax\(0, 1fr\) repeat\(3, minmax\(0, 6\.25rem\)\)/s,
+      /@media \(max-width: 767px\)[\s\S]*grid-template-columns:\s*36px max-content minmax\(0, 1fr\) minmax\(0, 6\.25rem\) auto/s,
     );
     expect(settingsPageStyles.cssText).toMatch(
       /@media \(max-width: 479px\)[\s\S]*\.mobile-preview-row\s*\{[^}]*grid-row:\s*2[^}]*grid-column:\s*1 \/ -1[^}]*justify-content:\s*center/s,
@@ -979,20 +1902,24 @@ describe("SettingsPage", () => {
       /@media \(max-width: 1023px\)[\s\S]*h1\s*\{[^}]*overflow:\s*visible[^}]*text-overflow:\s*clip/s,
     );
     expect(settingsPageStyles.cssText).toMatch(
-      /\.mobile-preview-status\s*\{[^}]*font-size:\s*1\.125rem[^}]*font-weight:\s*800/s,
+      /\.mobile-preview-status\s*\{[^}]*font-size:\s*1\.125rem[^}]*font-weight:\s*700/s,
     );
     expect(settingsPageStyles.cssText).toMatch(/\.component-title\s*\{[^}]*min-height:\s*32px/s);
   });
 
-  it("does not show an info control beside the Sources heading", async () => {
+  it("has no Sources heading or info control", async () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
 
     expect(element.shadowRoot?.querySelector('[aria-label="Learn more about Sources"]')).toBeNull();
+    expect(element.shadowRoot?.querySelector(".section-candidate")).toBeNull();
+    // The team-only box is the only boxed section left, with the only heading.
     expect(
-      element.shadowRoot?.querySelector(".section-candidate .section-heading")?.textContent.trim(),
-    ).toBe("Sources");
+      Array.from(element.shadowRoot?.querySelectorAll(".section-heading") ?? []).map((heading) =>
+        heading.textContent.trim().replace(/\s+/g, " "),
+      ),
+    ).toEqual(["Features in progress (visible to team only) i"]);
   });
 
   it("keeps Preview available during baseline loading and background refresh", async () => {
@@ -1002,16 +1929,9 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const freshness = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Time Window");
-    freshness?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 2 },
-      }),
-    );
+    await openVarietyView(element);
+    const freshness = slider(element, "Show posts from");
+    changeSlider(freshness, 2);
     await Promise.resolve();
     await element.updateComplete;
 
@@ -1047,13 +1967,11 @@ describe("SettingsPage", () => {
     expect(settingsPageStyles.cssText).toMatch(
       /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.preview-butterfly\s*\{[^}]*animation:\s*none/s,
     );
-    expect(element.shadowRoot?.querySelector(".preview-generation-overlay wa-spinner")).not.toBeNull();
-    expect(element.shadowRoot?.querySelector(".preview-viewport")?.classList).toContain(
-      "is-busy",
-    );
-    expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
-      true,
-    );
+    expect(
+      element.shadowRoot?.querySelector(".preview-generation-overlay wa-spinner"),
+    ).not.toBeNull();
+    expect(element.shadowRoot?.querySelector(".preview-viewport")?.classList).toContain("is-busy");
+    expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(true);
   });
 
   it("restores preview interaction after an unexpected generation failure", async () => {
@@ -1064,16 +1982,9 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const freshness = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Time Window");
-    freshness?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 2 },
-      }),
-    );
+    await openVarietyView(element);
+    const freshness = slider(element, "Show posts from");
+    changeSlider(freshness, 2);
     await Promise.resolve();
     await element.updateComplete;
 
@@ -1110,18 +2021,15 @@ describe("SettingsPage", () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
-    expect(element.shadowRoot?.querySelector(".preview-movement-help")).toBeNull();
-
-    const freshness = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Time Window");
-    freshness?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 2 },
-      }),
+    // Nothing to compare with yet: the hint, and an empty live region.
+    expect(element.shadowRoot?.querySelector(".preview-moves-hint")?.textContent).toBe(
+      "Change a setting and watch it move.",
     );
+    expect(element.shadowRoot?.querySelector(".preview-moves")?.textContent).toBe("");
+
+    await openVarietyView(element);
+    const freshness = slider(element, "Show posts from");
+    changeSlider(freshness, 2);
     await Promise.resolve();
     await element.updateComplete;
 
@@ -1149,10 +2057,10 @@ describe("SettingsPage", () => {
     expect(element.shadowRoot?.querySelector(".mobile-preview-status")?.textContent.trim()).toBe(
       "Generating preview",
     );
-    expect(element.shadowRoot?.querySelector(".preview-generation-overlay wa-spinner")).not.toBeNull();
-    expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
-      true,
-    );
+    expect(
+      element.shadowRoot?.querySelector(".preview-generation-overlay wa-spinner"),
+    ).not.toBeNull();
+    expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(true);
     expect(feed.shadowRoot?.textContent).toContain("Loading your current feed");
     expect(feed.shadowRoot?.textContent).not.toContain("No posts are available");
 
@@ -1169,9 +2077,7 @@ describe("SettingsPage", () => {
       "Reordering feed",
     );
     expect(element.shadowRoot?.querySelector(".preview-generation-overlay")).toBeNull();
-    expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
-      true,
-    );
+    expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(true);
 
     finishAnimation?.();
     await vi.waitFor(() => {
@@ -1183,14 +2089,9 @@ describe("SettingsPage", () => {
     expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
       false,
     );
-    expect(element.shadowRoot?.querySelector(".preview-movement-help")?.textContent.trim()).toBe(
-      "Here’s how far up or down each post moved",
-    );
-
-    testState.rootStore.settingsPreviewStore.lastPreviewRequestId = null;
-    element.requestUpdate();
-    await element.updateComplete;
-    expect(element.shadowRoot?.querySelector(".preview-movement-help")).not.toBeNull();
+    // The mocked store has no baseline, so there is still nothing to count.
+    expect(element.shadowRoot?.querySelector(".preview-moves")?.textContent).toBe("");
+    expect(element.shadowRoot?.querySelector(".preview-moves-hint")).not.toBeNull();
   });
 
   it("recovers a 409 by synchronizing the captured snapshot and regenerating once", async () => {
@@ -1212,16 +2113,9 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const freshness = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Time Window");
-    freshness?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 2 },
-      }),
-    );
+    await openVarietyView(element);
+    const freshness = slider(element, "Show posts from");
+    changeSlider(freshness, 2);
     await Promise.resolve();
     await element.updateComplete;
 
@@ -1263,17 +2157,10 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const freshness = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Time Window");
+    await openVarietyView(element);
+    const freshness = slider(element, "Show posts from");
     const changeFreshness = (value: number): void => {
-      freshness?.dispatchEvent(
-        new CustomEvent("slider-change", {
-          bubbles: true,
-          composed: true,
-          detail: { value },
-        }),
-      );
+      changeSlider(freshness, value);
     };
     changeFreshness(2);
     await Promise.resolve();
@@ -1318,16 +2205,8 @@ describe("SettingsPage", () => {
     await element.updateComplete;
 
     try {
-      const freshness = Array.from(
-        element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-      ).find((slider) => slider.ariaLabel === "Time Window");
-      freshness?.dispatchEvent(
-        new CustomEvent("slider-change", {
-          bubbles: true,
-          composed: true,
-          detail: { value: 2 },
-        }),
-      );
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
       await Promise.resolve();
       await element.updateComplete;
 
@@ -1352,7 +2231,7 @@ describe("SettingsPage", () => {
     }
   });
 
-  it("keeps preview diagnostics and the movement explanation hidden before a preview", async () => {
+  it("keeps preview diagnostics hidden and announces no movement before a preview", async () => {
     testState.rootStore.settingsPreviewStore.baselineRefreshError = "offline";
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
@@ -1363,7 +2242,7 @@ describe("SettingsPage", () => {
         ".baseline-refresh-error, .preview-warning, .preview-sync-status",
       ),
     ).toBeNull();
-    expect(element.shadowRoot?.querySelector(".preview-movement-help")).toBeNull();
+    expect(element.shadowRoot?.querySelector(".preview-moves")?.textContent).toBe("");
   });
 
   it("coalesces lifecycle syncs without starting a repeating timer", async () => {
@@ -1470,7 +2349,7 @@ describe("SettingsPage", () => {
     }
   });
 
-  it("rolls back history when Defaults cannot be saved", async () => {
+  it("rolls back history when reset cannot be saved", async () => {
     testState.values.freshness = 2;
     testState.rootStore.preferencesStore.savePatch.mockResolvedValue(false);
     const element = document.createElement("settings-page");
@@ -1479,7 +2358,8 @@ describe("SettingsPage", () => {
     await Promise.resolve();
     await element.updateComplete;
 
-    element.shadowRoot?.querySelector<HTMLButtonElement>(".reset-defaults-btn")?.click();
+    await openVarietyView(element);
+    resetLink(element).click();
     await Promise.resolve();
     await element.updateComplete;
 
@@ -1498,31 +2378,14 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const sliders = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    );
-    sliders
-      .find((slider) => slider.ariaLabel === "Time Window")
-      ?.dispatchEvent(
-        new CustomEvent("slider-change", {
-          bubbles: true,
-          composed: true,
-          detail: { value: 2 },
-        }),
-      );
+    await openVarietyView(element);
+    changeSlider(slider(element, "Show posts from"), 2);
     await Promise.resolve();
     await element.updateComplete;
+    await closeVarietyView(element);
 
     testState.rootStore.preferencesStore.savePatch.mockResolvedValueOnce(false);
-    sliders
-      .find((slider) => slider.ariaLabel === "Constructive weight")
-      ?.dispatchEvent(
-        new CustomEvent("slider-change", {
-          bubbles: true,
-          composed: true,
-          detail: { value: 0.65 },
-        }),
-      );
+    changeSlider(purposeSlider(element), 0.65);
     await Promise.resolve();
     await element.updateComplete;
 
@@ -1537,31 +2400,179 @@ describe("SettingsPage", () => {
       "your-feed",
       { freshness: 5 },
       {},
+      "balanced",
     );
   });
 
-  it("uses question icons and removes the combined Ranking explanation button", async () => {
+  it("uses info icons and removes the combined Ranking explanation button", async () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
+    const icons = () =>
+      Array.from(element.shadowRoot?.querySelectorAll(".component-title .info-icon") ?? []);
 
-    expect(element.shadowRoot?.querySelectorAll(".component-title .question-icon").length).toBe(8);
+    // Source, Tone, Politics and Prompt.
+    expect(icons()).toHaveLength(4);
+    expect(icons().every((icon) => icon.textContent === "i")).toBe(true);
+    expect(icons().every((icon) => icon.getAttribute("aria-hidden") === "true")).toBe(true);
     expect(element.shadowRoot?.textContent).not.toContain("Engaging vs. Constructive");
     expect(element.shadowRoot?.querySelector(".master-label")).toBeNull();
+    await openVarietyView(element);
+    expect(icons()).toHaveLength(3);
   });
 
-  it("opens Liked by Following details with its current weight", async () => {
+  it("updates each label-row value while dragging and hides it from screen readers", async () => {
+    const element = await mountSettings();
+    const drag = async (label: string, value: number, shown: string): Promise<void> => {
+      const target = slider(element, label);
+      changeSlider(target, value, "slider-preview");
+      await element.updateComplete;
+      expect(labelValue(target).textContent).toBe(shown);
+      expect(labelValue(target).getAttribute("aria-hidden")).toBe("true");
+    };
+
+    // The Source dial's value is a link to the screen, so it is read by its text.
+    changeSlider(slider(element, "Source"), 1, "slider-preview");
+    await element.updateComplete;
+    expect(element.shadowRoot?.querySelector(".source-value-link")?.textContent).toContain(
+      "Mostly people you follow",
+    );
+    await drag("Tone", 0.9, "Most constructive");
+    await drag("Politics multiplier", 1.5, "More politics");
+    await openVarietyView(element);
+    await drag("Show posts from", 2, "Past 24 hours");
+    await drag("Same person again", 0.2, "Rarely");
+    await drag("Same topic again", 0.9, "Often");
+    await closeVarietyView(element);
+    await openSourcesView(element);
+    await drag("Your interests amount", 0.5, "Most");
+    expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [0.1249, "Most engaging"],
+    [0.125, "Leans engaging"],
+    [0.3749, "Leans engaging"],
+    [0.375, "A mix"],
+    [0.6249, "A mix"],
+    [0.625, "Leans constructive"],
+    [0.8749, "Leans constructive"],
+    [0.875, "Most constructive"],
+  ])("shows a saved Tone of %s as %s", async (purpose, word) => {
+    testState.values.purpose = purpose;
+    const element = await mountSettings();
+
+    expect(purposeSlider(element).valueText).toBe(word);
+    expect(labelValue(purposeSlider(element)).textContent).toBe(word);
+  });
+
+  it.each([
+    [0.2, "Far less politics"],
+    [0.7, "Less politics"],
+    [1.2, "No change"],
+    [1.3, "More politics"],
+    [1.8, "Far more politics"],
+  ])("shows an off-stop Politics value of %s as %s", async (politics, word) => {
+    testState.values.politics = politics;
+    const element = await mountSettings();
+
+    expect(politicsSlider(element).value).toBe(politics);
+    expect(politicsSlider(element).valueText).toBe(word);
+  });
+
+  it.each([
+    [0, "As often as they post", 1],
+    [0.04, "As often as they post", 0.96],
+    [0.25, "Often", 0.75],
+    [0.45, "Sometimes", 0.55],
+    [0.75, "Rarely", 0.25],
+    [0.96, "Almost never", 0.04],
+    [1, "Almost never", 0],
+  ])("shows a saved penalty of %s as %s on both sliders", async (penalty, word, position) => {
+    testState.values.authorPenalty = penalty;
+    testState.values.topicPenalty = penalty;
+    const element = await mountSettings();
+    await openVarietyView(element);
+
+    for (const label of ["Same person again", "Same topic again"]) {
+      const target = slider(element, label);
+      expect(target.value).toBe(position);
+      expect(target.valueText).toBe(word);
+      expect(labelValue(target).textContent).toBe(word);
+    }
+  });
+
+  it("saves nothing when Settings opens with values between stops", async () => {
+    testState.values.purpose = 0.63;
+    testState.values.politics = 0.7;
+    testState.values.authorPenalty = 0.75;
+    testState.values.topicPenalty = 0.333;
+    const element = await mountSettings();
+    await openVarietyView(element);
+    await Promise.all(
+      Array.from(
+        element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
+        (target) => target.updateComplete,
+      ),
+    );
+    await closeVarietyView(element);
+
+    expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    expect(testState.rootStore.preferencesStore.save).not.toHaveBeenCalled();
+    expect(testState.values).toMatchObject({
+      purpose: 0.63,
+      politics: 0.7,
+      authorPenalty: 0.75,
+      topicPenalty: 0.333,
+    });
+  });
+
+  it.each([
+    ["Same person again", "authorPenalty"],
+    ["Same topic again", "topicPenalty"],
+  ])("saves the unflipped value from the %s slider", async (label, key) => {
+    const element = await mountSettings();
+    await openVarietyView(element);
+
+    // 0.3 on the slider is the saved default of 0.7, so there is nothing to save.
+    changeSlider(slider(element, label), 0.3);
+    await Promise.resolve();
+    expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+
+    changeSlider(slider(element, label), 1);
+    await Promise.resolve();
+    expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledExactlyOnceWith(
+      "your-feed",
+      { [key]: 0 },
+      {},
+    );
+  });
+
+  it("dims the label-row value of the Prompt source while its slider is disabled", async () => {
+    const element = await mountSettings();
+    const card = slider(element, "Prompt amount").closest(".source-slider-card");
+    // happy-dom does not evaluate :has(), so check its two halves: the card
+    // holds a disabled slider (no prompt is fitted yet) and has a value to dim.
+    expect(card?.querySelector("icon-range-slider[disabled]")).not.toBeNull();
+    expect(card?.querySelector(".control-value")).not.toBeNull();
+    expect(settingsPageStyles.cssText).toMatch(
+      /\.source-slider-card:has\(icon-range-slider\[disabled\]\) \.control-value\s*\{[^}]*opacity:\s*0\.42/,
+    );
+  });
+
+  it("opens Prompt details with its current weight", async () => {
+    testState.values.sourceWeights = mix(0.24, 0.16, 0.2, 0.2, 0.2);
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
 
     element.shadowRoot
-      ?.querySelector<HTMLButtonElement>('[aria-label="Learn more about Liked by Following"]')
+      ?.querySelector<HTMLButtonElement>('[aria-label="Learn more about Prompt"]')
       ?.click();
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelector('[role="dialog"]')?.textContent).toContain(
-      "liked by accounts you follow",
+    expect(element.shadowRoot?.querySelector("dialog")?.textContent).toContain(
+      "Posts that match a prompt you write",
     );
     expect(element.shadowRoot?.querySelector(".popup-metric-value")?.textContent).toBe("0.20");
   });
@@ -1571,16 +2582,9 @@ describe("SettingsPage", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const freshness = Array.from(
-      element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
-    ).find((slider) => slider.ariaLabel === "Time Window");
-    freshness?.dispatchEvent(
-      new CustomEvent("slider-change", {
-        bubbles: true,
-        composed: true,
-        detail: { value: 2 },
-      }),
-    );
+    await openVarietyView(element);
+    const freshness = slider(element, "Show posts from");
+    changeSlider(freshness, 2);
     await Promise.resolve();
     await element.updateComplete;
 
@@ -1597,6 +2601,7 @@ describe("SettingsPage", () => {
       "your-feed",
       { freshness: 5 },
       {},
+      "balanced",
     );
     const redo = element.shadowRoot?.querySelector<HTMLButtonElement>(
       '[aria-label="Redo last settings change"]',
@@ -1618,6 +2623,132 @@ describe("SettingsPage", () => {
       )?.disabled,
     ).toBe(false);
     expect(element.shadowRoot?.querySelector(".save-changes-btn, .discard-changes-btn")).toBeNull();
+    expect(testState.rootStore.settingsPreviewStore.preview).not.toHaveBeenCalled();
+    expect(testState.rootStore.settingsPreviewStore.acceptGeneratedPreview).not.toHaveBeenCalled();
+  });
+
+  describe("Undo and Redo icon buttons", () => {
+    const historyButton = (element: HTMLElement, action: "Undo" | "Redo") =>
+      element.shadowRoot?.querySelector<HTMLButtonElement>(
+        `[aria-label="${action} last settings change"]`,
+      );
+
+    it("are two icon buttons with no text, labels and tooltips", async () => {
+      const element = document.createElement("settings-page");
+      document.body.appendChild(element);
+      await element.updateComplete;
+
+      for (const action of ["Undo", "Redo"] as const) {
+        const button = historyButton(element, action);
+        expect(button?.classList.contains("history-btn")).toBe(true);
+        expect(button?.title).toBe(`${action} last settings change`);
+        expect(button?.textContent.trim()).toBe("");
+        expect(button?.querySelector("wa-icon")?.getAttribute("name")).toBe(action.toLowerCase());
+      }
+      expect(element.shadowRoot?.querySelectorAll(".history-btn")).toHaveLength(2);
+    });
+
+    it("start with both off, then enable Undo only, then Redo only, then Undo only", async () => {
+      const element = document.createElement("settings-page");
+      document.body.appendChild(element);
+      await element.updateComplete;
+
+      expect(historyButton(element, "Undo")?.disabled).toBe(true);
+      expect(historyButton(element, "Redo")?.disabled).toBe(true);
+
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
+      await Promise.resolve();
+      await element.updateComplete;
+      await closeVarietyView(element);
+      expect(historyButton(element, "Undo")?.disabled).toBe(false);
+      expect(historyButton(element, "Redo")?.disabled).toBe(true);
+
+      historyButton(element, "Undo")?.click();
+      await Promise.resolve();
+      await element.updateComplete;
+      expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenLastCalledWith(
+        "your-feed",
+        { freshness: 5 },
+        {},
+        "balanced",
+      );
+      expect(historyButton(element, "Undo")?.disabled).toBe(true);
+      expect(historyButton(element, "Redo")?.disabled).toBe(false);
+
+      historyButton(element, "Redo")?.click();
+      await Promise.resolve();
+      await element.updateComplete;
+      expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenLastCalledWith(
+        "your-feed",
+        { freshness: 2 },
+        {},
+      );
+      expect(historyButton(element, "Undo")?.disabled).toBe(false);
+      expect(historyButton(element, "Redo")?.disabled).toBe(true);
+    });
+
+    it("both stay off while the saved settings are loading", async () => {
+      const element = document.createElement("settings-page");
+      document.body.appendChild(element);
+      await element.updateComplete;
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
+      await Promise.resolve();
+      await element.updateComplete;
+      await closeVarietyView(element);
+      expect(historyButton(element, "Undo")?.disabled).toBe(false);
+
+      Reflect.set(element, "isLoading", true);
+      await element.updateComplete;
+      expect(historyButton(element, "Undo")?.disabled).toBe(true);
+      expect(historyButton(element, "Redo")?.disabled).toBe(true);
+    });
+
+    it("both stay off while a history change is applying", async () => {
+      const element = document.createElement("settings-page");
+      document.body.appendChild(element);
+      await element.updateComplete;
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
+      await Promise.resolve();
+      await element.updateComplete;
+      await closeVarietyView(element);
+      expect(historyButton(element, "Undo")?.disabled).toBe(false);
+
+      let finishUndo: (saved: boolean) => void = () => {};
+      testState.rootStore.preferencesStore.savePatch.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finishUndo = resolve;
+          }),
+      );
+      historyButton(element, "Undo")?.click();
+      await Promise.resolve();
+      await element.updateComplete;
+      expect(Reflect.get(element, "isApplyingHistory")).toBe(true);
+      expect(historyButton(element, "Undo")?.disabled).toBe(true);
+      expect(historyButton(element, "Redo")?.disabled).toBe(true);
+
+      finishUndo(true);
+      await Promise.resolve();
+      await Promise.resolve();
+      await element.updateComplete;
+      expect(Reflect.get(element, "isApplyingHistory")).toBe(false);
+      expect(historyButton(element, "Undo")?.disabled).toBe(true);
+      expect(historyButton(element, "Redo")?.disabled).toBe(false);
+    });
+
+    it("have a 44px tap area and sit in one group in the header", () => {
+      expect(settingsPageStyles.cssText).toMatch(
+        /\.history-btn::before\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/s,
+      );
+      expect(settingsPageStyles.cssText).toMatch(/\.history-actions\s*\{[^}]*gap:\s*0\.5rem/s);
+      // 15px icon, as in the prototype.
+      expect(settingsPageStyles.cssText).toMatch(
+        /\.history-btn wa-icon\s*\{[^}]*width:\s*0\.9375rem[^}]*height:\s*0\.9375rem[^}]*font-size:\s*0\.9375rem/s,
+      );
+    });
   });
 
   it("keeps explanations clickable independently from controls", async () => {
@@ -1626,16 +2757,1602 @@ describe("SettingsPage", () => {
     await element.updateComplete;
 
     element.shadowRoot
-      ?.querySelector<HTMLButtonElement>('[aria-label="Learn more about Popular"]')
+      ?.querySelector<HTMLButtonElement>('[aria-label="Learn more about Source"]')
       ?.click();
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelector('[role="dialog"]')?.textContent).toContain(
-      "Trending posts",
+    expect(element.shadowRoot?.querySelector("dialog")?.textContent).toContain(
+      "One dial that moves your sources from people you follow toward new voices",
     );
+    expect(element.shadowRoot?.querySelector(".popup-metric-value")).toBeNull();
     expect(testState.rootStore.services.analyticsService.capture).toHaveBeenCalledWith(
       "howItWorksComponentClicked",
-      expect.objectContaining({ component_id: "popular", feed_name: "your-feed" }),
+      expect.objectContaining({ component_id: "source", feed_name: "your-feed" }),
     );
+    expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    // Opening the explanation doesn't open the screen behind the value link.
+    expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+  });
+
+  describe("Variety & time window screen", () => {
+    it("keeps only the row and its Edit button on the main page", async () => {
+      const element = await mountSettings();
+
+      const row = element.shadowRoot?.querySelector(".variety-row");
+      expect(row?.querySelector(".variety-row-label")?.textContent).toBe("Variety & time window");
+      const edit = row?.querySelector<HTMLButtonElement>(".variety-edit-btn");
+      expect(edit?.textContent.trim()).toBe("Edit");
+      expect(edit?.getAttribute("aria-label")).toBe("Edit Variety & time window");
+      expect(edit?.querySelector("wa-icon")?.getAttribute("name")).toBe("chevron-right");
+      expect(() => slider(element, "Show posts from")).toThrow();
+      expect(element.shadowRoot?.querySelector(".section-variety")).toBeNull();
+      expect(element.shadowRoot?.textContent).not.toContain("Diversification");
+      expect(element.shadowRoot?.querySelector(".reset-link")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".header-row")?.textContent).not.toContain(
+        "Defaults",
+      );
+    });
+
+    it.each([
+      [
+        "your-feed",
+        true,
+        ["source-dial-card", "tone-card", "politics-card", "variety-row", "section-features"],
+      ],
+      ["your-feed", false, ["source-dial-card", "tone-card", "politics-card", "variety-row"]],
+      ["best-of-friends", false, ["fixed-source", "tone-card", "politics-card", "variety-row"]],
+      ["random", true, ["fixed-source", "variety-row"]],
+    ] as const)(
+      "lists the main page rows for %s with the team flag %s in one flat order",
+      async (feedName, flag, expected) => {
+        testState.rootStore.preferencesStore.llmCgEnabled = flag;
+        const element = await mountSettings(feedName);
+
+        const wrapper = element.shadowRoot?.querySelector(".diagram-wrapper");
+        const order = Array.from(wrapper?.children ?? []).map((child) =>
+          Array.from(child.classList).find(
+            (name) => !["section", "tune-row", "control-card", "source-card"].includes(name),
+          ),
+        );
+        expect(order).toEqual(expected);
+        // No boxes, headings or arrows between the rows.
+        expect(wrapper?.querySelector(".section-candidate, .section-ranking")).toBeNull();
+        expect(wrapper?.querySelector(".arrow-connector")).toBeNull();
+        expect(wrapper?.textContent).not.toMatch(/\bSources\b|\bRanking\b/);
+      },
+    );
+
+    it("keeps the rows bare: no card behind Source, Tone, Politics or Variety", async () => {
+      const element = await mountSettings();
+
+      for (const selector of [
+        ".source-dial-card",
+        ".tone-card",
+        ".politics-card",
+        ".variety-row",
+      ]) {
+        const row = element.shadowRoot?.querySelector(selector);
+        expect(row?.classList.contains("tune-row")).toBe(true);
+        expect(row?.classList.contains("control-card")).toBe(false);
+        expect(row?.parentElement?.classList.contains("diagram-wrapper")).toBe(true);
+      }
+      const css = settingsPageStyles.cssText;
+      // One column, 16px apart.
+      expect(css).toMatch(
+        /\.diagram-wrapper\s*\{[^}]*display:\s*flex[^}]*flex-direction:\s*column[^}]*gap:\s*1rem/s,
+      );
+      // No surface, border or radius on a row.
+      for (const rule of [".tune-row", ".variety-row", ".source-dial-card"]) {
+        const body = new RegExp(`${rule.replace(".", "\\.")}\\s*\\{([^}]*)\\}`, "s").exec(css)?.[1];
+        expect(body).toBeDefined();
+        expect(body).not.toMatch(/background|border-radius|border:/);
+      }
+      expect(css).not.toMatch(
+        /\.ranking-grid|\.arrow-connector|\.section-candidate|\.section-ranking/,
+      );
+    });
+
+    it("keeps the 44px tap area on the Edit pill after the row lost its card", () => {
+      expect(settingsPageStyles.cssText).toMatch(
+        /\.variety-edit-btn::before\s*\{[^}]*height:\s*44px/s,
+      );
+      expect(settingsPageStyles.cssText).toMatch(
+        /\.variety-edit-btn\s*\{[^}]*padding:\s*0\.25rem 0\.75rem[^}]*border:\s*1\.5px solid var\(--color-border-action\)[^}]*border-radius:\s*999px/s,
+      );
+    });
+
+    it("shows both sections and the three sliders while the preview stays mounted", async () => {
+      testState.values.freshness = 2;
+      testState.values.authorPenalty = 0.3;
+      testState.values.topicPenalty = 0.9;
+      const element = await mountSettings();
+      const preview = element.shadowRoot?.querySelector("settings-feed-preview");
+
+      await openVarietyView(element);
+
+      expect(element.shadowRoot?.querySelector("settings-feed-preview")).toBe(preview);
+      expect(
+        Array.from(element.shadowRoot?.querySelectorAll(".section-title") ?? []).map((title) =>
+          title.textContent.trim(),
+        ),
+      ).toEqual(["Time window", "Variety"]);
+      expect(slider(element, "Show posts from")).toMatchObject({
+        min: 0,
+        max: 5,
+        step: 1,
+        value: 2,
+        valueText: "Past 24 hours",
+      });
+      expect(slider(element, "Same person again")).toMatchObject({
+        min: 0,
+        max: 1,
+        step: 0.1,
+        value: 0.7,
+        valueText: "Often",
+      });
+      expect(slider(element, "Same topic again")).toMatchObject({
+        min: 0,
+        max: 1,
+        step: 0.1,
+        value: 0.1,
+        valueText: "Rarely",
+      });
+      const view = element.shadowRoot?.querySelector(".variety-view");
+      expect(view?.getAttribute("aria-label")).toBe("Variety & time window");
+      expect(view?.getAttribute("aria-describedby")).toBe("variety-subtitle");
+    });
+
+    it.each([
+      ["your-feed", "How far back to look, and how much variety."],
+      ["random", "For Random, only the time window applies."],
+    ] as const)("shows the %s subtitle", async (feedName, subtitle) => {
+      const element = await mountSettings(feedName);
+      await openVarietyView(element);
+
+      expect(element.shadowRoot?.querySelector("#variety-subtitle")?.textContent.trim()).toBe(
+        subtitle,
+      );
+    });
+
+    it.each([
+      [
+        "Show posts from",
+        "How far back MySky looks for posts. Only posts in this window can reach your feed.",
+      ],
+      [
+        "Same person again",
+        "How often you see posts from the same person close together. Almost never spreads them out the most.",
+      ],
+      [
+        "Same topic again",
+        "How often you see posts on the same topic close together. Almost never spreads them out the most.",
+      ],
+    ])("explains %s in its info dialog", async (label, description) => {
+      const element = await mountSettings();
+      await openVarietyView(element);
+
+      element.shadowRoot
+        ?.querySelector<HTMLButtonElement>(`[aria-label="Learn more about ${label}"]`)
+        ?.click();
+      await element.updateComplete;
+
+      expect(element.shadowRoot?.querySelector("#settings-popup-title")?.textContent).toBe(label);
+      expect(element.shadowRoot?.querySelector(".popup-description")?.textContent).toBe(
+        description,
+      );
+    });
+
+    it("returns on back and moves focus to the back and Edit buttons", async () => {
+      const element = await mountSettings();
+
+      await openVarietyView(element);
+      const back = element.shadowRoot?.querySelector(".variety-back-btn");
+      expect(back?.getAttribute("aria-label")).toBe("Back to settings from Variety & time window");
+      expect(element.shadowRoot?.activeElement).toBe(back);
+
+      await closeVarietyView(element);
+      expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".tone-card")).not.toBeNull();
+      expect(element.shadowRoot?.activeElement).toBe(
+        element.shadowRoot?.querySelector(".variety-edit-btn"),
+      );
+    });
+
+    it("shows the current time window as words in its info dialog", async () => {
+      testState.values.freshness = 3;
+      const element = await mountSettings();
+      await openVarietyView(element);
+
+      await clickAndSettle(element, '[aria-label="Learn more about Show posts from"]');
+
+      expect(element.shadowRoot?.querySelector(".popup-metric-value")?.textContent).toBe(
+        "Past 2 days",
+      );
+    });
+
+    it("shows static pills with the new labels when penalties are unsupported", async () => {
+      testState.rootStore.preferencesStore.supportsControl.mockImplementation(
+        (_feedName, control) => control !== "author_penalty" && control !== "topic_penalty",
+      );
+      const element = await mountSettings();
+      await openVarietyView(element);
+
+      expect(
+        Array.from(element.shadowRoot?.querySelectorAll(".penalty-pill > span:first-child") ?? [])
+          .map((label) => label.textContent),
+      ).toEqual(["Same person again", "Same topic again"]);
+      expect(element.shadowRoot?.querySelector(".penalty-card")).toBeNull();
+    });
+
+    it("enables Preview after a change and keeps value and Undo after going back", async () => {
+      const element = await mountSettings();
+      await openVarietyView(element);
+
+      changeSlider(slider(element, "Same person again"), 0.2);
+      await Promise.resolve();
+      await element.updateComplete;
+      for (const selector of [".mobile-preview-btn", "#update-preview"]) {
+        expect(element.shadowRoot?.querySelector<HTMLButtonElement>(selector)?.disabled).toBe(false);
+      }
+
+      await closeVarietyView(element);
+      expect(
+        element.shadowRoot?.querySelector<HTMLButtonElement>(
+          '[aria-label="Undo last settings change"]',
+        )?.disabled,
+      ).toBe(false);
+      await openVarietyView(element);
+      expect(slider(element, "Same person again").value).toBe(0.2);
+    });
+
+    it("resets a change made on the main page and stays in the view", async () => {
+      const element = await mountSettings();
+      changeSlider(purposeSlider(element), 0.8);
+      await Promise.resolve();
+      await element.updateComplete;
+      await openVarietyView(element);
+      changeSlider(slider(element, "Same topic again"), 0.1);
+      await Promise.resolve();
+      await element.updateComplete;
+
+      resetLink(element).click();
+      await Promise.resolve();
+      await element.updateComplete;
+
+      expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenLastCalledWith(
+        "your-feed",
+        {
+          sourceWeights: {
+            following: 0.3,
+            networkLikes: 0.2,
+            authorsTopics: 0.25,
+            popular: 0.25,
+            llm: 0,
+          },
+          freshness: 5,
+          purpose: 0.5,
+          politics: 0.5,
+          authorPenalty: 0.7,
+          topicPenalty: 0.7,
+        },
+        RESET_ORIGINS,
+        "balanced",
+      );
+      expect(element.shadowRoot?.querySelector(".variety-view")).not.toBeNull();
+      expect(slider(element, "Same topic again").value).toBe(0.3);
+      expect(resetLink(element).disabled).toBe(true);
+      await closeVarietyView(element);
+      expect(purposeSlider(element).value).toBe(0.5);
+    });
+
+    it("keeps the prompt draft across the view and returns to the main page on a feed switch", async () => {
+      const element = await mountSettings();
+      const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
+      if (!input) throw new Error("Prompt input was not rendered");
+      input.value = "unsent draft";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await element.updateComplete;
+
+      await openVarietyView(element);
+      await closeVarietyView(element);
+      expect(element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input")?.value).toBe(
+        "unsent draft",
+      );
+
+      await openVarietyView(element);
+      element.selectedAlgorithm = "best-of-friends";
+      await element.updateComplete;
+      await element.updateComplete;
+      expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".variety-row")).not.toBeNull();
+    });
+  });
+
+  describe("help sheet", () => {
+    const TONE_INFO = '[aria-label="Learn more about Tone"]';
+
+    function query(element: SettingsElement, selector: string): HTMLElement {
+      const found = element.shadowRoot?.querySelector<HTMLElement>(selector);
+      if (!found) throw new Error(`${selector} was not rendered`);
+      return found;
+    }
+
+    async function settle(element: SettingsElement): Promise<void> {
+      await element.updateComplete;
+      await Promise.resolve();
+    }
+
+    async function openSheet(element: SettingsElement, selector: string) {
+      const trigger = query(element, selector);
+      await clickAndSettle(element, selector);
+      return { trigger, dialog: query(element, "dialog") as HTMLDialogElement };
+    }
+
+    function expectClosedWithFocusOn(element: SettingsElement, trigger: HTMLElement): void {
+      expect(element.shadowRoot?.querySelector("dialog")).toBeNull();
+      expect(element.shadowRoot?.activeElement).toBe(trigger);
+    }
+
+    it("explains Politics", async () => {
+      const element = await mountSettings();
+
+      await openSheet(element, '[aria-label="Learn more about Politics"]');
+
+      expect(query(element, ".popup-description").textContent).toBe(
+        "Moves political posts down or up in your feed. No change leaves them where they are. Even at Far less politics, an important political post can still appear.",
+      );
+    });
+
+    it("opens as a labelled modal with focus on Got it", async () => {
+      const showModal = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+      const element = await mountSettings();
+
+      const { dialog } = await openSheet(element, TONE_INFO);
+
+      expect(showModal).toHaveBeenCalledOnce();
+      expect(dialog.open).toBe(true);
+      expect(dialog.getAttribute("aria-labelledby")).toBe("settings-popup-title");
+      expect(dialog.getAttribute("aria-describedby")).toBe(
+        query(element, ".popup-description").id,
+      );
+      expect(query(element, ".popup-grab").getAttribute("aria-hidden")).toBe("true");
+      const confirm = query(element, ".popup-confirm");
+      expect(confirm.textContent).toBe("Got it");
+      expect(element.shadowRoot?.activeElement).toBe(confirm);
+      showModal.mockRestore();
+    });
+
+    it("has Got it as its only button, with no ×", async () => {
+      const element = await mountSettings();
+
+      const { dialog } = await openSheet(element, TONE_INFO);
+
+      expect(
+        Array.from(dialog.querySelectorAll("button")).map((button) => button.textContent),
+      ).toEqual(["Got it"]);
+      expect(dialog.textContent).not.toContain("×");
+    });
+
+    it("closes on Got it and returns focus to the i", async () => {
+      const element = await mountSettings();
+      const { trigger } = await openSheet(element, TONE_INFO);
+
+      await clickAndSettle(element, ".popup-confirm");
+
+      expectClosedWithFocusOn(element, trigger);
+    });
+
+    it("closes on cancel, and a following close event does not focus twice", async () => {
+      const element = await mountSettings();
+      const { trigger, dialog } = await openSheet(element, TONE_INFO);
+      const focus = vi.spyOn(trigger, "focus");
+
+      dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+      dialog.dispatchEvent(new Event("close"));
+      await settle(element);
+
+      expectClosedWithFocusOn(element, trigger);
+      expect(focus).toHaveBeenCalledOnce();
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    });
+
+    it("closes on a click on the dialog itself and returns focus to the i", async () => {
+      const element = await mountSettings();
+      const { trigger, dialog } = await openSheet(element, TONE_INFO);
+
+      dialog.click();
+      await settle(element);
+
+      expectClosedWithFocusOn(element, trigger);
+    });
+
+    it("stays open on a click inside the content", async () => {
+      const element = await mountSettings();
+      const { dialog } = await openSheet(element, TONE_INFO);
+
+      for (const selector of [".popup-content", ".popup-title", ".popup-description"]) {
+        query(element, selector).click();
+        await settle(element);
+      }
+
+      expect(element.shadowRoot?.querySelector("dialog")).toBe(dialog);
+      expect(dialog.open).toBe(true);
+    });
+
+    it("returns focus to the Features in progress button", async () => {
+      const element = await mountSettings();
+      const { trigger } = await openSheet(
+        element,
+        '[aria-label="Learn more about features in progress"]',
+      );
+
+      await clickAndSettle(element, ".popup-confirm");
+
+      expectClosedWithFocusOn(element, trigger);
+    });
+
+    it("returns focus to an unsupported-penalty pill", async () => {
+      testState.rootStore.preferencesStore.supportsControl.mockImplementation(
+        (_feedName, control) => control !== "author_penalty" && control !== "topic_penalty",
+      );
+      const element = await mountSettings();
+      await openVarietyView(element);
+      const { trigger } = await openSheet(element, ".penalty-pill");
+
+      await clickAndSettle(element, ".popup-confirm");
+
+      expectClosedWithFocusOn(element, trigger);
+    });
+
+    it("closes on a feed switch without returning focus", async () => {
+      const element = await mountSettings();
+      const { trigger } = await openSheet(element, TONE_INFO);
+      const focus = vi.spyOn(trigger, "focus");
+
+      element.selectedAlgorithm = "best-of-friends";
+      await element.updateComplete;
+      await settle(element);
+
+      expect(element.shadowRoot?.querySelector("dialog")).toBeNull();
+      expect(focus).not.toHaveBeenCalled();
+    });
+
+    it("is a bottom sheet, and a centred dialog from 1024px", () => {
+      expect(settingsPageStyles.cssText).toMatch(
+        /\.popup-card\s*\{[^}]*position:\s*fixed;\s*inset:\s*auto 0 0;[^}]*max-width:\s*600px;[^}]*border-radius:\s*26px 26px 0 0/,
+      );
+      expect(settingsPageStyles.cssText).toMatch(
+        /@media \(min-width: 1024px\)\s*\{\s*\.popup-card\s*\{\s*inset:\s*0;\s*width:\s*min\(420px,[^}]*margin:\s*auto;[^}]*border-radius:\s*18px/,
+      );
+    });
+  });
+
+  describe("arriving from a Your setting link (?tune=)", () => {
+    type TuneControl = NonNullable<SettingsElement["tuneControl"]>;
+
+    async function settle(element: SettingsElement): Promise<void> {
+      await element.updateComplete;
+      await Promise.resolve();
+      await element.updateComplete;
+    }
+
+    // Which sliders got focus, in order, by their accessible names.
+    function watchFocus(): () => (string | null)[] {
+      const proto = (customElements.get("icon-range-slider") as typeof IconRangeSlider).prototype;
+      const spy = vi.spyOn(proto, "focus").mockImplementation(() => undefined);
+      return () => spy.mock.contexts.map((context) => (context as IconRangeSlider).ariaLabel);
+    }
+
+    async function mountAt(
+      control: TuneControl | null,
+      feedName: SettingsElement["selectedAlgorithm"] = "your-feed",
+    ): Promise<SettingsElement> {
+      const element = document.createElement("settings-page");
+      element.selectedAlgorithm = feedName;
+      element.tuneControl = control;
+      document.body.appendChild(element);
+      await settle(element);
+      await settle(element);
+      return element;
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      window.location.hash = "";
+    });
+
+    it.each([
+      ["source", "Source"],
+      ["tone", "Tone"],
+      ["politics", "Politics multiplier"],
+    ] as const)("focuses the %s slider and scrolls it into view", async (control, name) => {
+      const focused = watchFocus();
+      const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+
+      const element = await mountAt(control);
+
+      expect(focused()).toEqual([name]);
+      expect(scroll).toHaveBeenCalled();
+      expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
+    });
+
+    it.each([
+      ["author", "Same person again"],
+      ["topic", "Same topic again"],
+    ] as const)("opens Variety and focuses the %s slider", async (control, name) => {
+      const focused = watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+
+      const element = await mountAt(control);
+
+      expect(element.shadowRoot?.querySelector(".variety-view")).not.toBeNull();
+      expect(focused()).toEqual([name]);
+    });
+
+    it("does nothing without a control", async () => {
+      const focused = watchFocus();
+      const element = await mountAt(null);
+      expect(focused()).toEqual([]);
+      expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
+    });
+
+    it("ignores a control the feed doesn't have", async () => {
+      const focused = watchFocus();
+      testState.rootStore.preferencesStore.supportsControl.mockImplementation(
+        (_feed: string, control: string) => control === "freshness",
+      );
+      await mountAt("politics");
+      expect(focused()).toEqual([]);
+    });
+
+    it("ignores Variety controls on Random, which has none", async () => {
+      const focused = watchFocus();
+      const element = await mountAt("author", "random");
+      expect(focused()).toEqual([]);
+      expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
+    });
+
+    it("waits for the saved settings to load", async () => {
+      const focused = watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      let finish: () => void = () => undefined;
+      testState.rootStore.preferencesStore.hasLoaded = false;
+      testState.rootStore.preferencesStore.load.mockReturnValue(
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      );
+
+      const element = await mountAt("tone");
+      expect(focused()).toEqual([]);
+
+      finish();
+      await settle(element);
+      await settle(element);
+      expect(focused()).toEqual(["Tone"]);
+    });
+
+    it("moves focus once, however often the page renders again", async () => {
+      const focused = watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      const element = await mountAt("tone");
+
+      element.requestUpdate();
+      await settle(element);
+      element.tuneControl = "tone";
+      await settle(element);
+
+      expect(focused()).toEqual(["Tone"]);
+    });
+
+    it("removes only ?tune= from the address, so a reload doesn't repeat it", async () => {
+      watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      window.location.hash = "/settings/your-feed?tune=tone";
+      await mountAt("tone");
+      expect(window.location.hash).toBe("#/settings/your-feed");
+
+      document.body.replaceChildren();
+      window.location.hash = "/settings/your-feed?tune=tone&other=1";
+      await mountAt("tone");
+      expect(window.location.hash).toBe("#/settings/your-feed?other=1");
+    });
+  });
+
+  describe("preset tiles and links", () => {
+    const store = testState.rootStore.preferencesStore;
+    const TAGGED = {
+      source_weights: "preset",
+      freshness: "preset",
+      purpose: "preset",
+      politics: "preset",
+      author_penalty: "preset",
+      topic_penalty: "preset",
+    };
+    const DROPPED = "Your prompt's share is now 0%. Undo brings it back.";
+    let presets: FeedPreset[] = [];
+    let selected: PresetKey | null = null;
+
+    beforeAll(async () => {
+      vi.stubGlobal("fetch", () =>
+        Promise.resolve(
+          new Response(JSON.stringify(API_PRESETS_RESPONSE), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        ),
+      );
+      const api = new FeedApiService("", () => Promise.resolve("token"));
+      presets = (await api.getPresets())["your-feed"] ?? [];
+      vi.unstubAllGlobals();
+    });
+
+    const definition = (key: PresetKey): FeedPreferences => {
+      const found = presets.find((preset) => preset.key === key);
+      if (!found) throw new Error(`no ${key} definition`);
+      return found.preferences;
+    };
+
+    beforeEach(() => {
+      selected = null;
+      store.presetsLoaded = true;
+      // Offered for every feed, so the page's own Your Feed rule is what hides them.
+      store.presetsFor.mockImplementation(() => presets);
+      store.presetFor.mockImplementation(() => selected);
+      store.presetDefinition.mockImplementation((_feed: string, key: string) =>
+        presets.find((preset) => preset.key === key),
+      );
+      store.savePatch.mockImplementation(
+        (_feed: string, patch: FeedPreferences, _origins: unknown, preset?: PresetKey) => {
+          Object.assign(testState.values, structuredClone(patch));
+          selected = preset ?? null;
+          return Promise.resolve(true);
+        },
+      );
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      window.location.hash = "/settings/your-feed";
+    });
+
+    afterEach(() => {
+      store.presetsLoaded = false;
+      store.presetsFor.mockImplementation(() => []);
+      store.presetFor.mockImplementation((feed: string) =>
+        feed === "your-feed" ? "balanced" : null,
+      );
+      store.presetDefinition.mockReset();
+      store.isRemovingLlmPrompt = false;
+      vi.restoreAllMocks();
+      window.location.hash = "";
+    });
+
+    const tiles = (element: SettingsElement): HTMLButtonElement[] =>
+      Array.from(element.shadowRoot?.querySelectorAll<HTMLButtonElement>(".preset-tile") ?? []);
+
+    const tile = (element: SettingsElement, key: PresetKey): HTMLButtonElement => {
+      const found = tiles(element).find((button) => button.dataset.preset === key);
+      if (!found) throw new Error(`no ${key} tile`);
+      return found;
+    };
+
+    const status = (element: SettingsElement): string =>
+      element.shadowRoot?.querySelector('.preset-status[role="status"]')?.textContent.trim() ?? "";
+
+    const pressed = (element: SettingsElement): string[] =>
+      tiles(element).map((button) => button.getAttribute("aria-pressed") ?? "");
+
+    async function settle(element: SettingsElement): Promise<void> {
+      for (let turn = 0; turn < 3; turn++) {
+        await Promise.resolve();
+        element.requestUpdate();
+        await element.updateComplete;
+      }
+    }
+
+    async function mountWithLink(
+      feed: SettingsElement["selectedAlgorithm"] = "your-feed",
+    ): Promise<SettingsElement> {
+      window.location.hash = `/settings/${feed}?preset=calmer&other=1`;
+      const element = document.createElement("settings-page");
+      element.selectedAlgorithm = feed;
+      element.presetLink = "calmer";
+      document.body.appendChild(element);
+      await settle(element);
+      return element;
+    }
+
+    it("shows the heading and four tiles in the api's order", async () => {
+      const element = await mountSettings();
+
+      expect(element.shadowRoot?.querySelector(".preset-heading")?.textContent).toBe(
+        "What do you want more of?",
+      );
+      expect(
+        tiles(element).map((button) =>
+          Array.from(button.querySelectorAll("span"), (span) => span.textContent),
+        ),
+      ).toEqual([
+        ["Calmer", "Less heat, fewer repeats"],
+        ["My people", "Mostly who you follow"],
+        ["New ideas", "Fresh voices, thoughtful"],
+        ["Balanced", "MySky's default"],
+      ]);
+    });
+
+    it.each(["best-of-friends", "random"] as const)("shows no tiles on %s", async (feed) => {
+      const element = await mountSettings(feed);
+      expect(tiles(element)).toEqual([]);
+    });
+
+    it("shows no tiles until the definitions arrive", async () => {
+      store.presetsFor.mockImplementation(() => []);
+      const element = await mountSettings();
+      expect(element.shadowRoot?.querySelector(".preset-section")).toBeNull();
+    });
+
+    it("presses the tile the store reports", async () => {
+      selected = "ideas";
+      const element = await mountSettings();
+      expect(pressed(element)).toEqual(["false", "false", "true", "false"]);
+    });
+
+    it("saves the definition unchanged, with its key and every control tagged", async () => {
+      const element = await mountSettings();
+
+      tile(element, "calmer").click();
+      await settle(element);
+
+      expect(store.savePatch.mock.calls).toEqual([
+        ["your-feed", definition("calmer"), TAGGED, "calmer"],
+      ]);
+      expect(pressed(element)).toEqual(["true", "false", "false", "false"]);
+      expect(status(element)).toBe("");
+    });
+
+    it("sends nothing when the selected tile is tapped again", async () => {
+      const element = await mountSettings();
+      tile(element, "calmer").click();
+      await settle(element);
+      store.savePatch.mockClear();
+
+      tile(element, "calmer").click();
+      await settle(element);
+
+      expect(store.savePatch).not.toHaveBeenCalled();
+    });
+
+    it("disables the tiles while settings are busy", async () => {
+      store.isRemovingLlmPrompt = true;
+      const element = await mountSettings();
+
+      expect(tiles(element).map((button) => button.disabled)).toEqual([true, true, true, true]);
+    });
+
+    it("warns when a pick takes the prompt's share to 0%", async () => {
+      testState.values.sourceWeights = mix(0.2, 0.2, 0.2, 0.2, 0.2);
+      const element = await mountSettings();
+
+      tile(element, "calmer").click();
+      await settle(element);
+
+      expect(testState.values.sourceWeights.llm).toBe(0);
+      expect(status(element)).toBe(DROPPED);
+
+      tile(element, "ideas").click();
+      await settle(element);
+
+      expect(status(element)).toBe("");
+    });
+
+    it("gives the empty status line no space", () => {
+      expect(settingsPageStyles.cssText).toMatch(/\.preset-status:empty\s*\{\s*margin:\s*0;/);
+    });
+
+    it("undoes and redoes a tap, controls and preset together", async () => {
+      selected = "balanced";
+      const element = await mountSettings();
+      const before = structuredClone(testState.values);
+      tile(element, "calmer").click();
+      await settle(element);
+
+      element.shadowRoot
+        ?.querySelector<HTMLButtonElement>('[aria-label="Undo last settings change"]')
+        ?.click();
+      await settle(element);
+
+      expect(store.savePatch).toHaveBeenLastCalledWith(
+        "your-feed",
+        before,
+        { source_weights: "undo" },
+        "balanced",
+      );
+      expect(pressed(element)).toEqual(["false", "false", "false", "true"]);
+
+      element.shadowRoot
+        ?.querySelector<HTMLButtonElement>('[aria-label="Redo last settings change"]')
+        ?.click();
+      await settle(element);
+
+      expect(store.savePatch).toHaveBeenLastCalledWith(
+        "your-feed",
+        definition("calmer"),
+        { source_weights: "redo" },
+        "calmer",
+      );
+      expect(pressed(element)).toEqual(["true", "false", "false", "false"]);
+    });
+
+    it.each([null, "calmer"] as const)(
+      "disables Reset at the defaults when the stored preset is %s",
+      async (preset) => {
+        selected = preset;
+        const element = await mountSettings();
+        await openVarietyView(element);
+
+        expect(resetLink(element).disabled).toBe(true);
+        resetLink(element).click();
+        await settle(element);
+        expect(store.savePatch).not.toHaveBeenCalled();
+      },
+    );
+
+    it("applies a link once, saves it as preset_link and drops it from the address", async () => {
+      const element = await mountWithLink();
+      await settle(element);
+
+      expect(store.savePatch.mock.calls).toEqual([
+        [
+          "your-feed",
+          definition("calmer"),
+          Object.fromEntries(Object.keys(TAGGED).map((control) => [control, "preset_link"])),
+          "calmer",
+        ],
+      ]);
+      expect(window.location.hash).toBe("#/settings/your-feed?other=1");
+    });
+
+    it("waits for the definitions before applying a link", async () => {
+      store.presetsLoaded = false;
+      const element = await mountWithLink();
+      expect(store.savePatch).not.toHaveBeenCalled();
+      expect(window.location.hash).toContain("preset=calmer");
+
+      store.presetsLoaded = true;
+      await settle(element);
+
+      expect(store.savePatch).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for the saved settings before applying a link", async () => {
+      let finishLoad: () => void = () => undefined;
+      store.hasLoaded = false;
+      store.load.mockReturnValue(
+        new Promise<undefined>((resolve) => {
+          finishLoad = () => {
+            store.hasLoaded = true;
+            resolve(undefined);
+          };
+        }),
+      );
+      const element = await mountWithLink();
+      expect(store.savePatch).not.toHaveBeenCalled();
+
+      finishLoad();
+      await settle(element);
+
+      expect(store.savePatch).toHaveBeenCalledTimes(1);
+    });
+
+    it("still tells the store about a link to the selected preset", async () => {
+      selected = "calmer";
+      Object.assign(testState.values, structuredClone(definition("calmer")));
+
+      await mountWithLink();
+
+      expect(store.savePatch).toHaveBeenCalledTimes(1);
+    });
+
+    it("removes the same link arriving again, without applying it", async () => {
+      await mountWithLink();
+      store.savePatch.mockClear();
+      // Let every render from mounting finish, so none is left to do the work.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      // Only the address changes: the page's properties stay as they were.
+      window.location.hash = "/settings/your-feed?preset=calmer";
+
+      await vi.waitFor(() => {
+        expect(window.location.hash).toBe("#/settings/your-feed");
+      });
+      expect(store.savePatch).not.toHaveBeenCalled();
+    });
+
+    it("removes an unknown preset from the address without saving", async () => {
+      window.location.hash = "/settings/your-feed?preset=nope&other=1";
+      const element = await mountSettings();
+      await settle(element);
+
+      expect(window.location.hash).toBe("#/settings/your-feed?other=1");
+      expect(store.savePatch).not.toHaveBeenCalled();
+    });
+
+    it("drops a link on another feed without saving", async () => {
+      await mountWithLink("random");
+
+      expect(store.savePatch).not.toHaveBeenCalled();
+      expect(window.location.hash).toBe("#/settings/random?other=1");
+    });
+  });
+
+  describe("movement line under the preview header", () => {
+    const store = testState.rootStore.settingsPreviewStore;
+    // Complete enough for the real preview list to draw them.
+    const posts = (...names: string[]) =>
+      names.map((name) => ({
+        atUri: `at://${name}`,
+        postUrl: null,
+        author: "@author.test",
+        displayName: "Author",
+        avatarUrl: null,
+        createdAt: "",
+        content: name,
+        mediaLabels: [],
+        imageUrls: [],
+        videoUrl: null,
+        videoThumbnailUrl: null,
+        linkCard: null,
+        generators: [],
+        replyCount: 0,
+        repostCount: 0,
+        likeCount: 0,
+      }));
+    const ARRIVAL = "Your feed as you last saw it in Bluesky…";
+    const CHANGE = "Change a setting and watch it move.";
+
+    beforeEach(() => {
+      // Earlier tests may have reset these mocks.
+      testState.rootStore.preferencesStore.waitForPendingSaves.mockResolvedValue(true);
+    });
+
+    const live = (element: SettingsElement): HTMLElement => {
+      const region = element.shadowRoot?.querySelector<HTMLElement>(".preview-moves");
+      if (!region) throw new Error("The live region was not rendered");
+      return region;
+    };
+    const hint = (element: SettingsElement): string | undefined =>
+      element.shadowRoot?.querySelector(".preview-moves-hint")?.textContent;
+    const liveText = (element: SettingsElement): string =>
+      live(element).textContent.replace(/\s+/g, " ").trim();
+    const settleTwice = async (element: SettingsElement): Promise<void> => {
+      await element.updateComplete;
+      await Promise.resolve();
+      await element.updateComplete;
+    };
+
+    // One preview run: change a setting, press Preview, and let the page accept it.
+    // `animation` lets a test hold the run before it finishes.
+    function runPreview(
+      element: SettingsElement,
+      items: { atUri: string }[],
+      animation: Promise<void> = Promise.resolve(),
+    ): void {
+      store.preview.mockResolvedValue({ items });
+      store.acceptPreview.mockImplementation((preview: { items: { atUri: string }[] }) => {
+        store.lastPreviewRequestId = "generated-preview";
+        store.displayedItems = preview.items;
+      });
+      const feed = element.shadowRoot?.querySelector("settings-feed-preview");
+      if (!feed) throw new Error("Settings feed preview was not rendered");
+      vi.spyOn(feed, "animateTo").mockReturnValue(animation);
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn")?.click();
+    }
+
+    // Each call moves the slider to a value it did not have, so a change is made every time.
+    let nextValue = 2;
+    async function changeASetting(element: SettingsElement): Promise<void> {
+      try {
+        slider(element, "Show posts from");
+      } catch {
+        await openVarietyView(element);
+      }
+      changeSlider(slider(element, "Show posts from"), nextValue);
+      nextValue = nextValue === 2 ? 4 : 2;
+      await Promise.resolve();
+      await element.updateComplete;
+    }
+
+    it("has the live region from the start, empty, beside a visible hint", async () => {
+      const element = await mountSettings();
+      await settleTwice(element);
+
+      expect(live(element).getAttribute("aria-live")).toBe("polite");
+      expect(live(element).textContent).toBe("");
+      expect(hint(element)).toBe(CHANGE);
+      expect(element.shadowRoot?.querySelector(".preview-moves-hint")?.hasAttribute("aria-live")).toBe(
+        false,
+      );
+    });
+
+    it("sits right under the preview header, in the one column both layouts use", async () => {
+      store.baselineItems = posts("a", "b");
+      const element = await mountSettings();
+      await settleTwice(element);
+
+      const header = element.shadowRoot?.querySelector(".feed-column > .preview-header");
+      expect(header?.nextElementSibling?.classList).toContain("preview-moves-hint");
+      expect(header?.nextElementSibling?.nextElementSibling).toBe(live(element));
+    });
+
+    it("shows the arrival text for about 1.1 s, then the change hint", async () => {
+      vi.useFakeTimers();
+      try {
+        store.baselineItems = posts("a", "b");
+        const element = await mountSettings();
+        await settleTwice(element);
+        expect(hint(element)).toBe(ARRIVAL);
+        expect(live(element).textContent).toBe("");
+
+        await vi.advanceTimersByTimeAsync(1099);
+        await element.updateComplete;
+        expect(hint(element)).toBe(ARRIVAL);
+
+        await vi.advanceTimersByTimeAsync(1);
+        await element.updateComplete;
+        expect(hint(element)).toBe(CHANGE);
+        expect(live(element).textContent).toBe("");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("ends the arrival text at the first change", async () => {
+      vi.useFakeTimers();
+      try {
+        store.baselineItems = posts("a", "b");
+        const element = await mountSettings();
+        await settleTwice(element);
+        expect(hint(element)).toBe(ARRIVAL);
+
+        await changeASetting(element);
+
+        expect(hint(element)).toBe(CHANGE);
+        expect(live(element).textContent).toBe("");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("shows nothing while the feed to compare with is loading, then starts the arrival", async () => {
+      vi.useFakeTimers();
+      try {
+        store.baselineItems = posts("a", "b");
+        store.isLoadingBaseline = true;
+        const element = await mountSettings();
+        await settleTwice(element);
+        expect(hint(element)).toBeUndefined();
+        expect(live(element).textContent).toBe("");
+
+        store.isLoadingBaseline = false;
+        element.requestUpdate();
+        await settleTwice(element);
+        expect(hint(element)).toBe(ARRIVAL);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("gives the live region text only after the first finished preview", async () => {
+      store.baselineItems = posts("a", "b", "c");
+      store.displayedItems = posts("a", "b", "c");
+      const element = await mountSettings();
+      await changeASetting(element);
+      expect(liveText(element)).toBe("");
+      expect(hint(element)).toBe(CHANGE);
+
+      runPreview(element, posts("c", "a", "b"));
+      await vi.waitFor(() => {
+        expect(store.acceptPreview).toHaveBeenCalledTimes(1);
+      });
+      await settleTwice(element);
+
+      expect(liveText(element)).toBe("Your top 10 posts: ↑ 1 moved up, ↓ 2 moved down.");
+      expect(hint(element)).toBeUndefined();
+      expect(live(element).getAttribute("aria-live")).toBe("polite");
+    });
+
+    it("changes nothing while a run is in progress, and replaces the text when it finishes", async () => {
+      store.baselineItems = posts("a", "b", "c");
+      store.displayedItems = posts("a", "b", "c");
+      const element = await mountSettings();
+      await changeASetting(element);
+
+      // First run: held before it finishes.
+      let finishFirst: (() => void) | undefined;
+      runPreview(
+        element,
+        posts("c", "a", "b"),
+        new Promise<void>((resolve) => {
+          finishFirst = resolve;
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(store.acceptGeneratedPreview).toHaveBeenCalled();
+      });
+      await element.updateComplete;
+      expect(liveText(element)).toBe("");
+      expect(hint(element)).toBe(CHANGE);
+      finishFirst?.();
+      await vi.waitFor(() => {
+        expect(store.acceptPreview).toHaveBeenCalledTimes(1);
+      });
+      await settleTwice(element);
+      expect(liveText(element)).toBe("Your top 10 posts: ↑ 1 moved up, ↓ 2 moved down.");
+
+      // Second run: the text stays while it is held, then follows the new feed.
+      await changeASetting(element);
+      let finishSecond: (() => void) | undefined;
+      runPreview(
+        element,
+        posts("a", "b", "c"),
+        new Promise<void>((resolve) => {
+          finishSecond = resolve;
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(store.acceptGeneratedPreview).toHaveBeenCalledTimes(2);
+      });
+      await element.updateComplete;
+      expect(liveText(element)).toBe("Your top 10 posts: ↑ 1 moved up, ↓ 2 moved down.");
+      finishSecond?.();
+      await vi.waitFor(() => {
+        expect(store.acceptPreview).toHaveBeenCalledTimes(2);
+      });
+      await settleTwice(element);
+      expect(liveText(element)).toBe("Your top 10 posts are the same as before.");
+    });
+
+    const names = (count: number): string[] =>
+      Array.from({ length: count }, (_, index) => `p${String(index)}`);
+    it.each([
+      ["only posts leaving", posts(...names(10)), posts(...names(9), "n"), "✕ 1 left."],
+      ["up and down", posts("a", "b", "c"), posts("c", "a", "b"), "↑ 1 moved up, ↓ 2 moved down."],
+      [
+        "all three",
+        posts(...names(11)),
+        posts("p10", ...names(9)),
+        "✕ 1 left, ↑ 1 moved up, ↓ 9 moved down.",
+      ],
+      ["only down, new post counted nowhere", posts("a", "b"), posts("x", "a", "b"), "↓ 2 moved down."],
+    ])("counts %s", async (_name, baseline, displayed, expected) => {
+      store.baselineItems = baseline;
+      store.displayedItems = displayed;
+      store.lastPreviewRequestId = "finished";
+      const element = await mountSettings();
+      await settleTwice(element);
+
+      expect(liveText(element)).toBe(`Your top 10 posts: ${expected}`);
+      expect(hint(element)).toBeUndefined();
+      // Each part is kept on one line, and the arrows are not read out.
+      const parts = element.shadowRoot?.querySelectorAll(".preview-moves .move-part") ?? [];
+      expect(parts.length).toBe(expected.split(",").length);
+      expect(
+        element.shadowRoot?.querySelectorAll(".preview-moves .glyph[aria-hidden='true']"),
+      ).toHaveLength(parts.length);
+    });
+
+    it("says the top 10 are the same when nothing in it moved", async () => {
+      store.baselineItems = posts("a", "b", "c");
+      store.displayedItems = posts("a", "b", "c");
+      store.lastPreviewRequestId = "finished";
+      const element = await mountSettings();
+      await settleTwice(element);
+
+      expect(liveText(element)).toBe("Your top 10 posts are the same as before.");
+      expect(hint(element)).toBeUndefined();
+    });
+
+    it("keeps the hint and an empty live region when there is no baseline", async () => {
+      store.baselineItems = [];
+      store.displayedItems = posts("a", "b");
+      store.lastPreviewRequestId = "finished";
+      const element = await mountSettings();
+      await settleTwice(element);
+
+      expect(live(element).textContent).toBe("");
+      expect(hint(element)).toBe(CHANGE);
+    });
+
+    it("goes back to the hint and an empty live region when a newer feed load resets the preview", async () => {
+      vi.useFakeTimers();
+      try {
+        store.baselineItems = posts("a", "b", "c");
+        store.displayedItems = posts("c", "a", "b");
+        store.lastPreviewRequestId = "finished";
+        const element = await mountSettings();
+        await settleTwice(element);
+        expect(liveText(element)).not.toBe("");
+        await vi.advanceTimersByTimeAsync(1100);
+        await element.updateComplete;
+
+        // The store's reset: the newer feed becomes the baseline and the preview is dropped.
+        store.baselineItems = posts("c", "a", "b");
+        store.lastPreviewRequestId = null;
+        element.requestUpdate();
+        await settleTwice(element);
+
+        expect(live(element).textContent).toBe("");
+        expect(hint(element)).toBe(CHANGE);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("passes the baseline to the preview, whose list is not a live region", async () => {
+      store.baselineItems = posts("a", "b");
+      store.displayedItems = posts("a", "b");
+      const element = await mountSettings();
+      await settleTwice(element);
+
+      const feed = element.shadowRoot?.querySelector("settings-feed-preview");
+      expect(feed?.baselineItems).toBe(store.baselineItems);
+      expect(feed?.shadowRoot?.querySelector(".feed")?.hasAttribute("aria-live")).toBe(false);
+    });
+  });
+
+  describe("Why? screen in the preview", () => {
+    const store = testState.rootStore.settingsPreviewStore;
+    const originalMatchMedia = window.matchMedia;
+
+    const post = (name: string, rankScore: number | null, isPartial = false) => ({
+      atUri: `at://${name}`,
+      postUrl: null,
+      finalPosition: 1,
+      author: "@author.test",
+      displayName: `Author ${name}`,
+      avatarUrl: null,
+      createdAt: "",
+      content: name,
+      mediaLabels: [],
+      imageUrls: [],
+      videoUrl: null,
+      videoThumbnailUrl: null,
+      linkCard: null,
+      generators: [{ name: "followed_users", score: 0.5 }],
+      rankPosition: 1,
+      rankScore,
+      afterRankPosition: 1,
+      modelScores: [],
+      diversification: null,
+      replyCount: 0,
+      repostCount: 0,
+      likeCount: 0,
+      isPartial,
+    });
+    const DIAGNOSTICS = [{ name: "followed_users", weight: 0.4 }];
+
+    function viewport(desktop: boolean): void {
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes("min-width") ? desktop : !desktop,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }));
+    }
+    async function settle(element: SettingsElement): Promise<void> {
+      for (let turn = 0; turn < 4; turn++) {
+        await Promise.resolve();
+        await element.updateComplete;
+      }
+    }
+    async function mountWithPosts(
+      desktop = true,
+      items = [post("a", 0.9), post("b", 0.5), post("c", 0.7)],
+    ): Promise<SettingsElement> {
+      viewport(desktop);
+      store.baselineItems = items;
+      store.displayedItems = items;
+      store.displayedGeneratorDiagnostics = DIAGNOSTICS;
+      const element = await mountSettings();
+      await settle(element);
+      return element;
+    }
+    const feedOf = (element: SettingsElement) => {
+      const feed = element.shadowRoot?.querySelector("settings-feed-preview");
+      if (!feed) throw new Error("Settings feed preview was not rendered");
+      return feed;
+    };
+    const whyOf = (element: SettingsElement) =>
+      element.shadowRoot?.querySelector("why-this-post") ?? null;
+    async function openWhy(element: SettingsElement, name: string): Promise<void> {
+      feedOf(element).dispatchEvent(
+        new CustomEvent("open-why", {
+          detail: { uri: `at://${name}` },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+      await settle(element);
+    }
+    function whyEvent(element: SettingsElement, name: string, detail?: unknown): void {
+      whyOf(element)?.dispatchEvent(
+        new CustomEvent(name, { detail, bubbles: true, composed: true }),
+      );
+    }
+    function watchFocus(): () => (string | null)[] {
+      const proto = (customElements.get("icon-range-slider") as typeof IconRangeSlider).prototype;
+      const spy = vi.spyOn(proto, "focus").mockImplementation(() => undefined);
+      return () => spy.mock.contexts.map((context) => (context as IconRangeSlider).ariaLabel);
+    }
+
+    beforeEach(() => {
+      // Earlier tests may have reset this mock.
+      testState.rootStore.preferencesStore.waitForPendingSaves.mockResolvedValue(true);
+    });
+
+    afterEach(() => {
+      window.matchMedia = originalMatchMedia;
+      vi.restoreAllMocks();
+    });
+
+    it("shows the screen for the tapped post with the page's inputs", async () => {
+      testState.rootStore.preferencesStore.supportsControl.mockReturnValue(true);
+      const element = await mountWithPosts();
+      expect(whyOf(element)).toBeNull();
+
+      await openWhy(element, "b");
+
+      const why = whyOf(element);
+      expect(why?.item?.atUri).toBe("at://b");
+      expect(why?.topRankScore).toBe(0.9);
+      expect(why?.generatorDiagnostics).toBe(store.displayedGeneratorDiagnostics);
+      expect(why?.algorithmId).toBe("your-feed");
+      expect(why?.preferences).toBe(testState.values);
+      expect(why?.supportsPolitics).toBe(true);
+    });
+
+    it("starts at the top with focus on its back button", async () => {
+      const element = await mountWithPosts();
+      await openWhy(element, "a");
+
+      const layer = element.shadowRoot?.querySelector<HTMLElement>(".why-layer");
+      expect(layer?.scrollTop).toBe(0);
+      expect(whyOf(element)?.shadowRoot?.activeElement?.classList.contains("back-btn")).toBe(true);
+    });
+
+    it("covers only the post list on desktop and keeps it mounted", async () => {
+      const element = await mountWithPosts(true);
+      await openWhy(element, "a");
+
+      expect(element.shadowRoot?.querySelector(".feed-scroll")?.hasAttribute("inert")).toBe(true);
+      expect(element.shadowRoot?.querySelector(".preview-header")?.hasAttribute("inert")).toBe(
+        false,
+      );
+      expect(element.shadowRoot?.querySelector(".preview-moves")?.hasAttribute("inert")).toBe(
+        false,
+      );
+      expect(feedOf(element).shadowRoot?.querySelectorAll(".card").length).toBe(3);
+    });
+
+    it("covers the whole screen on a phone, header and line included", async () => {
+      const element = await mountWithPosts(false);
+      await openWhy(element, "a");
+
+      for (const selector of [".feed-scroll", ".preview-header", ".preview-moves"]) {
+        expect(element.shadowRoot?.querySelector(selector)?.hasAttribute("inert")).toBe(true);
+      }
+      expect(element.shadowRoot?.querySelector(".preview-moves-hint")?.hasAttribute("inert")).toBe(
+        true,
+      );
+    });
+
+    it("closes on Back and focuses the same post's Why? button", async () => {
+      const element = await mountWithPosts();
+      await openWhy(element, "b");
+
+      whyEvent(element, "back");
+      await settle(element);
+
+      expect(whyOf(element)).toBeNull();
+      expect(element.shadowRoot?.querySelector(".feed-scroll")?.hasAttribute("inert")).toBe(false);
+      const focused = feedOf(element).shadowRoot?.activeElement;
+      expect(focused?.classList.contains("why-btn")).toBe(true);
+      expect(focused?.closest<HTMLElement>("[data-uri]")?.dataset["uri"]).toBe("at://b");
+    });
+
+    it.each([
+      ["source", "Source"],
+      ["tone", "Tone"],
+      ["politics", "Politics multiplier"],
+    ] as const)(
+      "%s: on desktop the screen stays open and the slider gets focus",
+      async (control, name) => {
+        const focused = watchFocus();
+        vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+        const element = await mountWithPosts(true);
+        await openWhy(element, "a");
+
+        whyEvent(element, "open-setting", { control });
+        await settle(element);
+
+        expect(focused()).toEqual([name]);
+        expect(whyOf(element)).not.toBeNull();
+      },
+    );
+
+    it.each([
+      ["author", "Same person again"],
+      ["topic", "Same topic again"],
+    ] as const)(
+      "%s: opens Variety, the screen stays open on desktop",
+      async (control, name) => {
+        const focused = watchFocus();
+        vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+        const element = await mountWithPosts(true);
+        await openWhy(element, "a");
+
+        whyEvent(element, "open-setting", { control });
+        await settle(element);
+
+        expect(element.shadowRoot?.querySelector(".variety-view")).not.toBeNull();
+        expect(focused()).toEqual([name]);
+        expect(whyOf(element)).not.toBeNull();
+      },
+    );
+
+    it.each([
+      ["source", "Source"],
+      ["tone", "Tone"],
+      ["politics", "Politics multiplier"],
+    ] as const)("%s: closes the Variety view first, then focuses the slider", async (control, name) => {
+      const focused = watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      const element = await mountWithPosts(true);
+      await openVarietyView(element);
+      await openWhy(element, "a");
+
+      whyEvent(element, "open-setting", { control });
+      await settle(element);
+
+      expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
+      expect(focused()).toEqual([name]);
+    });
+
+    it.each([
+      ["source", "Source"],
+      ["tone", "Tone"],
+      ["politics", "Politics multiplier"],
+    ] as const)("%s: closes the Sources view first, then focuses the slider", async (control, name) => {
+      const focused = watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      const element = await mountWithPosts(true);
+      await openSourcesView(element);
+      await openWhy(element, "a");
+
+      whyEvent(element, "open-setting", { control });
+      await settle(element);
+
+      expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+      expect(focused()).toEqual([name]);
+    });
+
+    it.each(["author", "topic"] as const)(
+      "%s: closes the Sources view, then opens Variety",
+      async (control) => {
+        const focused = watchFocus();
+        vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+        const element = await mountWithPosts(true);
+        await openSourcesView(element);
+        await openWhy(element, "a");
+
+        whyEvent(element, "open-setting", { control });
+        await settle(element);
+
+        expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+        expect(element.shadowRoot?.querySelector(".variety-view")).not.toBeNull();
+        expect(focused()).toEqual([control === "author" ? "Same person again" : "Same topic again"]);
+      },
+    );
+
+    it("closes the screen and the mobile preview on a phone before focusing the control", async () => {
+      const focused = watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      const element = await mountWithPosts(false);
+      // The mobile preview is open once Preview has been pressed.
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
+      await settle(element);
+      store.preview.mockResolvedValue({ items: store.displayedItems });
+      vi.spyOn(feedOf(element), "animateTo").mockResolvedValue(undefined);
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.click();
+      await settle(element);
+      await vi.waitFor(() => {
+        expect(element.shadowRoot?.querySelector(".settings-layout")?.classList).toContain(
+          "mobile-preview-open",
+        );
+      });
+      await openWhy(element, "a");
+      expect(whyOf(element)).not.toBeNull();
+
+      whyEvent(element, "open-setting", { control: "tone" });
+      await settle(element);
+
+      expect(whyOf(element)).toBeNull();
+      expect(element.shadowRoot?.querySelector(".settings-layout")?.classList).not.toContain(
+        "mobile-preview-open",
+      );
+      expect(focused()).toEqual(["Tone"]);
+    });
+
+    it("closes when Preview is pressed, before the run starts", async () => {
+      const element = await mountWithPosts(true);
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
+      await settle(element);
+      await openWhy(element, "a");
+      expect(whyOf(element)).not.toBeNull();
+      store.preview.mockImplementation(() => {
+        expect(whyOf(element)).toBeNull();
+        return Promise.resolve({ items: store.displayedItems });
+      });
+      vi.spyOn(feedOf(element), "animateTo").mockResolvedValue(undefined);
+
+      element.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.click();
+      await settle(element);
+
+      expect(store.preview).toHaveBeenCalled();
+      expect(whyOf(element)).toBeNull();
+    });
+
+    it("closes when the feed is switched", async () => {
+      const element = await mountWithPosts(true);
+      await openWhy(element, "a");
+
+      element.selectedAlgorithm = "best-of-friends";
+      await settle(element);
+
+      expect(whyOf(element)).toBeNull();
+    });
+
+    it("closes when the post is gone, moving focus from the screen to the first Why? button", async () => {
+      const element = await mountWithPosts(true);
+      await openWhy(element, "b");
+      expect(whyOf(element)?.shadowRoot?.activeElement?.classList.contains("back-btn")).toBe(true);
+
+      store.displayedItems = [post("a", 0.9), post("c", 0.7)];
+      element.requestUpdate();
+      await settle(element);
+
+      expect(whyOf(element)).toBeNull();
+      const focused = feedOf(element).shadowRoot?.activeElement;
+      expect(focused?.closest<HTMLElement>("[data-uri]")?.dataset["uri"]).toBe("at://a");
+      expect(focused?.classList.contains("why-btn")).toBe(true);
+    });
+
+    it("closes quietly when the post is gone and focus was elsewhere", async () => {
+      const element = await mountWithPosts(true);
+      await openWhy(element, "b");
+      const focusWhy = vi.spyOn(feedOf(element), "focusWhyButton");
+      // Focus leaves the screen (a click elsewhere).
+      whyOf(element)?.parentElement?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+
+      store.displayedItems = [post("a", 0.9)];
+      element.requestUpdate();
+      await settle(element);
+
+      expect(whyOf(element)).toBeNull();
+      expect(focusWhy).not.toHaveBeenCalled();
+    });
+
+    it("opens a partial post without errors", async () => {
+      const element = await mountWithPosts(true, [post("a", 0.9), post("p", null, true)]);
+
+      await openWhy(element, "p");
+
+      expect(whyOf(element)?.item?.isPartial).toBe(true);
+      expect(whyOf(element)?.shadowRoot?.querySelector(".back-btn")).not.toBeNull();
+    });
   });
 });

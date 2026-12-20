@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FeedApiService } from "../services/api/feed-api-service";
+import { FeedApiError } from "../services/types";
+import { API_PRESETS_RESPONSE } from "./fixtures/feed-presets";
 
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -11,6 +13,107 @@ function jsonResponse(body: unknown): Response {
 describe("FeedApiService", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("removes the current prompt with its encoded key and maps the resulting preferences", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        source_weights: {
+          following: 0.3,
+          network_likes: 0.2,
+          authors_topics: 0.25,
+          popular: 0.25,
+          llm: 0,
+        },
+        freshness: 3,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+    await expect(service.removeLlmPrompt("a key/+?")).resolves.toEqual({
+      sourceWeights: {
+        following: 0.3,
+        networkLikes: 0.2,
+        authorsTopics: 0.25,
+        popular: 0.25,
+        llm: 0,
+      },
+      freshness: 3,
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/feeds/llm-query-vectors/current?prompt_key=a%20key%2F%2B%3F",
+      {
+        method: "DELETE",
+        headers: { Authorization: "Bearer token" },
+      },
+    );
+  });
+
+  it("preserves structured errors, retry metadata and the server request ID", async () => {
+    const detail = {
+      code: "llm_query_vector_rate_limited",
+      scopes: ["user"],
+      retry_at: "2026-10-26T15:30:00Z",
+      retry_after_seconds: 120,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail }), {
+          status: 429,
+          headers: { "Retry-After": "120", "x-request-id": "request-123" },
+        }),
+      ),
+    );
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+    await expect(service.fitLlmPrompt("science")).rejects.toMatchObject({
+      name: "FeedApiError",
+      status: 429,
+      detail,
+      retryAfterSeconds: 120,
+      requestId: "request-123",
+    });
+  });
+
+  it.each(["not JSON", "{broken", "null", "[]"])("tolerates error body %s", async (body) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status: 502 })));
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+    await expect(service.fitLlmPrompt("science")).rejects.toBeInstanceOf(FeedApiError);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status: 502 })));
+    await expect(service.fitLlmPrompt("science")).rejects.toMatchObject({
+      status: 502,
+      detail: undefined,
+      retryAfterSeconds: undefined,
+    });
+  });
+
+  it("accepts an HTTP date in Retry-After and ignores invalid retry headers", async () => {
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+    const retry = new Date(Date.now() + 120_000).toUTCString();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response("limited", {
+          status: 429,
+          headers: { "Retry-After": retry },
+        }),
+      ),
+    );
+    await expect(service.fitLlmPrompt("science")).rejects.toMatchObject({
+      retryAfterSeconds: expect.any(Number) as unknown,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response("limited", {
+          status: 429,
+          headers: { "Retry-After": "invalid" },
+        }),
+      ),
+    );
+    await expect(service.fitLlmPrompt("science")).rejects.toMatchObject({
+      retryAfterSeconds: undefined,
+    });
   });
 
   it("records a Settings visit through the authenticated API", async () => {
@@ -39,7 +142,6 @@ describe("FeedApiService", () => {
               generated_at: "2026-07-15T12:00:00Z",
               feed_name: "your-feed",
               api_release_sha: "api-sha-summary",
-              applied_social_radius: 0,
               generator_diagnostics: [
                 {
                   name: "followed_users",
@@ -66,7 +168,6 @@ describe("FeedApiService", () => {
           generatedAt: "2026-07-15T12:00:00Z",
           feedName: "your-feed",
           apiReleaseSha: "api-sha-summary",
-          appliedSocialRadius: 0,
           generatorDiagnostics: [
             {
               name: "followed_users",
@@ -144,6 +245,11 @@ describe("FeedApiService", () => {
                 score: 0.8,
                 author_penalty: 0.1,
                 content_penalty: 0.2,
+                author_penalty_setting: 0.2,
+                topic_penalty_setting: 0.8,
+                relevance_weight: 0.5,
+                author_penalty_weight: 0.1,
+                topic_penalty_weight: 0.4,
               },
               media: {
                 image_urls: ["https://example.com/image.jpg"],
@@ -170,6 +276,8 @@ describe("FeedApiService", () => {
       storedItemCount: 4,
       displayedItemCount: 1,
       publiclyFilteredCount: 2,
+      blockedItemCount: 0,
+      blockCheckUnavailableCount: 0,
       unavailableCount: 1,
       partialItemCount: 0,
     });
@@ -186,11 +294,56 @@ describe("FeedApiService", () => {
         scoreBefore: 0.6,
         scoreAfter: 0.9,
       },
-      diversification: { authorPenalty: 0.1, contentPenalty: 0.2 },
-      media: { imageUrls: ["https://example.com/image.jpg"] },
+      diversification: {
+        authorPenalty: 0.1,
+        contentPenalty: 0.2,
+        authorPenaltySetting: 0.2,
+        topicPenaltySetting: 0.8,
+        relevanceWeight: 0.5,
+        authorPenaltyWeight: 0.1,
+        topicPenaltyWeight: 0.4,
+      },
+      media: { imageUrls: ["https://example.com/image.jpg"], videoThumbnailUrl: null },
       engagement: { replyCount: 1, repostCount: 2, likeCount: 3 },
       postUrl: "https://bsky.app/post/1",
     });
+  });
+
+  it.each([
+    ["https://video.bsky.app/thumbnail.jpg", "https://video.bsky.app/thumbnail.jpg"],
+    [null, null],
+    [undefined, null],
+  ])("maps the video thumbnail URL: %s", async (thumbnail, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse({
+          request_id: "video",
+          generated_at: "2026-07-15T12:00:00Z",
+          items: [
+            {
+              at_uri: "at://post/video",
+              generators: [],
+              model_scores: [],
+              media: {
+                image_urls: [],
+                video_url: "https://video.bsky.app/playlist.m3u8",
+                video_thumbnail_url: thumbnail,
+                link_card_url: null,
+                link_card_title: null,
+                link_card_description: null,
+                labels: ["video"],
+              },
+            },
+          ],
+        }),
+      ),
+    );
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    const response = await service.getFeedDetail("video");
+
+    expect(response.items?.[0]?.media?.videoThumbnailUrl).toBe(expected);
   });
 
   it.each([undefined, null])("accepts legacy politics metadata: %s", async (adjustment) => {
@@ -267,12 +420,21 @@ describe("FeedApiService", () => {
                 network_likes: 0.2,
                 authors_topics: 0.25,
                 popular: 0.25,
+                llm: 0,
               },
               freshness: 4,
               purpose: 0.65,
               politics: 0,
+              author_penalty: 0.2,
+              topic_penalty: 0.8,
             },
-            "best-of-friends": { freshness: 2, purpose: 0.35, politics: 2 },
+            "best-of-friends": {
+              freshness: 2,
+              purpose: 0.35,
+              politics: 2,
+              author_penalty: 0.9,
+              topic_penalty: 0.1,
+            },
             random: { freshness: 1 },
           },
         }),
@@ -287,12 +449,21 @@ describe("FeedApiService", () => {
           networkLikes: 0.2,
           authorsTopics: 0.25,
           popular: 0.25,
+          llm: 0,
         },
         freshness: 4,
         purpose: 0.65,
         politics: 0,
+        authorPenalty: 0.2,
+        topicPenalty: 0.8,
       },
-      "best-of-friends": { freshness: 2, purpose: 0.35, politics: 2 },
+      "best-of-friends": {
+        freshness: 2,
+        purpose: 0.35,
+        politics: 2,
+        authorPenalty: 0.9,
+        topicPenalty: 0.1,
+      },
       random: { freshness: 1 },
     });
   });
@@ -308,6 +479,7 @@ describe("FeedApiService", () => {
                 following: 0.4,
                 authors_topics: 0.3,
                 popular: 0.3,
+                llm: 0,
               },
             },
           },
@@ -323,22 +495,178 @@ describe("FeedApiService", () => {
           networkLikes: 0,
           authorsTopics: 0.3,
           popular: 0.3,
+          llm: 0,
         },
       },
     });
   });
 
   it("serializes preference updates as snake_case", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ freshness: 2 }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ freshness: 2, author_penalty: 0.2, topic_penalty: 0.8 }));
     vi.stubGlobal("fetch", fetchMock);
     const service = new FeedApiService("", () => Promise.resolve("token"));
 
-    await service.patchPreferences("best-of-friends", { freshness: 2 });
+    await service.patchPreferences("best-of-friends", {
+      freshness: 2,
+      authorPenalty: 0.2,
+      topicPenalty: 0.8,
+    });
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/feeds/preferences/best-of-friends");
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(init.method).toBe("PATCH");
-    expect(JSON.parse(init.body as string)).toEqual({ freshness: 2 });
+    expect(JSON.parse(init.body as string)).toEqual({
+      freshness: 2,
+      author_penalty: 0.2,
+      topic_penalty: 0.8,
+    });
+  });
+
+  it("reads preset definitions in API order without rounding, dropping unknown feeds and keys", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        feeds: {
+          "your-feed": [
+            ...API_PRESETS_RESPONSE.feeds["your-feed"],
+            { key: "unknown", preferences: { freshness: 1 } },
+          ],
+          "not-a-feed": API_PRESETS_RESPONSE.feeds["your-feed"],
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    const presets = await service.getPresets();
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/feeds/presets", {
+      headers: { Authorization: "Bearer token" },
+    });
+    expect(Object.keys(presets)).toEqual(["your-feed"]);
+    expect(presets["your-feed"]?.map((preset) => preset.key)).toEqual([
+      "calmer",
+      "people",
+      "ideas",
+      "balanced",
+    ]);
+    expect(presets["your-feed"]?.[0]?.preferences).toEqual({
+      sourceWeights: {
+        following: 0.39,
+        networkLikes: 0.29,
+        authorsTopics: 0.26,
+        popular: 0.06,
+        llm: 0,
+      },
+      freshness: 2,
+      purpose: 0.85,
+      politics: 0,
+      authorPenalty: 0.9,
+      topicPenalty: 0.9,
+    });
+  });
+
+  it.each([
+    ["a known key", { preset: "people" }, "people"],
+    ["no field", {}, undefined],
+    ["null", { preset: null }, undefined],
+    ["an unknown key", { preset: "retired" }, undefined],
+  ] as const)("maps a saved preset given as %s", async (_label, extra, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(jsonResponse({ feeds: { "your-feed": { freshness: 5, ...extra } } })),
+    );
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    const saved = await service.getPreferences();
+
+    expect(saved["your-feed"]?.preset).toBe(expected);
+    expect(saved["your-feed"]?.freshness).toBe(5);
+  });
+
+  it("reads the prompt removal's null preset as no preset", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(jsonResponse({ freshness: 3, preset: null })),
+    );
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    await expect(service.removeLlmPrompt("key")).resolves.toEqual({ freshness: 3 });
+  });
+
+  it.each([
+    ["a key", "calmer" as const, { freshness: 2, preset: "calmer" }],
+    ["null", null, { freshness: 2, preset: null }],
+    ["nothing", undefined, { freshness: 2 }],
+  ])("sends %s as the PATCH preset and reads the reported one", async (_label, preset, body) => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ freshness: 2, preset: "calmer" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    const saved = await service.patchPreferences("your-feed", { freshness: 2 }, preset);
+
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(init.body as string)).toEqual(body);
+    expect(saved.preset).toBe("calmer");
+  });
+
+  it("maps the current llm prompt from snake_case", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse({
+          prompt_key: "v2",
+          prompt: "hopeful science",
+          created_at: "2026-09-17T10:00:00Z",
+        }),
+      ),
+    );
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    await expect(service.getLlmPrompt()).resolves.toEqual({
+      enabled: true,
+      prompt: {
+        promptKey: "v2",
+        prompt: "hopeful science",
+        createdAt: "2026-09-17T10:00:00Z",
+      },
+    });
+  });
+
+  it("reads an empty 204 as no llm prompt", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    await expect(service.getLlmPrompt()).resolves.toEqual({ enabled: true, prompt: null });
+  });
+
+  it("reads a 403 as the llm-cg flag being off for this account", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("forbidden", { status: 403 })));
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    await expect(service.getLlmPrompt()).resolves.toEqual({ enabled: false });
+  });
+
+  it("still surfaces other llm prompt failures", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("down", { status: 503 })));
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    await expect(service.getLlmPrompt()).rejects.toThrow("API 503");
+  });
+
+  it("posts the prompt to the fit route and keeps the stored vector id", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ vector_id: "v3", keywords: ["x"] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const service = new FeedApiService("", () => Promise.resolve("token"));
+
+    const fitted = await service.fitLlmPrompt("less complaining");
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/feeds/llm-query-vectors/fit");
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ prompt: "less complaining" });
+    expect(fitted).toMatchObject({ promptKey: "v3", prompt: "less complaining" });
   });
 
   it.each(
@@ -371,6 +699,7 @@ describe("FeedApiService", () => {
           network_likes: 0.2,
           authors_topics: 0.15,
           popular: 0.25,
+          llm: 0,
         },
       }),
     );
@@ -383,6 +712,7 @@ describe("FeedApiService", () => {
         networkLikes: 0.2,
         authorsTopics: 0.15,
         popular: 0.25,
+        llm: 0,
       },
     });
 
@@ -393,6 +723,7 @@ describe("FeedApiService", () => {
         network_likes: 0.2,
         authors_topics: 0.15,
         popular: 0.25,
+        llm: 0,
       },
     });
   });
@@ -400,13 +731,13 @@ describe("FeedApiService", () => {
   it.each([
     {
       label: "Following",
-      weights: { following: 1, networkLikes: 0, authorsTopics: 0, popular: 0 },
-      wire: { following: 1, network_likes: 0, authors_topics: 0, popular: 0 },
+      weights: { following: 1, networkLikes: 0, authorsTopics: 0, popular: 0, llm: 0 },
+      wire: { following: 1, network_likes: 0, authors_topics: 0, popular: 0, llm: 0 },
     },
     {
       label: "Liked by Following",
-      weights: { following: 0, networkLikes: 1, authorsTopics: 0, popular: 0 },
-      wire: { following: 0, network_likes: 1, authors_topics: 0, popular: 0 },
+      weights: { following: 0, networkLikes: 1, authorsTopics: 0, popular: 0, llm: 0 },
+      wire: { following: 0, network_likes: 1, authors_topics: 0, popular: 0, llm: 0 },
     },
   ])("preserves every zero in a 100% $label preview payload", async ({ weights, wire }) => {
     const fetchMock = vi.fn().mockResolvedValue(

@@ -3,22 +3,43 @@ import "@awesome.me/webawesome/dist/components/spinner/spinner.js";
 import "@awesome.me/webawesome/dist/components/callout/callout.js";
 
 import { MobxLitElement } from "@adobe/lit-mobx";
-import { html, css } from "lit";
+import { html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { getRootStore } from "../main";
 import { ALGORITHMS, ALGORITHM_FEED_NAME_SET, type AlgorithmId } from "../constants/algorithms";
 import "../components/feed-view";
 import "../components/feed-tabs";
+import "../components/source-mix-card";
 import "../components/pagination-control";
+import "../components/why-this-post";
 import type { FeedTabs } from "../components/feed-tabs";
+import type { FeedItemView } from "../models/feed-debug-snapshot";
+import { BLOCK_CHECK_WARNING } from "../models/feed-empty-state";
+import type { ExplainContext } from "../models/post-explanation";
+import { sourceMix } from "../models/source-mix";
+import type { RootStore } from "../stores/root-store";
+import { feedScopedPath, tunePath, whyPath, type TuneControl } from "../utils/app-route";
 
 const PULL_REFRESH_THRESHOLD = 56;
 const PULL_REFRESH_MAX_DISTANCE = 88;
+
+// Set on the history entry of a Why screen that was opened from the list, so
+// Back can step back in history instead of adding another list entry. It lives
+// in history.state, which survives a reload and a trip to Tune and back; an
+// entry reached from a link or a reload on `?why=` has no marker.
+const WHY_FROM_LIST_KEY = "whyFromList";
+
+function currentHistoryState(): Record<string, unknown> {
+  const state: unknown = window.history.state;
+  return typeof state === "object" && state !== null ? { ...state } : {};
+}
 
 @customElement("feed-page")
 export class FeedPage extends MobxLitElement {
   @property({ type: Object }) onOpenMenu: (() => void) | undefined;
   @property({ type: String }) authFailureMessage = "";
+  /** The post named by `?why=`: show "Why am I seeing this post?" instead of the list. */
+  @property({ attribute: false }) whyUri: string | null = null;
   @state() private _handle = "";
   @state() private _signInPending = false;
   @state() private _signInError = "";
@@ -30,6 +51,12 @@ export class FeedPage extends MobxLitElement {
   private _lifecycleSyncPromise: Promise<void> | null = null;
   private _lifecycleSyncPending = false;
   private _lifecycleSyncKey: string | null = null;
+  // Where the list was scrolled when the Why screen opened, restored on the way back.
+  private _listScrollTop: number | null = null;
+  // Which Why view (the screen, or the loading / not-found note) got focus last.
+  private _whyFocusedView: "screen" | "note" | null = null;
+  // Set by Back: the post whose "Full explanation ›" button gets focus on the list.
+  private _restoreFocusUri: string | null = null;
 
   static styles = css`
     :host {
@@ -46,7 +73,7 @@ export class FeedPage extends MobxLitElement {
       overflow: hidden;
       color: var(--bluesky-text-secondary);
       font-size: 0.75rem;
-      font-weight: 600;
+      font-weight: 700;
       transition: height 180ms ease;
     }
     .pull-refresh.tracking {
@@ -74,6 +101,23 @@ export class FeedPage extends MobxLitElement {
       justify-content: center;
       min-height: 400px;
     }
+    .block-check-warning {
+      margin: 0.75rem 1rem 0;
+    }
+    .block-check-warning button {
+      margin-inline-start: 0.5rem;
+      padding: 0.25rem 0.55rem;
+      border: 1px solid var(--bluesky-border);
+      border-radius: 0.375rem;
+      background: var(--bluesky-bg-card);
+      color: var(--bluesky-text);
+      font: inherit;
+      cursor: pointer;
+    }
+    .block-check-warning button:disabled {
+      opacity: 0.6;
+      cursor: default;
+    }
     .empty-state {
       display: flex;
       flex-direction: column;
@@ -86,16 +130,44 @@ export class FeedPage extends MobxLitElement {
       position: sticky;
       top: 0;
       z-index: 30;
-      background: rgba(21, 32, 43, 0.85);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      background: var(--color-background-header);
     }
-    .header-section {
-      border-bottom: 1px solid var(--bluesky-border);
+    /* One centred column holds the title, subtitle, tabs, mix card and list. */
+    .column {
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 720px;
+      min-width: 0;
+      margin-inline: auto;
+    }
+    .header-subtitle {
+      margin: 0;
+      padding: 0 1rem 0.5rem;
+      color: var(--color-text-muted);
+      font-size: 0.875rem;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 480px) {
+      .header-subtitle {
+        padding-inline: 0.75rem;
+      }
+    }
+    @media (min-width: 640px) {
+      .header-title {
+        font-size: 1.875rem;
+        line-height: 1.1;
+      }
+    }
+    @media (max-width: 1023px) {
+      /* Centre the first line on the 36px menu button; a second line hangs below. */
+      .header-title {
+        padding-top: max(0px, calc((2.25rem - 1lh) / 2));
+      }
     }
     .header-row {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       gap: 0.75rem;
       padding: 0.75rem 1rem 0.5rem;
     }
@@ -109,7 +181,7 @@ export class FeedPage extends MobxLitElement {
       border: 1px solid var(--bluesky-border);
       border-radius: 9999px;
       color: var(--bluesky-text);
-      background: rgba(255, 255, 255, 0.04);
+      background: var(--color-background-surface);
       font: inherit;
       font-size: 0.8125rem;
       font-weight: 700;
@@ -124,21 +196,90 @@ export class FeedPage extends MobxLitElement {
     .source-breakdown-button:hover,
     .source-breakdown-button:focus-visible {
       border-color: var(--bluesky-brand);
-      background: rgba(16, 131, 254, 0.12);
-      outline: none;
+      background: var(--color-background-surface-hover);
+    }
+    .source-breakdown-button:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .source-breakdown-button:disabled {
       opacity: 0.5;
       cursor: default;
     }
     .header-title {
+      font-family: var(--font-display);
       font-size: clamp(0.9375rem, 3.5vw, 1.25rem);
       font-weight: 700;
       color: var(--bluesky-text);
       margin: 0;
-      white-space: nowrap;
+      /* Wrap onto at most two lines. */
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
       overflow: hidden;
-      text-overflow: ellipsis;
+      overflow-wrap: anywhere;
+    }
+    .why-missing {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      min-width: 0;
+      padding: 0.5rem 0.75rem 2rem;
+    }
+    .why-title {
+      /* The full width of the note, so the title wraps only when it can't fit. */
+      align-self: stretch;
+      min-width: 0;
+      margin: 0;
+      font-size: inherit;
+      font-weight: inherit;
+      line-height: inherit;
+    }
+    .why-back-btn {
+      display: inline-flex;
+      align-items: center;
+      align-self: flex-start;
+      gap: 0.35rem;
+      max-width: 100%;
+      min-height: 44px;
+      margin-inline: -0.5rem 0;
+      padding: 0.4rem 0.5rem;
+      border: 0;
+      border-radius: 0.5rem;
+      background: transparent;
+      color: var(--color-text-default);
+      font: inherit;
+      font-family: var(--font-display);
+      font-size: 1.125rem;
+      font-weight: 700;
+      text-align: left;
+      cursor: pointer;
+    }
+    .why-back-btn wa-icon {
+      flex: none;
+      font-size: 1rem;
+    }
+    .why-back-btn span {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .why-back-btn:hover {
+      background: var(--color-background-surface-hover);
+    }
+    .why-back-btn:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
+    }
+    .why-missing-text {
+      margin: 0;
+      padding: 1rem;
+      border: 1px solid var(--color-border-default);
+      border-radius: 1rem;
+      background: var(--color-background-surface);
+      color: var(--color-text-default);
+      font-size: 0.9375rem;
+      line-height: 1.45;
     }
     @media (max-width: 480px) {
       .header-row {
@@ -172,6 +313,8 @@ export class FeedPage extends MobxLitElement {
 
   updated(changedProperties: Map<string, unknown>) {
     super.updated(changedProperties);
+    if (changedProperties.has("whyUri")) this.#onWhyUriChanged(changedProperties.get("whyUri"));
+    this.#focusWhyBack();
     const store = getRootStore();
     const isLoading = store?.feedStore.isLoading ?? false;
     const signedInDid =
@@ -213,10 +356,13 @@ export class FeedPage extends MobxLitElement {
               width="764"
               height="764"
             />
-            <h1 class="logged-out-title">MySky</h1>
-            <p class="logged-out-subtitle">Sign in to view Settings and Feed Transparency</p>
+            <h1 class="logged-out-title">Sign in to tune your feed</h1>
+            <p class="logged-out-subtitle">
+              Use your Bluesky account. You'll confirm on Bluesky, and MySky never sees your
+              password.
+            </p>
             <form class="sign-in-form" @submit=${this.#signIn}>
-              <label class="handle-label" for="account-handle">Account handle</label>
+              <label class="handle-label" for="account-handle">Your Bluesky handle</label>
               <input
                 id="account-handle"
                 class="handle-input"
@@ -244,7 +390,7 @@ export class FeedPage extends MobxLitElement {
                   : ""
               }
               <button class="logged-out-btn" type="submit" ?disabled=${this._signInPending}>
-                ${this._signInPending ? "Starting sign in..." : "Continue"}
+                ${this._signInPending ? "Starting sign in..." : "Continue with Bluesky"}
               </button>
             </form>
           </div>
@@ -257,50 +403,45 @@ export class FeedPage extends MobxLitElement {
             min-height: 100dvh;
             width: 100%;
             box-sizing: border-box;
-            padding: max(1rem, 4dvh) 1rem 1.5rem;
+            padding: 40px 18px 1.5rem;
           }
           .logged-out-content {
+            box-sizing: border-box;
             display: flex;
             flex-direction: column;
-            align-items: center;
-            text-align: center;
-            max-width: 400px;
+            align-items: flex-start;
+            gap: 1.25rem;
             width: 100%;
           }
           .logged-out-logo {
-            width: min(52vw, 190px);
+            width: 56px;
             height: auto;
-            margin-bottom: -0.625rem;
           }
           .logged-out-title {
-            font-size: clamp(2rem, 10vw, 2.5rem);
+            font-size: 1.625rem;
             font-weight: 700;
+            line-height: 1.15;
             color: var(--bluesky-text);
-            margin: 0 0 0.1rem 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            font-family: var(--font-display);
           }
           .logged-out-subtitle {
-            font-size: 1rem;
+            font-size: 0.875rem;
+            line-height: 1.5;
             color: var(--bluesky-text-secondary);
-            margin: 0 0 0.875rem 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
           }
           .logged-out-btn {
             width: 100%;
-            max-width: 320px;
-            padding: 0.875rem 1.5rem;
-            background: var(--bluesky-brand);
-            color: white;
+            padding: 0.8125rem 1.5rem;
+            background: var(--color-background-action);
+            color: var(--color-text-on-action);
             border: none;
             border-radius: 9999px;
+            font-family: inherit;
             font-size: 1rem;
-            font-weight: 600;
+            font-weight: 700;
             cursor: pointer;
-            transition: background 0.15s;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-          }
-          .logged-out-btn:hover {
-            background: var(--bluesky-brand-hover);
           }
           .logged-out-btn:disabled {
             cursor: wait;
@@ -308,81 +449,61 @@ export class FeedPage extends MobxLitElement {
           }
           .sign-in-form {
             width: 100%;
-            max-width: 320px;
             display: flex;
             flex-direction: column;
             align-items: stretch;
-            text-align: left;
-            margin-top: 0.125rem;
           }
           .handle-label {
             color: var(--bluesky-text);
-            font-size: 0.875rem;
-            font-weight: 600;
+            font-size: 0.8125rem;
+            font-weight: 700;
             margin: 0 0 0.375rem;
           }
           .handle-input {
             box-sizing: border-box;
             width: 100%;
             border: 1px solid var(--bluesky-border);
-            border-radius: 0.75rem;
-            padding: 0.75rem 0.875rem;
-            background: rgba(255, 255, 255, 0.06);
+            border-radius: 0.625rem;
+            padding: 0.6875rem 0.75rem;
+            background: var(--color-background-input);
             color: var(--bluesky-text);
             font: inherit;
-            margin-bottom: 0.875rem;
+            font-size: 1rem;
+            margin-bottom: 1.25rem;
           }
           .handle-input:focus {
-            border-color: var(--bluesky-brand);
-            outline: 2px solid color-mix(in srgb, var(--bluesky-brand) 30%, transparent);
+            outline: var(--focus-ring);
+            outline-offset: var(--focus-ring-offset);
           }
           .sign-in-error {
-            margin: 0.375rem 0 0.875rem;
+            margin: -0.75rem 0 1.25rem;
             font-size: 0.8125rem;
             line-height: 1.35;
+            color: var(--color-text-danger);
           }
-          .sign-in-error {
-            width: 100%;
-            max-width: 320px;
-            box-sizing: border-box;
-            color: #ffb4ab;
-            text-align: left;
-          }
-          @media (max-height: 560px), (max-width: 360px) {
+          @media (min-width: 768px) {
             .logged-out-page {
-              padding-top: 0.5rem;
+              padding: 56px 18px 40px;
+            }
+            .logged-out-content {
+              max-width: 440px;
+              gap: 1.125rem;
+              padding: 2rem 2rem 1.75rem;
+              border: 1px solid var(--color-border-default);
+              border-radius: 22px;
+              background: var(--color-background-surface);
             }
             .logged-out-logo {
-              width: 124px;
-              margin-bottom: -0.5rem;
+              width: 52px;
             }
             .logged-out-title {
               font-size: 1.75rem;
             }
             .logged-out-subtitle {
-              font-size: 0.875rem;
-              margin-bottom: 0.625rem;
+              font-size: 0.9375rem;
             }
-            .logged-out-btn {
-              padding-block: 0.6875rem;
-            }
-            .sign-in-form {
-              margin-top: 0;
-            }
-          }
-          @media (min-width: 600px) and (min-height: 720px) {
-            .logged-out-page {
-              padding-top: 10dvh;
-            }
-            .logged-out-logo {
-              width: 280px;
-              margin-bottom: -1rem;
-            }
-            .logged-out-title {
-              font-size: 3rem;
-            }
-            .logged-out-subtitle {
-              font-size: 1.125rem;
+            .handle-input {
+              margin-bottom: 1.125rem;
             }
           }
         </style>
@@ -390,7 +511,14 @@ export class FeedPage extends MobxLitElement {
     }
 
     const selectedAlgorithm = uiStore.selectedAlgorithm ?? "your-feed";
-    const selectedPreferences = preferencesStore.valuesFor(selectedAlgorithm);
+    // The same inputs the Why screen gets, built once for every card's boxes.
+    const explainContext: ExplainContext = {
+      algorithmId: selectedAlgorithm,
+      topRankScore: feedStore.topRankScore,
+      generatorDiagnostics: feedStore.currentGeneratorDiagnostics,
+      supportsPolitics: preferencesStore.supportsControl(selectedAlgorithm, "politics"),
+    };
+    if (this.whyUri) return this.#renderWhy(store, this.whyUri, selectedAlgorithm);
     const pullReady = this._pullDistance >= PULL_REFRESH_THRESHOLD;
 
     return html`
@@ -401,6 +529,7 @@ export class FeedPage extends MobxLitElement {
         @touchcancel=${this.#onPullCancel}
       >
         <div class="sticky-header-wrapper">
+          <div class="column">
           <div class="header-section">
             <div class="header-row">
               <button
@@ -408,7 +537,7 @@ export class FeedPage extends MobxLitElement {
                 @click=${() => this.onOpenMenu?.()}
                 aria-label="Open navigation"
                 type="button"
-                style="display: none; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 9999px; border: none; background: transparent; color: var(--bluesky-text); cursor: pointer; flex-shrink: 0;"
+                style="display: none; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 9999px; border: none; background: transparent; color: var(--bluesky-text); cursor: pointer; flex-shrink: 0; font-family: inherit;"
               >
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
@@ -426,10 +555,10 @@ export class FeedPage extends MobxLitElement {
                 </svg>
               </button>
               <div style="flex: 1; min-width: 0;">
-                <h1 class="header-title">Why Am I Seeing This?</h1>
+                <h1 class="header-title" tabindex="-1">Why am I seeing these posts?</h1>
               </div>
               ${
-                uiStore.selectedAlgorithm !== "random"
+                import.meta.env.DEV && uiStore.selectedAlgorithm !== "random"
                   ? html`
                       <button
                         class="source-breakdown-button"
@@ -447,6 +576,9 @@ export class FeedPage extends MobxLitElement {
                   : ""
               }
             </div>
+            <p class="header-subtitle">
+              Your recent MySky feed loads. Pick one to see where its posts came from.
+            </p>
             <style>
               @media (max-width: 1023px) {
                 .hamburger-btn {
@@ -475,6 +607,7 @@ export class FeedPage extends MobxLitElement {
               void feedStore.loadFeedDetail(e.detail.requestId);
             }}
           ></feed-tabs>
+          </div>
         </div>
 
         <div
@@ -497,6 +630,7 @@ export class FeedPage extends MobxLitElement {
           }
         </div>
 
+        <div class="column">
         ${
           feedStore.error
             ? html`
@@ -510,6 +644,24 @@ export class FeedPage extends MobxLitElement {
             : ""
         }
         ${
+          feedStore.currentFilteringCounts?.blockCheckUnavailableCount
+            ? html`
+                <wa-callout class="block-check-warning" variant="warning" role="status">
+                  ${BLOCK_CHECK_WARNING}
+                  <button
+                    type="button"
+                    ?disabled=${feedStore.isLoading}
+                    @click=${() => {
+                      void feedStore.retryBlockCheck();
+                    }}
+                  >
+                    Retry
+                  </button>
+                </wa-callout>
+              `
+            : ""
+        }
+        ${
           feedStore.isLoading && feedStore.items.length === 0
             ? html`
                 <div class="loader-container" style="color: var(--bluesky-text-secondary)">
@@ -518,12 +670,18 @@ export class FeedPage extends MobxLitElement {
                 </div>
               `
             : html`
+                ${
+                  uiStore.selectedAlgorithm === "random" || feedStore.totalCount === 0
+                    ? nothing
+                    : html`<source-mix-card
+                        .mix=${sourceMix(feedStore.allItems, feedStore.currentGeneratorDiagnostics)}
+                      ></source-mix-card>`
+                }
                 <feed-view
                   .items=${feedStore.items}
                   .selectedUri=${uiStore.selectedItemUri}
                   .algorithmId=${uiStore.selectedAlgorithm}
-                  .engagingInfluence=${1 - selectedPreferences.purpose}
-                  .constructiveInfluence=${selectedPreferences.purpose}
+                  .explainContext=${explainContext}
                   .blueskyUrl=${ALGORITHMS[uiStore.selectedAlgorithm ?? "your-feed"].blueskyUrl}
                   .algorithmLabel=${uiStore.selectedAlgorithm ? ALGORITHMS[uiStore.selectedAlgorithm].label : ""}
                   .localUserDid=${import.meta.env.DEV ? accountStore.activeAccount.did : ""}
@@ -533,6 +691,9 @@ export class FeedPage extends MobxLitElement {
                   .generatorDiagnostics=${feedStore.currentGeneratorDiagnostics}
                   @select-item=${(e: CustomEvent<{ uri: string }>) => {
                     uiStore.toggleSelectedItem(e.detail.uri);
+                  }}
+                  @open-why=${(e: CustomEvent<{ uri: string }>) => {
+                    this.#openWhy(selectedAlgorithm, e.detail.uri);
                   }}
                 ></feed-view>
 
@@ -550,8 +711,168 @@ export class FeedPage extends MobxLitElement {
                 ></pagination-control>
               `
         }
+        </div>
       </div>
     `;
+  }
+
+  /**
+   * "Why am I seeing this post?" for `?why=`, in place of the header, tabs and
+   * list. While the load is still coming in it shows the loader; once it has
+   * loaded without the post, a short "not in your latest feed" note. Back
+   * works in every state.
+   */
+  #renderWhy(store: RootStore, uri: string, feedName: AlgorithmId) {
+    const { feedStore, preferencesStore } = store;
+    const item = feedStore.itemByUri(uri);
+    if (item) {
+      return html`
+        <why-this-post
+          .item=${item}
+          .topRankScore=${feedStore.topRankScore}
+          .generatorDiagnostics=${feedStore.currentGeneratorDiagnostics}
+          .algorithmId=${feedName}
+          .preferences=${preferencesStore.valuesFor(feedName)}
+          .supportsPolitics=${preferencesStore.supportsControl(feedName, "politics")}
+          @back=${() => {
+            this.#closeWhy(feedName);
+          }}
+          @open-setting=${(e: CustomEvent<{ control: TuneControl }>) => {
+            window.location.hash = tunePath(feedName, e.detail.control);
+          }}
+          @bluesky-opened=${(e: CustomEvent<{ item: FeedItemView }>) => {
+            this.#captureBlueskyOpened(store, e.detail.item);
+          }}
+        ></why-this-post>
+      `;
+    }
+
+    const stillLoading =
+      feedStore.isLoading ||
+      feedStore.feedListLoadState === "idle" ||
+      feedStore.feedListLoadState === "loading";
+    return html`
+      <section class="why-missing" aria-label="Why am I seeing this post?">
+        <h1 class="why-title">
+          <button
+            class="why-back-btn"
+            type="button"
+            aria-label="Back from Why am I seeing this post?"
+            @click=${() => {
+              this.#closeWhy(feedName);
+            }}
+          >
+            <wa-icon library="app" name="chevron-left" aria-hidden="true"></wa-icon>
+            <span>Why am I seeing this post?</span>
+          </button>
+        </h1>
+        ${
+          stillLoading
+            ? html`
+                <div class="loader-container" style="color: var(--bluesky-text-secondary)">
+                  <wa-spinner style="font-size: 2rem; --wa-spinner-track-width: 2px"></wa-spinner>
+                  <p class="text-sm mt-3">Loading feed...</p>
+                </div>
+              `
+            : html`<p class="why-missing-text" role="status">
+                This post isn’t in your latest feed any more.
+              </p>`
+        }
+      </section>
+    `;
+  }
+
+  // Opening adds a history entry; the marker on it tells Back to undo that entry.
+  #openWhy(feedName: AlgorithmId, uri: string): void {
+    window.location.hash = whyPath(feedName, uri);
+    window.history.replaceState({ ...currentHistoryState(), [WHY_FROM_LIST_KEY]: true }, "");
+  }
+
+  // From the list: step back, so the browser's Back doesn't return to this
+  // screen. From a link or a reload on `?why=`: go to the list route.
+  #closeWhy(feedName: AlgorithmId): void {
+    this._restoreFocusUri = this.whyUri;
+    if (currentHistoryState()[WHY_FROM_LIST_KEY] === true) {
+      window.history.back();
+      return;
+    }
+    window.location.hash = feedScopedPath("feed", feedName);
+  }
+
+  // Same event and properties as the card's own "Open in Bluesky".
+  #captureBlueskyOpened(store: RootStore, item: FeedItemView): void {
+    const requestId = store.feedStore.currentRequestId;
+    const feedName = requestId
+      ? store.feedStore.feedList.find((feed) => feed.requestId === requestId)?.feedName
+      : undefined;
+    store.services.analyticsService.capture("postOpenedInBluesky", {
+      item_uri: item.atUri,
+      feed_name: feedName ?? "unknown",
+      final_position: item.finalPosition,
+    });
+  }
+
+  /**
+   * The Why screen starts at the top. Coming back, the list is put where it
+   * was and, after Back, focus returns to the post's button.
+   */
+  #onWhyUriChanged(previous: unknown): void {
+    const scrollContainer = this.parentElement;
+    this._whyFocusedView = null;
+    if (this.whyUri) {
+      this._restoreFocusUri = null;
+      // `null` means the list was showing; `undefined` is the first render
+      // (a link or a reload), where no list position was ever seen.
+      if (previous === null && scrollContainer) this._listScrollTop = scrollContainer.scrollTop;
+      if (scrollContainer) scrollContainer.scrollTop = 0;
+      return;
+    }
+    if (typeof previous !== "string") return;
+    const scrollTop = this._listScrollTop;
+    const focusAfter = this._restoreFocusUri !== null;
+    this._listScrollTop = null;
+    this._restoreFocusUri = null;
+    void this.#restoreList(previous, scrollTop, focusAfter);
+  }
+
+  // The list renders in its own update cycles (feed-view, then each card), so
+  // wait for them: scrolling or focusing earlier would find nothing to scroll to.
+  async #restoreList(uri: string, scrollTop: number | null, focusAfter: boolean): Promise<void> {
+    const view = this.renderRoot.querySelector("feed-view");
+    await view?.updateComplete;
+    const cards = Array.from(view?.shadowRoot?.querySelectorAll("feed-item-card") ?? []);
+    await Promise.all(cards.map((card) => card.updateComplete));
+    if (this.whyUri) return;
+
+    const scrollContainer = this.parentElement;
+    if (scrollTop !== null && scrollContainer) scrollContainer.scrollTop = scrollTop;
+    if (!focusAfter) return;
+
+    const button = cards
+      .find((card) => card.item?.atUri === uri)
+      ?.shadowRoot?.querySelector<HTMLElement>(".why-btn");
+    const target = button ?? this.renderRoot.querySelector<HTMLElement>(".header-title");
+    // Without a saved position, let the browser bring the button into view.
+    target?.focus({ preventScroll: scrollTop !== null });
+  }
+
+  /** Focus lands on the back button when the screen, or its loading or not-found note, appears. */
+  #focusWhyBack(): void {
+    if (!this.whyUri) {
+      this._whyFocusedView = null;
+      return;
+    }
+    const screen = this.renderRoot.querySelector("why-this-post");
+    if (screen) {
+      if (this._whyFocusedView === "screen") return;
+      this._whyFocusedView = "screen";
+      void screen.focusBack();
+      return;
+    }
+    const noteBack = this.renderRoot.querySelector<HTMLElement>(".why-back-btn");
+    if (!noteBack || this._whyFocusedView === "note") return;
+    this._whyFocusedView = "note";
+    noteBack.focus({ preventScroll: true });
   }
 
   #onPullStart = (event: TouchEvent): void => {
