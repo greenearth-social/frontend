@@ -207,6 +207,6 @@ export async function persistLoginGrant(input: {
     return false;
   }
   // A failed cleanup must never revoke the new grant after its transaction committed.
-  if (queued) await retryOne(id).catch(() => console.error("OAuth cleanup deferred"));
+  if (queued) await retryOne(id).catch(() => { console.error("OAuth cleanup deferred"); });
   return true;
 }

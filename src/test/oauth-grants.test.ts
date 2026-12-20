@@ -61,7 +61,7 @@ vi.mock("../../functions/node_modules/firebase-admin/lib/esm/firestore/index.js"
           const writes: (() => void)[] = [];
           const result = await fn({
             get: (r) => r.get(),
-            set: (r, data) => writes.push(() => r.set(data)),
+            set: (r, data) => writes.push(() => { r.set(data); }),
             delete: (r) =>
               writes.push(() => {
                 mocks.store.delete(r.key);
