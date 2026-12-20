@@ -94,7 +94,8 @@ export const oauthCallbackStage = onRequest(
 The callback stores the refresh token and DPoP key AES-GCM-encrypted in Firestore `oauth_grants/{did}`
 (`greenearth-prod` when the prod key is bound, otherwise `greenearth-stage`; `GE_FIRESTORE_DATABASE`
 overrides for emulators) so the grant can be revoked later. If the key is missing or the grant cannot be
-stored, login fails closed.
+stored, login fails closed. A provider that omits the refresh token leaves no new
+long-lived grant to store. Verify connected apps in Bluesky for those logins.
 
 `oauthRevoke` / `oauthRevokeStage` revoke a stored grant at the user's authorization server and replace
 `oauth_grants/{did}` with a token-free tombstone `{did, status: "revoked", revoked_at}`. They are private:
@@ -117,7 +118,7 @@ export const oauthRevokeStage = onRequest(
 ```
 
 `POST {"did": "<did>"}` returns `200 {"outcome": "revoked" | "already_revoked" | "no_session" | "failed"}`,
-`400` for a malformed DID and `405` for other methods. `failed` leaves the stored grant untouched and is safe
+`400` for a malformed DID and `405` for other methods. `failed` can leave unresolved grants and is safe
 to retry. Firebase deploy sets the function's Cloud Run service-level `roles/run.invoker` binding to the
 listed service account only; unauthenticated callers get 403 from Google's front end. Project-level roles
 that grant `run.routes.invoke` (`roles/owner`, `roles/editor`, `roles/run.admin`, project-level
@@ -414,7 +415,8 @@ the callback and retry worker need the same environment’s persistent session
 key, issuer client key and database. Keep previous keys available on rollback.
 The scheduled function claims up to 12 superseded grants every five minutes,
 four at a time. Never delete `oauth_pending` using a TTL. Inspect repeated
-“Persistent OAuth cleanup failure” errors and overdue records before rollout.
+“Persistent OAuth cleanup failure” errors. Configure log alerts for that message,
+“OAuth cleanup pending for over one hour” and missed scheduled invocations.
 
 Use an isolated emulator with both `OAUTH_TEST_EMULATOR` and
 `FIRESTORE_EMULATOR_HOST` pointing at its loopback host and port. Run
