@@ -29,9 +29,12 @@ import {
 } from "../utils/source-weight-math";
 import "../components/icon-range-slider";
 import "../components/settings-feed-preview";
+import "../components/why-this-post";
 import type { SettingsFeedPreview } from "../components/settings-feed-preview";
 import { renderSettingsDetailDialog } from "./settings-detail-dialog";
 import { BLOCK_CHECK_WARNING } from "../models/feed-empty-state";
+import { previewMovement } from "../models/preview-movement";
+import { topRecordedRankScore } from "../models/feed-debug-snapshot";
 import { settingsPageStyles } from "./settings-page.styles";
 import {
   MAX_PROMPT_CHARS,
@@ -105,6 +108,10 @@ function sourceWeightsEqual(a: SourceWeights, b: SourceWeights): boolean {
 }
 
 export const MOBILE_PREVIEW_SETTLE_DELAY_MS = 300;
+/** How long "Your feed as you last saw it in Bluesky…" stays after the feed is shown. */
+export const ARRIVAL_HINT_MS = 1100;
+const ARRIVAL_HINT = "Your feed as you last saw it in Bluesky…";
+const CHANGE_HINT = "Change a setting and watch it move.";
 type PreviewPhase = "idle" | "generating" | "reordering" | "complete";
 
 function renderPreviewProgress(label: string): TemplateResult {
@@ -191,10 +198,17 @@ export class SettingsPage extends MobxLitElement {
   @state() private previewAuthorPenalty: number | null = null;
   @state() private previewTopicPenalty: number | null = null;
   @state() private mobilePreviewOpen = false;
+  /** The post whose "Why? ›" screen is open in the preview, if any. */
+  @state() private whyUri: string | null = null;
+  /** Set when the open post went away while focus was inside its Why screen. */
+  private whyLostFocus = false;
+  /** Whether focus is inside the Why screen (from its focusin and focusout). */
+  private whyHasFocus = false;
   @state() private previewPhase: PreviewPhase = "idle";
   @state() private isResetting = false;
   @state() private isApplyingHistory = false;
   @state() private previewNeeded = false;
+  @state() private arrivalActive = false;
   @state() private historyEntry: SettingsHistoryEntry | null = null;
   @state() private settingsError = "";
   @state() private promptDraft = "";
@@ -214,6 +228,8 @@ export class SettingsPage extends MobxLitElement {
   private changeSequence = 0;
   private settingsRevision = 0;
   private previewAnimationOperation = 0;
+  private arrivalStarted = false;
+  private arrivalTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly handleFrontendLeft = (): void => {
     this.#cancelScheduledBaselineSync();
   };
@@ -233,6 +249,7 @@ export class SettingsPage extends MobxLitElement {
     // whenever the layout crosses that boundary so a stale mobile overlay
     // cannot reappear after resizing back down from desktop.
     this.mobilePreviewOpen = false;
+    this.whyUri = null;
   };
 
   static styles = settingsPageStyles;
@@ -266,7 +283,91 @@ export class SettingsPage extends MobxLitElement {
     this.desktopLayoutQuery?.removeEventListener("change", this.handleDesktopLayoutChange);
     this.desktopLayoutQuery = null;
     this.#cancelScheduledBaselineSync();
+    if (this.arrivalTimer) clearTimeout(this.arrivalTimer);
+    this.arrivalTimer = null;
     super.disconnectedCallback();
+  }
+
+  willUpdate(changed: Map<string, unknown>): void {
+    super.willUpdate(changed);
+    // The post is no longer in the displayed feed: close its Why screen. Note
+    // whether focus was inside it, so `updated` can move focus to a safe place.
+    if (this.whyUri !== null) {
+      const displayed = getSettingsPreviewStore()?.displayedItems ?? [];
+      if (!displayed.some((item) => item.atUri === this.whyUri)) {
+        this.whyLostFocus = this.whyHasFocus;
+        this.whyHasFocus = false;
+        this.whyUri = null;
+      }
+    }
+    // The first change ends the arrival text.
+    if (changed.has("previewNeeded") && this.previewNeeded) this.#endArrival();
+  }
+
+  #endArrival(): void {
+    if (this.arrivalTimer) clearTimeout(this.arrivalTimer);
+    this.arrivalTimer = null;
+    this.arrivalActive = false;
+  }
+
+  // Shows the arrival text for a moment once the feed to compare with is on
+  // screen, unless a setting has already been changed.
+  #startArrival(): void {
+    const store = getSettingsPreviewStore();
+    if (this.arrivalStarted || !store || store.isLoadingBaseline || store.baselineItems.length === 0)
+      return;
+    this.arrivalStarted = true;
+    if (this.previewNeeded) return;
+    this.arrivalActive = true;
+    this.arrivalTimer = setTimeout(() => {
+      this.arrivalTimer = null;
+      this.arrivalActive = false;
+    }, ARRIVAL_HINT_MS);
+  }
+
+  // Two elements share one slot under the preview header. The hint is plain
+  // text and never announced. The live region stays empty until a preview has
+  // finished, so only the counts are announced. Both come from the feed shown
+  // now compared with the opening feed, so a run in progress changes nothing.
+  #renderMovementLine(
+    store: SettingsPreviewStore | undefined,
+    covered = false,
+  ): TemplateResult {
+    const loaded = Boolean(store) && !store?.isLoadingBaseline;
+    // With nothing to compare with, the hint stays and nothing is announced.
+    const showCounts =
+      store !== undefined &&
+      loaded &&
+      store.lastPreviewRequestId !== null &&
+      store.baselineItems.length > 0;
+    let summary: TemplateResult | string = "";
+    if (store && showCounts) {
+      const { left, up, down, same } = previewMovement(
+        store.baselineItems,
+        store.displayedItems,
+      ).top;
+      if (same) {
+        summary = "Your top 10 posts are the same as before.";
+      } else {
+        const parts = [
+          { count: left, glyph: "✕", tone: "down", text: "left" },
+          { count: up, glyph: "↑", tone: "up", text: "moved up" },
+          { count: down, glyph: "↓", tone: "down", text: "moved down" },
+        ].filter((part) => part.count > 0);
+        summary = html`Your top 10 posts:
+        ${parts.map(
+          (part, index) =>
+            html`<span class="move-part"
+                ><span class="glyph ${part.tone}" aria-hidden="true">${part.glyph}</span>
+                ${String(part.count)} ${part.text}${index < parts.length - 1 ? "," : "."}</span
+              >${index < parts.length - 1 ? " " : ""}`,
+        )}`;
+      }
+    }
+    const hint = this.arrivalActive && !this.previewNeeded ? ARRIVAL_HINT : CHANGE_HINT;
+    return html`${
+      loaded && !showCounts ? html`<p class="preview-moves-hint" ?inert=${covered}>${hint}</p>` : ""
+    }<p class="preview-moves" aria-live="polite" ?inert=${covered}>${summary}</p>`;
   }
 
   firstUpdated(): void {
@@ -289,6 +390,8 @@ export class SettingsPage extends MobxLitElement {
 
   updated(changed: Map<string, unknown>): void {
     if (changed.has("selectedAlgorithm")) {
+      this.arrivalStarted = false;
+      this.#endArrival();
       this.#cancelScheduledBaselineSync();
       this.baselineSyncPending = false;
       this.previewSourceWeights = null;
@@ -304,6 +407,7 @@ export class SettingsPage extends MobxLitElement {
       this.varietyViewOpen = false;
       this.sourcesViewOpen = false;
       this.mobilePreviewOpen = false;
+      this.whyUri = null;
       this.previewAnimationOperation++;
       this.previewPhase = "idle";
       this.previewNeeded = false;
@@ -313,6 +417,10 @@ export class SettingsPage extends MobxLitElement {
       this.isApplyingHistory = false;
       this.settingsRevision++;
       void this.#activateSelectedFeed(this.selectedAlgorithm);
+    }
+    if (this.whyLostFocus) {
+      this.whyLostFocus = false;
+      void this.#focusWhyButton(null);
     }
     this.#applyTuneControl();
     this.#applyPromptReset();
@@ -325,6 +433,7 @@ export class SettingsPage extends MobxLitElement {
     }
     this.#observePromptText();
     this.#observePromptInput();
+    this.#startArrival();
   }
 
   render() {
@@ -351,6 +460,13 @@ export class SettingsPage extends MobxLitElement {
     const topicPenalty = this.previewTopicPenalty ?? preferences.topicPenalty;
     const isAtDefaults = this.#isAtDefaults(preferences);
     const previewStore = getSettingsPreviewStore();
+    const whyItem =
+      this.whyUri === null
+        ? null
+        : (previewStore?.displayedItems.find((item) => item.atUri === this.whyUri) ?? null);
+    // Below the desktop breakpoint the Why screen is full screen; on desktop it
+    // covers only the post list.
+    const whyCoversAll = whyItem !== null && !this.desktopLayoutQuery?.matches;
     const previewGenerating =
       this.previewPhase === "generating" || Boolean(previewStore?.isGenerating);
     const previewReordering = this.previewPhase === "reordering";
@@ -485,7 +601,7 @@ export class SettingsPage extends MobxLitElement {
         </div>
 
         <aside class="feed-column" aria-label="Feed preview">
-          <div class="preview-header">
+          <div class="preview-header" ?inert=${whyCoversAll}>
             <button
               id="update-preview"
               class="update-preview-btn ${previewIsStatus ? "is-status" : ""} ${
@@ -516,19 +632,16 @@ export class SettingsPage extends MobxLitElement {
               ${html`<span class="mobile-preview-status" role="status" aria-live="polite">${previewGenerating ? renderPreviewProgress(previewLabel) : previewLabel}</span>`}
             </div>
           </div>
-          ${
-            this.previewPhase === "complete" || (hasGeneratedPreview && previewBusy)
-              ? html`<p class="preview-movement-help">Here’s how far up or down each post moved</p>`
-              : ""
-          }
+          ${this.#renderMovementLine(previewStore, whyCoversAll)}
           <div
             class="preview-viewport ${previewGenerating ? "is-generating" : ""} ${previewBusy ? "is-busy" : ""}"
             aria-busy=${previewBusy ? "true" : "false"}
           >
-            <div class="feed-scroll">
+            <div class="feed-scroll" ?inert=${previewBusy || whyItem !== null}>
               <div class="preview-surface" ?inert=${previewBusy}>
                 <settings-feed-preview
                   .items=${previewStore?.displayedItems ?? []}
+                  .baselineItems=${previewStore?.baselineItems ?? []}
                   .loading=${
                     (previewStore?.isLoadingBaseline ?? false) ||
                     (previewStore?.isGenerating ?? false) ||
@@ -536,9 +649,43 @@ export class SettingsPage extends MobxLitElement {
                   }
                   .error=${previewStore?.error ?? ""}
                   .filteringCounts=${previewFilteringCounts}
+                  @open-why=${(e: CustomEvent<{ uri: string }>) => {
+                    void this.#openWhy(e.detail.uri);
+                  }}
                 ></settings-feed-preview>
               </div>
             </div>
+            ${
+              whyItem && previewStore && root
+                ? html`<div
+                    class="why-layer"
+                    @focusin=${() => {
+                      this.whyHasFocus = true;
+                    }}
+                    @focusout=${() => {
+                      this.whyHasFocus = false;
+                    }}
+                  >
+                    <why-this-post
+                      .item=${whyItem}
+                      .topRankScore=${topRecordedRankScore(previewStore.displayedItems)}
+                      .generatorDiagnostics=${previewStore.displayedGeneratorDiagnostics}
+                      .algorithmId=${this.selectedAlgorithm}
+                      .preferences=${preferences}
+                      .supportsPolitics=${root.preferencesStore.supportsControl(
+                        this.selectedAlgorithm,
+                        "politics",
+                      )}
+                      @back=${() => {
+                        void this.#closeWhy();
+                      }}
+                      @open-setting=${(e: CustomEvent<{ control: TuneControl }>) => {
+                        void this.#showTuneControl(e.detail.control);
+                      }}
+                    ></why-this-post>
+                  </div>`
+                : ""
+            }
             ${
               previewGenerating
                 ? html`<div class="preview-generation-overlay" aria-hidden="true">
@@ -550,7 +697,7 @@ export class SettingsPage extends MobxLitElement {
           ${
             previewStore && (incompleteBlockCheck || previewStore.blockRetryError)
               ? html`
-                  <div class="preview-error" role="status">
+                  <div class="preview-error" role="status" ?inert=${whyCoversAll}>
                     <span>${previewStore.blockRetryError ?? BLOCK_CHECK_WARNING}</span>
                     ${
                       incompleteBlockCheck && !previewStore.blockCheckExpired
@@ -573,7 +720,7 @@ export class SettingsPage extends MobxLitElement {
           }
           ${
             previewStore?.error && previewStore.displayedItems.length > 0
-              ? html` <div class="preview-error" role="alert">
+              ? html` <div class="preview-error" role="alert" ?inert=${whyCoversAll}>
                   <span>${previewStore.error}</span>
                   <button
                     type="button"
@@ -1846,6 +1993,8 @@ export class SettingsPage extends MobxLitElement {
       return;
     }
     const previousPhase: PreviewPhase = this.previewPhase === "complete" ? "complete" : "idle";
+    // The post list is about to change: the Why screen closes first.
+    this.whyUri = null;
     if (store.isRefreshingBaseline) this.baselineSyncPending = true;
     const feedName = this.selectedAlgorithm;
     const revision = this.settingsRevision;
@@ -2078,6 +2227,55 @@ export class SettingsPage extends MobxLitElement {
     const store = getSettingsPreviewStore();
     if (this.#isPreviewBusy(store)) return;
     this.mobilePreviewOpen = false;
+    this.whyUri = null;
+  }
+
+  // "Why? ›" on a preview post: the Why screen for that post, from the top,
+  // with focus on its back button. The post list stays mounted underneath.
+  // "Open in Bluesky" sends no analytics: preview posts send none today.
+  async #openWhy(uri: string): Promise<void> {
+    const store = getSettingsPreviewStore();
+    if (!store?.displayedItems.some((item) => item.atUri === uri)) return;
+    this.whyUri = uri;
+    await this.updateComplete;
+    const layer = this.renderRoot.querySelector<HTMLElement>(".why-layer");
+    if (layer) layer.scrollTop = 0;
+    await this.renderRoot.querySelector("why-this-post")?.focusBack();
+  }
+
+  // Back: close, then focus the same post's "Why? ›" without scrolling.
+  async #closeWhy(): Promise<void> {
+    const uri = this.whyUri;
+    if (uri === null) return;
+    this.whyUri = null;
+    await this.updateComplete;
+    await this.#focusWhyButton(uri);
+  }
+
+  async #focusWhyButton(uri: string | null): Promise<void> {
+    await this.updateComplete;
+    this.renderRoot
+      .querySelector<SettingsFeedPreview>("settings-feed-preview")
+      ?.focusWhyButton(uri);
+  }
+
+  // "Your setting ›" from the Why screen. On desktop the screen stays open and
+  // the control on the left gets focus; on phones the screen and the preview
+  // close first. The sliders are not in the page while the Variety or Sources
+  // view is open, so those close first.
+  async #showTuneControl(control: TuneControl): Promise<void> {
+    if (!this.desktopLayoutQuery?.matches) {
+      this.whyUri = null;
+      this.mobilePreviewOpen = false;
+    }
+    if (control === "author" || control === "topic") {
+      this.sourcesViewOpen = false;
+    } else {
+      this.varietyViewOpen = false;
+      this.sourcesViewOpen = false;
+    }
+    await this.updateComplete;
+    await this.#focusTuneControl(control);
   }
 
   #isPreviewBusy(store = getSettingsPreviewStore()): boolean {

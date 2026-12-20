@@ -269,6 +269,18 @@ export const settingsPageStyles = css`
     flex: 1;
   }
 
+  /* "Why? ›" screen. On desktop it covers the post list only; the header, the
+     line and the Preview button stay usable. It scrolls by itself. */
+  .why-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--color-background-page);
+  }
+
   .feed-scroll {
     height: 100%;
     overflow-y: auto;
@@ -309,7 +321,8 @@ export const settingsPageStyles = css`
     font-size: 2.5rem;
   }
 
-  .preview-movement-help {
+  .preview-moves-hint,
+  .preview-moves:not(:empty) {
     margin: 0;
     padding: 0.6rem 0.9rem;
     border-bottom: 1px solid var(--color-border-default);
@@ -317,6 +330,18 @@ export const settingsPageStyles = css`
     font-size: 0.75rem;
     line-height: 1.35;
     text-align: center;
+  }
+
+  .move-part {
+    white-space: nowrap;
+  }
+
+  .move-part .glyph.up {
+    color: var(--color-text-success);
+  }
+
+  .move-part .glyph.down {
+    color: var(--color-text-danger);
   }
 
   .settings-error {
@@ -1655,6 +1680,13 @@ export const settingsPageStyles = css`
   }
 
   @media (max-width: 1023px) {
+    /* On phones the Why screen is full screen, over the preview header too. */
+    .why-layer {
+      position: fixed;
+      z-index: 5;
+      height: 100dvh;
+    }
+
     .mobile-preview-open .controls-column {
       opacity: 0;
       pointer-events: none;

@@ -58,8 +58,9 @@ const testState = vi.hoisted(() => {
         acceptGeneratedPreview: vi.fn().mockResolvedValue(null),
         markPreviewSyncFailure: vi.fn(),
         acceptPreview: vi.fn(),
-        baselineItems: [],
-        displayedItems: [],
+        baselineItems: [] as { atUri: string }[],
+        displayedItems: [] as { atUri: string }[],
+        displayedGeneratorDiagnostics: [] as unknown[],
         displayedFilteringCounts: null,
         isLoadingBaseline: false,
         isRefreshingBaseline: false,
@@ -306,6 +307,9 @@ describe("SettingsPage", () => {
     testState.rootStore.settingsPreviewStore.warning = null;
     testState.rootStore.settingsPreviewStore.baselineRefreshError = null;
     testState.rootStore.settingsPreviewStore.lastPreviewRequestId = null;
+    testState.rootStore.settingsPreviewStore.baselineItems = [];
+    testState.rootStore.settingsPreviewStore.displayedItems = [];
+    testState.rootStore.settingsPreviewStore.displayedGeneratorDiagnostics = [];
   });
 
   afterEach(() => {
@@ -2017,7 +2021,11 @@ describe("SettingsPage", () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
-    expect(element.shadowRoot?.querySelector(".preview-movement-help")).toBeNull();
+    // Nothing to compare with yet: the hint, and an empty live region.
+    expect(element.shadowRoot?.querySelector(".preview-moves-hint")?.textContent).toBe(
+      "Change a setting and watch it move.",
+    );
+    expect(element.shadowRoot?.querySelector(".preview-moves")?.textContent).toBe("");
 
     await openVarietyView(element);
     const freshness = slider(element, "Show posts from");
@@ -2081,14 +2089,9 @@ describe("SettingsPage", () => {
     expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
       false,
     );
-    expect(element.shadowRoot?.querySelector(".preview-movement-help")?.textContent.trim()).toBe(
-      "Here’s how far up or down each post moved",
-    );
-
-    testState.rootStore.settingsPreviewStore.lastPreviewRequestId = null;
-    element.requestUpdate();
-    await element.updateComplete;
-    expect(element.shadowRoot?.querySelector(".preview-movement-help")).not.toBeNull();
+    // The mocked store has no baseline, so there is still nothing to count.
+    expect(element.shadowRoot?.querySelector(".preview-moves")?.textContent).toBe("");
+    expect(element.shadowRoot?.querySelector(".preview-moves-hint")).not.toBeNull();
   });
 
   it("recovers a 409 by synchronizing the captured snapshot and regenerating once", async () => {
@@ -2228,7 +2231,7 @@ describe("SettingsPage", () => {
     }
   });
 
-  it("keeps preview diagnostics and the movement explanation hidden before a preview", async () => {
+  it("keeps preview diagnostics hidden and announces no movement before a preview", async () => {
     testState.rootStore.settingsPreviewStore.baselineRefreshError = "offline";
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
@@ -2239,7 +2242,7 @@ describe("SettingsPage", () => {
         ".baseline-refresh-error, .preview-warning, .preview-sync-status",
       ),
     ).toBeNull();
-    expect(element.shadowRoot?.querySelector(".preview-movement-help")).toBeNull();
+    expect(element.shadowRoot?.querySelector(".preview-moves")?.textContent).toBe("");
   });
 
   it("coalesces lifecycle syncs without starting a repeating timer", async () => {
@@ -3677,6 +3680,679 @@ describe("SettingsPage", () => {
 
       expect(store.savePatch).not.toHaveBeenCalled();
       expect(window.location.hash).toBe("#/settings/random?other=1");
+    });
+  });
+
+  describe("movement line under the preview header", () => {
+    const store = testState.rootStore.settingsPreviewStore;
+    // Complete enough for the real preview list to draw them.
+    const posts = (...names: string[]) =>
+      names.map((name) => ({
+        atUri: `at://${name}`,
+        postUrl: null,
+        author: "@author.test",
+        displayName: "Author",
+        avatarUrl: null,
+        createdAt: "",
+        content: name,
+        mediaLabels: [],
+        imageUrls: [],
+        videoUrl: null,
+        videoThumbnailUrl: null,
+        linkCard: null,
+        generators: [],
+        replyCount: 0,
+        repostCount: 0,
+        likeCount: 0,
+      }));
+    const ARRIVAL = "Your feed as you last saw it in Bluesky…";
+    const CHANGE = "Change a setting and watch it move.";
+
+    beforeEach(() => {
+      // Earlier tests may have reset these mocks.
+      testState.rootStore.preferencesStore.waitForPendingSaves.mockResolvedValue(true);
+    });
+
+    const live = (element: SettingsElement): HTMLElement => {
+      const region = element.shadowRoot?.querySelector<HTMLElement>(".preview-moves");
+      if (!region) throw new Error("The live region was not rendered");
+      return region;
+    };
+    const hint = (element: SettingsElement): string | undefined =>
+      element.shadowRoot?.querySelector(".preview-moves-hint")?.textContent;
+    const liveText = (element: SettingsElement): string =>
+      live(element).textContent.replace(/\s+/g, " ").trim();
+    const settleTwice = async (element: SettingsElement): Promise<void> => {
+      await element.updateComplete;
+      await Promise.resolve();
+      await element.updateComplete;
+    };
+
+    // One preview run: change a setting, press Preview, and let the page accept it.
+    // `animation` lets a test hold the run before it finishes.
+    function runPreview(
+      element: SettingsElement,
+      items: { atUri: string }[],
+      animation: Promise<void> = Promise.resolve(),
+    ): void {
+      store.preview.mockResolvedValue({ items });
+      store.acceptPreview.mockImplementation((preview: { items: { atUri: string }[] }) => {
+        store.lastPreviewRequestId = "generated-preview";
+        store.displayedItems = preview.items;
+      });
+      const feed = element.shadowRoot?.querySelector("settings-feed-preview");
+      if (!feed) throw new Error("Settings feed preview was not rendered");
+      vi.spyOn(feed, "animateTo").mockReturnValue(animation);
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn")?.click();
+    }
+
+    // Each call moves the slider to a value it did not have, so a change is made every time.
+    let nextValue = 2;
+    async function changeASetting(element: SettingsElement): Promise<void> {
+      try {
+        slider(element, "Show posts from");
+      } catch {
+        await openVarietyView(element);
+      }
+      changeSlider(slider(element, "Show posts from"), nextValue);
+      nextValue = nextValue === 2 ? 4 : 2;
+      await Promise.resolve();
+      await element.updateComplete;
+    }
+
+    it("has the live region from the start, empty, beside a visible hint", async () => {
+      const element = await mountSettings();
+      await settleTwice(element);
+
+      expect(live(element).getAttribute("aria-live")).toBe("polite");
+      expect(live(element).textContent).toBe("");
+      expect(hint(element)).toBe(CHANGE);
+      expect(element.shadowRoot?.querySelector(".preview-moves-hint")?.hasAttribute("aria-live")).toBe(
+        false,
+      );
+    });
+
+    it("sits right under the preview header, in the one column both layouts use", async () => {
+      store.baselineItems = posts("a", "b");
+      const element = await mountSettings();
+      await settleTwice(element);
+
+      const header = element.shadowRoot?.querySelector(".feed-column > .preview-header");
+      expect(header?.nextElementSibling?.classList).toContain("preview-moves-hint");
+      expect(header?.nextElementSibling?.nextElementSibling).toBe(live(element));
+    });
+
+    it("shows the arrival text for about 1.1 s, then the change hint", async () => {
+      vi.useFakeTimers();
+      try {
+        store.baselineItems = posts("a", "b");
+        const element = await mountSettings();
+        await settleTwice(element);
+        expect(hint(element)).toBe(ARRIVAL);
+        expect(live(element).textContent).toBe("");
+
+        await vi.advanceTimersByTimeAsync(1099);
+        await element.updateComplete;
+        expect(hint(element)).toBe(ARRIVAL);
+
+        await vi.advanceTimersByTimeAsync(1);
+        await element.updateComplete;
+        expect(hint(element)).toBe(CHANGE);
+        expect(live(element).textContent).toBe("");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("ends the arrival text at the first change", async () => {
+      vi.useFakeTimers();
+      try {
+        store.baselineItems = posts("a", "b");
+        const element = await mountSettings();
+        await settleTwice(element);
+        expect(hint(element)).toBe(ARRIVAL);
+
+        await changeASetting(element);
+
+        expect(hint(element)).toBe(CHANGE);
+        expect(live(element).textContent).toBe("");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("shows nothing while the feed to compare with is loading, then starts the arrival", async () => {
+      vi.useFakeTimers();
+      try {
+        store.baselineItems = posts("a", "b");
+        store.isLoadingBaseline = true;
+        const element = await mountSettings();
+        await settleTwice(element);
+        expect(hint(element)).toBeUndefined();
+        expect(live(element).textContent).toBe("");
+
+        store.isLoadingBaseline = false;
+        element.requestUpdate();
+        await settleTwice(element);
+        expect(hint(element)).toBe(ARRIVAL);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("gives the live region text only after the first finished preview", async () => {
+      store.baselineItems = posts("a", "b", "c");
+      store.displayedItems = posts("a", "b", "c");
+      const element = await mountSettings();
+      await changeASetting(element);
+      expect(liveText(element)).toBe("");
+      expect(hint(element)).toBe(CHANGE);
+
+      runPreview(element, posts("c", "a", "b"));
+      await vi.waitFor(() => {
+        expect(store.acceptPreview).toHaveBeenCalledTimes(1);
+      });
+      await settleTwice(element);
+
+      expect(liveText(element)).toBe("Your top 10 posts: ↑ 1 moved up, ↓ 2 moved down.");
+      expect(hint(element)).toBeUndefined();
+      expect(live(element).getAttribute("aria-live")).toBe("polite");
+    });
+
+    it("changes nothing while a run is in progress, and replaces the text when it finishes", async () => {
+      store.baselineItems = posts("a", "b", "c");
+      store.displayedItems = posts("a", "b", "c");
+      const element = await mountSettings();
+      await changeASetting(element);
+
+      // First run: held before it finishes.
+      let finishFirst: (() => void) | undefined;
+      runPreview(
+        element,
+        posts("c", "a", "b"),
+        new Promise<void>((resolve) => {
+          finishFirst = resolve;
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(store.acceptGeneratedPreview).toHaveBeenCalled();
+      });
+      await element.updateComplete;
+      expect(liveText(element)).toBe("");
+      expect(hint(element)).toBe(CHANGE);
+      finishFirst?.();
+      await vi.waitFor(() => {
+        expect(store.acceptPreview).toHaveBeenCalledTimes(1);
+      });
+      await settleTwice(element);
+      expect(liveText(element)).toBe("Your top 10 posts: ↑ 1 moved up, ↓ 2 moved down.");
+
+      // Second run: the text stays while it is held, then follows the new feed.
+      await changeASetting(element);
+      let finishSecond: (() => void) | undefined;
+      runPreview(
+        element,
+        posts("a", "b", "c"),
+        new Promise<void>((resolve) => {
+          finishSecond = resolve;
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(store.acceptGeneratedPreview).toHaveBeenCalledTimes(2);
+      });
+      await element.updateComplete;
+      expect(liveText(element)).toBe("Your top 10 posts: ↑ 1 moved up, ↓ 2 moved down.");
+      finishSecond?.();
+      await vi.waitFor(() => {
+        expect(store.acceptPreview).toHaveBeenCalledTimes(2);
+      });
+      await settleTwice(element);
+      expect(liveText(element)).toBe("Your top 10 posts are the same as before.");
+    });
+
+    const names = (count: number): string[] =>
+      Array.from({ length: count }, (_, index) => `p${String(index)}`);
+    it.each([
+      ["only posts leaving", posts(...names(10)), posts(...names(9), "n"), "✕ 1 left."],
+      ["up and down", posts("a", "b", "c"), posts("c", "a", "b"), "↑ 1 moved up, ↓ 2 moved down."],
+      [
+        "all three",
+        posts(...names(11)),
+        posts("p10", ...names(9)),
+        "✕ 1 left, ↑ 1 moved up, ↓ 9 moved down.",
+      ],
+      ["only down, new post counted nowhere", posts("a", "b"), posts("x", "a", "b"), "↓ 2 moved down."],
+    ])("counts %s", async (_name, baseline, displayed, expected) => {
+      store.baselineItems = baseline;
+      store.displayedItems = displayed;
+      store.lastPreviewRequestId = "finished";
+      const element = await mountSettings();
+      await settleTwice(element);
+
+      expect(liveText(element)).toBe(`Your top 10 posts: ${expected}`);
+      expect(hint(element)).toBeUndefined();
+      // Each part is kept on one line, and the arrows are not read out.
+      const parts = element.shadowRoot?.querySelectorAll(".preview-moves .move-part") ?? [];
+      expect(parts.length).toBe(expected.split(",").length);
+      expect(
+        element.shadowRoot?.querySelectorAll(".preview-moves .glyph[aria-hidden='true']"),
+      ).toHaveLength(parts.length);
+    });
+
+    it("says the top 10 are the same when nothing in it moved", async () => {
+      store.baselineItems = posts("a", "b", "c");
+      store.displayedItems = posts("a", "b", "c");
+      store.lastPreviewRequestId = "finished";
+      const element = await mountSettings();
+      await settleTwice(element);
+
+      expect(liveText(element)).toBe("Your top 10 posts are the same as before.");
+      expect(hint(element)).toBeUndefined();
+    });
+
+    it("keeps the hint and an empty live region when there is no baseline", async () => {
+      store.baselineItems = [];
+      store.displayedItems = posts("a", "b");
+      store.lastPreviewRequestId = "finished";
+      const element = await mountSettings();
+      await settleTwice(element);
+
+      expect(live(element).textContent).toBe("");
+      expect(hint(element)).toBe(CHANGE);
+    });
+
+    it("goes back to the hint and an empty live region when a newer feed load resets the preview", async () => {
+      vi.useFakeTimers();
+      try {
+        store.baselineItems = posts("a", "b", "c");
+        store.displayedItems = posts("c", "a", "b");
+        store.lastPreviewRequestId = "finished";
+        const element = await mountSettings();
+        await settleTwice(element);
+        expect(liveText(element)).not.toBe("");
+        await vi.advanceTimersByTimeAsync(1100);
+        await element.updateComplete;
+
+        // The store's reset: the newer feed becomes the baseline and the preview is dropped.
+        store.baselineItems = posts("c", "a", "b");
+        store.lastPreviewRequestId = null;
+        element.requestUpdate();
+        await settleTwice(element);
+
+        expect(live(element).textContent).toBe("");
+        expect(hint(element)).toBe(CHANGE);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("passes the baseline to the preview, whose list is not a live region", async () => {
+      store.baselineItems = posts("a", "b");
+      store.displayedItems = posts("a", "b");
+      const element = await mountSettings();
+      await settleTwice(element);
+
+      const feed = element.shadowRoot?.querySelector("settings-feed-preview");
+      expect(feed?.baselineItems).toBe(store.baselineItems);
+      expect(feed?.shadowRoot?.querySelector(".feed")?.hasAttribute("aria-live")).toBe(false);
+    });
+  });
+
+  describe("Why? screen in the preview", () => {
+    const store = testState.rootStore.settingsPreviewStore;
+    const originalMatchMedia = window.matchMedia;
+
+    const post = (name: string, rankScore: number | null, isPartial = false) => ({
+      atUri: `at://${name}`,
+      postUrl: null,
+      finalPosition: 1,
+      author: "@author.test",
+      displayName: `Author ${name}`,
+      avatarUrl: null,
+      createdAt: "",
+      content: name,
+      mediaLabels: [],
+      imageUrls: [],
+      videoUrl: null,
+      videoThumbnailUrl: null,
+      linkCard: null,
+      generators: [{ name: "followed_users", score: 0.5 }],
+      rankPosition: 1,
+      rankScore,
+      afterRankPosition: 1,
+      modelScores: [],
+      diversification: null,
+      replyCount: 0,
+      repostCount: 0,
+      likeCount: 0,
+      isPartial,
+    });
+    const DIAGNOSTICS = [{ name: "followed_users", weight: 0.4 }];
+
+    function viewport(desktop: boolean): void {
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes("min-width") ? desktop : !desktop,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }));
+    }
+    async function settle(element: SettingsElement): Promise<void> {
+      for (let turn = 0; turn < 4; turn++) {
+        await Promise.resolve();
+        await element.updateComplete;
+      }
+    }
+    async function mountWithPosts(
+      desktop = true,
+      items = [post("a", 0.9), post("b", 0.5), post("c", 0.7)],
+    ): Promise<SettingsElement> {
+      viewport(desktop);
+      store.baselineItems = items;
+      store.displayedItems = items;
+      store.displayedGeneratorDiagnostics = DIAGNOSTICS;
+      const element = await mountSettings();
+      await settle(element);
+      return element;
+    }
+    const feedOf = (element: SettingsElement) => {
+      const feed = element.shadowRoot?.querySelector("settings-feed-preview");
+      if (!feed) throw new Error("Settings feed preview was not rendered");
+      return feed;
+    };
+    const whyOf = (element: SettingsElement) =>
+      element.shadowRoot?.querySelector("why-this-post") ?? null;
+    async function openWhy(element: SettingsElement, name: string): Promise<void> {
+      feedOf(element).dispatchEvent(
+        new CustomEvent("open-why", {
+          detail: { uri: `at://${name}` },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+      await settle(element);
+    }
+    function whyEvent(element: SettingsElement, name: string, detail?: unknown): void {
+      whyOf(element)?.dispatchEvent(
+        new CustomEvent(name, { detail, bubbles: true, composed: true }),
+      );
+    }
+    function watchFocus(): () => (string | null)[] {
+      const proto = (customElements.get("icon-range-slider") as typeof IconRangeSlider).prototype;
+      const spy = vi.spyOn(proto, "focus").mockImplementation(() => undefined);
+      return () => spy.mock.contexts.map((context) => (context as IconRangeSlider).ariaLabel);
+    }
+
+    beforeEach(() => {
+      // Earlier tests may have reset this mock.
+      testState.rootStore.preferencesStore.waitForPendingSaves.mockResolvedValue(true);
+    });
+
+    afterEach(() => {
+      window.matchMedia = originalMatchMedia;
+      vi.restoreAllMocks();
+    });
+
+    it("shows the screen for the tapped post with the page's inputs", async () => {
+      testState.rootStore.preferencesStore.supportsControl.mockReturnValue(true);
+      const element = await mountWithPosts();
+      expect(whyOf(element)).toBeNull();
+
+      await openWhy(element, "b");
+
+      const why = whyOf(element);
+      expect(why?.item?.atUri).toBe("at://b");
+      expect(why?.topRankScore).toBe(0.9);
+      expect(why?.generatorDiagnostics).toBe(store.displayedGeneratorDiagnostics);
+      expect(why?.algorithmId).toBe("your-feed");
+      expect(why?.preferences).toBe(testState.values);
+      expect(why?.supportsPolitics).toBe(true);
+    });
+
+    it("starts at the top with focus on its back button", async () => {
+      const element = await mountWithPosts();
+      await openWhy(element, "a");
+
+      const layer = element.shadowRoot?.querySelector<HTMLElement>(".why-layer");
+      expect(layer?.scrollTop).toBe(0);
+      expect(whyOf(element)?.shadowRoot?.activeElement?.classList.contains("back-btn")).toBe(true);
+    });
+
+    it("covers only the post list on desktop and keeps it mounted", async () => {
+      const element = await mountWithPosts(true);
+      await openWhy(element, "a");
+
+      expect(element.shadowRoot?.querySelector(".feed-scroll")?.hasAttribute("inert")).toBe(true);
+      expect(element.shadowRoot?.querySelector(".preview-header")?.hasAttribute("inert")).toBe(
+        false,
+      );
+      expect(element.shadowRoot?.querySelector(".preview-moves")?.hasAttribute("inert")).toBe(
+        false,
+      );
+      expect(feedOf(element).shadowRoot?.querySelectorAll(".card").length).toBe(3);
+    });
+
+    it("covers the whole screen on a phone, header and line included", async () => {
+      const element = await mountWithPosts(false);
+      await openWhy(element, "a");
+
+      for (const selector of [".feed-scroll", ".preview-header", ".preview-moves"]) {
+        expect(element.shadowRoot?.querySelector(selector)?.hasAttribute("inert")).toBe(true);
+      }
+      expect(element.shadowRoot?.querySelector(".preview-moves-hint")?.hasAttribute("inert")).toBe(
+        true,
+      );
+    });
+
+    it("closes on Back and focuses the same post's Why? button", async () => {
+      const element = await mountWithPosts();
+      await openWhy(element, "b");
+
+      whyEvent(element, "back");
+      await settle(element);
+
+      expect(whyOf(element)).toBeNull();
+      expect(element.shadowRoot?.querySelector(".feed-scroll")?.hasAttribute("inert")).toBe(false);
+      const focused = feedOf(element).shadowRoot?.activeElement;
+      expect(focused?.classList.contains("why-btn")).toBe(true);
+      expect(focused?.closest<HTMLElement>("[data-uri]")?.dataset["uri"]).toBe("at://b");
+    });
+
+    it.each([
+      ["source", "Source"],
+      ["tone", "Tone"],
+      ["politics", "Politics multiplier"],
+    ] as const)(
+      "%s: on desktop the screen stays open and the slider gets focus",
+      async (control, name) => {
+        const focused = watchFocus();
+        vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+        const element = await mountWithPosts(true);
+        await openWhy(element, "a");
+
+        whyEvent(element, "open-setting", { control });
+        await settle(element);
+
+        expect(focused()).toEqual([name]);
+        expect(whyOf(element)).not.toBeNull();
+      },
+    );
+
+    it.each([
+      ["author", "Same person again"],
+      ["topic", "Same topic again"],
+    ] as const)(
+      "%s: opens Variety, the screen stays open on desktop",
+      async (control, name) => {
+        const focused = watchFocus();
+        vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+        const element = await mountWithPosts(true);
+        await openWhy(element, "a");
+
+        whyEvent(element, "open-setting", { control });
+        await settle(element);
+
+        expect(element.shadowRoot?.querySelector(".variety-view")).not.toBeNull();
+        expect(focused()).toEqual([name]);
+        expect(whyOf(element)).not.toBeNull();
+      },
+    );
+
+    it.each([
+      ["source", "Source"],
+      ["tone", "Tone"],
+      ["politics", "Politics multiplier"],
+    ] as const)("%s: closes the Variety view first, then focuses the slider", async (control, name) => {
+      const focused = watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      const element = await mountWithPosts(true);
+      await openVarietyView(element);
+      await openWhy(element, "a");
+
+      whyEvent(element, "open-setting", { control });
+      await settle(element);
+
+      expect(element.shadowRoot?.querySelector(".variety-view")).toBeNull();
+      expect(focused()).toEqual([name]);
+    });
+
+    it.each([
+      ["source", "Source"],
+      ["tone", "Tone"],
+      ["politics", "Politics multiplier"],
+    ] as const)("%s: closes the Sources view first, then focuses the slider", async (control, name) => {
+      const focused = watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      const element = await mountWithPosts(true);
+      await openSourcesView(element);
+      await openWhy(element, "a");
+
+      whyEvent(element, "open-setting", { control });
+      await settle(element);
+
+      expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+      expect(focused()).toEqual([name]);
+    });
+
+    it.each(["author", "topic"] as const)(
+      "%s: closes the Sources view, then opens Variety",
+      async (control) => {
+        const focused = watchFocus();
+        vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+        const element = await mountWithPosts(true);
+        await openSourcesView(element);
+        await openWhy(element, "a");
+
+        whyEvent(element, "open-setting", { control });
+        await settle(element);
+
+        expect(element.shadowRoot?.querySelector(".sources-view")).toBeNull();
+        expect(element.shadowRoot?.querySelector(".variety-view")).not.toBeNull();
+        expect(focused()).toEqual([control === "author" ? "Same person again" : "Same topic again"]);
+      },
+    );
+
+    it("closes the screen and the mobile preview on a phone before focusing the control", async () => {
+      const focused = watchFocus();
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      const element = await mountWithPosts(false);
+      // The mobile preview is open once Preview has been pressed.
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
+      await settle(element);
+      store.preview.mockResolvedValue({ items: store.displayedItems });
+      vi.spyOn(feedOf(element), "animateTo").mockResolvedValue(undefined);
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.click();
+      await settle(element);
+      await vi.waitFor(() => {
+        expect(element.shadowRoot?.querySelector(".settings-layout")?.classList).toContain(
+          "mobile-preview-open",
+        );
+      });
+      await openWhy(element, "a");
+      expect(whyOf(element)).not.toBeNull();
+
+      whyEvent(element, "open-setting", { control: "tone" });
+      await settle(element);
+
+      expect(whyOf(element)).toBeNull();
+      expect(element.shadowRoot?.querySelector(".settings-layout")?.classList).not.toContain(
+        "mobile-preview-open",
+      );
+      expect(focused()).toEqual(["Tone"]);
+    });
+
+    it("closes when Preview is pressed, before the run starts", async () => {
+      const element = await mountWithPosts(true);
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
+      await settle(element);
+      await openWhy(element, "a");
+      expect(whyOf(element)).not.toBeNull();
+      store.preview.mockImplementation(() => {
+        expect(whyOf(element)).toBeNull();
+        return Promise.resolve({ items: store.displayedItems });
+      });
+      vi.spyOn(feedOf(element), "animateTo").mockResolvedValue(undefined);
+
+      element.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.click();
+      await settle(element);
+
+      expect(store.preview).toHaveBeenCalled();
+      expect(whyOf(element)).toBeNull();
+    });
+
+    it("closes when the feed is switched", async () => {
+      const element = await mountWithPosts(true);
+      await openWhy(element, "a");
+
+      element.selectedAlgorithm = "best-of-friends";
+      await settle(element);
+
+      expect(whyOf(element)).toBeNull();
+    });
+
+    it("closes when the post is gone, moving focus from the screen to the first Why? button", async () => {
+      const element = await mountWithPosts(true);
+      await openWhy(element, "b");
+      expect(whyOf(element)?.shadowRoot?.activeElement?.classList.contains("back-btn")).toBe(true);
+
+      store.displayedItems = [post("a", 0.9), post("c", 0.7)];
+      element.requestUpdate();
+      await settle(element);
+
+      expect(whyOf(element)).toBeNull();
+      const focused = feedOf(element).shadowRoot?.activeElement;
+      expect(focused?.closest<HTMLElement>("[data-uri]")?.dataset["uri"]).toBe("at://a");
+      expect(focused?.classList.contains("why-btn")).toBe(true);
+    });
+
+    it("closes quietly when the post is gone and focus was elsewhere", async () => {
+      const element = await mountWithPosts(true);
+      await openWhy(element, "b");
+      const focusWhy = vi.spyOn(feedOf(element), "focusWhyButton");
+      // Focus leaves the screen (a click elsewhere).
+      whyOf(element)?.parentElement?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+
+      store.displayedItems = [post("a", 0.9)];
+      element.requestUpdate();
+      await settle(element);
+
+      expect(whyOf(element)).toBeNull();
+      expect(focusWhy).not.toHaveBeenCalled();
+    });
+
+    it("opens a partial post without errors", async () => {
+      const element = await mountWithPosts(true, [post("a", 0.9), post("p", null, true)]);
+
+      await openWhy(element, "p");
+
+      expect(whyOf(element)?.item?.isPartial).toBe(true);
+      expect(whyOf(element)?.shadowRoot?.querySelector(".back-btn")).not.toBeNull();
     });
   });
 });
