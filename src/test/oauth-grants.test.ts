@@ -61,7 +61,10 @@ vi.mock("../../functions/node_modules/firebase-admin/lib/esm/firestore/index.js"
           const writes: (() => void)[] = [];
           const result = await fn({
             get: (r) => r.get(),
-            set: (r, data) => writes.push(() => { r.set(data); }),
+            set: (r, data) =>
+              writes.push(() => {
+                r.set(data);
+              }),
             delete: (r) =>
               writes.push(() => {
                 mocks.store.delete(r.key);
@@ -379,4 +382,15 @@ it("refuses new grants during deletion", async () => {
   expect(await persistLoginGrant(input)).toBe(false);
   expect(mocks.store.has(DID)).toBe(false);
   expect(mocks.revoke).toHaveBeenCalledTimes(1);
+});
+
+it("queues cleanup if a deletion races the token exchange and the provider is down", async () => {
+  mocks.store.set("account_deletions/" + DID, { paused: true, phase: "queued" });
+  mocks.revoke.mockResolvedValue("failed");
+  expect(await persistLoginGrant(input)).toBe(false);
+  expect(mocks.store.has(DID)).toBe(false);
+  const marker = mocks.store.get("account_deletions/" + DID);
+  expect(marker?.["phase"]).toBe("queued");
+  const key = "oauth_pending/" + String(marker?.["last_pending"]);
+  expect(mocks.store.get(key)?.["attempts"]).toBe(1);
 });

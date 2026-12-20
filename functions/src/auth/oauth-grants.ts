@@ -172,7 +172,7 @@ export async function persistLoginGrant(input: {
 }): Promise<boolean> {
   const { did, issuer, scope, refreshToken, dpopPrivateJwk } = input;
   const id = crypto.randomUUID();
-  let queued: boolean;
+  let action: "reject" | "replace" | "login";
   try {
     const active = grantRef(did);
     const db = database();
@@ -182,9 +182,22 @@ export async function persistLoginGrant(input: {
       { refresh_token: refreshToken, dpop_private_jwk: dpopPrivateJwk },
       did,
     );
-    queued = await db.runTransaction(async (tx) => {
-      if ((await tx.get(marker)).data()?.["paused"])
-        throw new Error("Account deletion in progress");
+    action = await db.runTransaction(async (tx) => {
+      const state = (await tx.get(marker)).data();
+      if (state?.["paused"]) {
+        // Deletion may have started during the exchange. Retain this token for
+        // retry if cleanup fails, and fence the operator's final version check.
+        tx.set(pending, {
+          did,
+          issuer,
+          ciphertext,
+          status: "active",
+          attempts: 0,
+          due: Date.now(),
+        });
+        tx.set(marker, { ...state, last_pending: id });
+        return "reject";
+      }
       const old = (await tx.get(active)).data() as GrantDoc | undefined;
       const now = new Date();
       if (old?.status === "active") {
@@ -199,7 +212,7 @@ export async function persistLoginGrant(input: {
         created_at: now,
         updated_at: now,
       });
-      return old?.status === "active";
+      return old?.status === "active" ? "replace" : "login";
     });
   } catch {
     console.error("OAuth grant persistence failed");
@@ -207,6 +220,10 @@ export async function persistLoginGrant(input: {
     return false;
   }
   // A failed cleanup must never revoke the new grant after its transaction committed.
-  if (queued) await retryOne(id).catch(() => { console.error("OAuth cleanup deferred"); });
-  return true;
+  if (action !== "login") {
+    await retryOne(id).catch(() => {
+      console.error("OAuth cleanup deferred");
+    });
+  }
+  return action !== "reject";
 }
