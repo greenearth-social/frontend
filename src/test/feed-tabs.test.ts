@@ -10,7 +10,6 @@ function makeTabs() {
       generatedAt: "2026-07-16T12:00:00Z",
       feedName: "your-feed",
       apiReleaseSha: "api-sha-1",
-      appliedSocialRadius: 0,
       generatorDiagnostics: [
         {
           name: "followed_users",
@@ -29,13 +28,91 @@ function makeTabs() {
       generatedAt: "2026-07-16T11:00:00Z",
       feedName: "your-feed",
       apiReleaseSha: "api-sha-2",
-      appliedSocialRadius: 3,
       generatorDiagnostics: [],
     },
   ];
   document.body.appendChild(element);
   return element;
 }
+
+describe("FeedTabs load tabs", () => {
+  const tabs = (element: FeedTabs) =>
+    Array.from(element.shadowRoot?.querySelectorAll<HTMLButtonElement>(".tab") ?? []);
+
+  it("renders each load as a real button, so it is focusable and works from the keyboard", async () => {
+    const element = makeTabs();
+    await element.updateComplete;
+    const buttons = tabs(element);
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      expect(button.tagName).toBe("BUTTON");
+      expect(button.type).toBe("button");
+      expect(button.tabIndex).toBe(0);
+    }
+    element.remove();
+  });
+
+  it("marks only the active load as current", async () => {
+    const element = makeTabs();
+    await element.updateComplete;
+    expect(tabs(element).map((b) => [b.classList.contains("active"), b.getAttribute("aria-current")])).toEqual([
+      [true, "true"],
+      [false, null],
+    ]);
+
+    element.activeRequestId = "req-2";
+    await element.updateComplete;
+    expect(tabs(element).map((b) => [b.classList.contains("active"), b.getAttribute("aria-current")])).toEqual([
+      [false, null],
+      [true, "true"],
+    ]);
+    element.remove();
+  });
+
+  it("labels the first load Latest and the others by age", async () => {
+    const element = makeTabs();
+    await element.updateComplete;
+    const labels = tabs(element).map((b) => b.textContent.trim());
+    expect(labels[0]).toBe("Latest");
+    expect(labels[1]).not.toBe("");
+    expect(labels[1]).not.toBe("Latest");
+    element.remove();
+  });
+
+  it("announces the chosen load on click or on Enter / Space (a button's click)", async () => {
+    const element = makeTabs();
+    await element.updateComplete;
+    const received: string[] = [];
+    element.addEventListener("tab-change", (event) => {
+      received.push((event as CustomEvent<{ requestId: string }>).detail.requestId);
+    });
+    const second = tabs(element)[1];
+    second?.click();
+    // A focused button turns Enter and Space into a click; nothing else is needed.
+    second?.focus();
+    expect(element.shadowRoot?.activeElement).toBe(second);
+    second?.click();
+    expect(received).toEqual(["req-2", "req-2"]);
+    element.remove();
+  });
+
+  it("styles the tabs as the prototype's underline strip with a 44px tap area, from tokens only", () => {
+    const css = FeedTabs.styles.cssText;
+    const rule = (selector: string): string => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = new RegExp(`(?:^|[},\\s])${escaped}\\s*\\{([^}]*)\\}`).exec(css);
+      if (!match?.[1]) throw new Error(`No rule for ${selector}`);
+      return match[1];
+    };
+    expect(rule(".tab")).toMatch(/min-height:\s*44px/);
+    expect(rule(".tab")).toMatch(/min-width:\s*44px/);
+    expect(rule(".tab")).toMatch(/font-size:\s*0\.875rem/);
+    expect(rule(".tab")).toMatch(/font-weight:\s*600/);
+    expect(rule(".tab.active")).toMatch(/box-shadow:\s*inset 0 -3px 0 var\(--color-background-selected\)/);
+    expect(rule(".tab:focus-visible")).toMatch(/outline:\s*var\(--focus-ring\)/);
+    expect(rule(".tabs")).toMatch(/gap:\s*1\.375rem/);
+  });
+});
 
 describe("FeedTabs source breakdown", () => {
   it("opens a breakdown without selecting the snapshot", async () => {
@@ -69,6 +146,66 @@ describe("FeedTabs source breakdown", () => {
 
     expect(element.shadowRoot?.querySelector("dialog")?.textContent).toContain("Following");
     externalButton.remove();
+    element.remove();
+  });
+
+  it.each([
+    {
+      description: "a Followed Likes-only snapshot",
+      sources: [{ name: "network_likes", weight: 1 }],
+      summary: "Followed Likes 100%",
+    },
+    {
+      description: "a mixed snapshot with Followed Likes",
+      sources: [
+        { name: "followed_users", weight: 0.4 },
+        { name: "network_likes", weight: 0.2 },
+        { name: "two_tower", weight: 0.1 },
+        { name: "popularity", weight: 0.3 },
+      ],
+      summary: "Following 40% · Followed Likes 20% · Author/Topic 10% · Popular 30%",
+    },
+  ])("summarizes $description with canonical source labels", async ({ sources, summary }) => {
+    const element = makeTabs();
+    const feed = element.feeds[0];
+    const diagnostic = feed?.generatorDiagnostics[0];
+    if (!feed || !diagnostic) throw new Error("Expected feed diagnostic fixture");
+    element.feeds = [
+      {
+        ...feed,
+        generatorDiagnostics: sources.map((source) => ({ ...diagnostic, ...source })),
+      },
+    ];
+    await element.updateComplete;
+
+    element.showActiveBreakdown();
+    await element.updateComplete;
+
+    expect(element.shadowRoot?.querySelector(".popover-subtitle")?.textContent.trim()).toBe(
+      `Applied source mix: ${summary}`,
+    );
+    expect(element.shadowRoot?.querySelector("tbody")?.textContent).toContain("Followed Likes");
+    element.remove();
+  });
+
+  it("shows one neutral message when source diagnostics are missing", async () => {
+    const element = makeTabs();
+    element.activeRequestId = "req-2";
+    await element.updateComplete;
+
+    element.showActiveBreakdown();
+    await element.updateComplete;
+
+    const subtitles = element.shadowRoot?.querySelectorAll(".popover-subtitle");
+    expect(subtitles).toHaveLength(1);
+    expect(subtitles?.[0]?.textContent.trim()).toBe(
+      "Source diagnostics are unavailable for this snapshot.",
+    );
+    const dialogText = element.shadowRoot?.querySelector("dialog")?.textContent;
+    expect(dialogText).not.toContain("Applied source mix");
+    expect(dialogText).not.toContain("Legacy social radius");
+    expect(dialogText).not.toContain("Balanced");
+    expect(element.shadowRoot?.querySelector("table")).toBeNull();
     element.remove();
   });
 
@@ -138,7 +275,9 @@ describe("FeedTabs source breakdown", () => {
     element.showActiveBreakdown();
     await element.updateComplete;
     expect(element.shadowRoot?.querySelectorAll("dialog")).toHaveLength(1);
-    expect(element.shadowRoot?.querySelector("dialog")?.textContent).toContain("Balanced");
+    expect(element.shadowRoot?.querySelector("dialog")?.textContent).toContain(
+      "Source diagnostics are unavailable for this snapshot.",
+    );
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await element.updateComplete;

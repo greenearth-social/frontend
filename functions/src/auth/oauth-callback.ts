@@ -15,7 +15,7 @@ import {
   fetchAuthServerMetadata,
 } from "./auth-discovery.js";
 import { publicHttpsRequest, responseHeader } from "./safe-http.js";
-import { persistLoginGrant } from "./oauth-grants.js";
+import { deletionPending, persistLoginGrant } from "./oauth-grants.js";
 
 const OAUTH_REQUEST_TIMEOUT_MS = 10_000;
 const OAUTH_RESPONSE_LIMIT_BYTES = 64 * 1024;
@@ -259,6 +259,11 @@ export async function oauthCallbackHandler(req: Request, res: Response): Promise
         redirectOAuthFailure(res, "callback_failed", "Failed to store OAuth grant");
         return;
       }
+    }
+
+    if (await deletionPending(did)) {
+      redirectOAuthFailure(res, "callback_failed", "Account deletion in progress");
+      return;
     }
 
     // 5. Mint Firebase custom token

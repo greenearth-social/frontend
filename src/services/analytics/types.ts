@@ -1,6 +1,8 @@
 import type { AlgorithmId } from "../../constants/algorithms";
+import type { PresetKey } from "../types";
 
-export type FeedControlName = "source_weights" | "freshness" | "politics" | "purpose";
+export type FeedControlName =
+  "source_weights" | "freshness" | "politics" | "purpose" | "author_penalty" | "topic_penalty";
 
 export type SignInFailureStage = "validation" | "initiation" | "callback";
 
@@ -26,11 +28,17 @@ export interface AnalyticsEventProperties {
     FeedAnalyticsProperties & {
       error_category: "preferences_request_failed";
     };
+  /** A preset tile tap or a `?preset=` link, once its save has finished. */
+  presetPicked: PresetPickEventProperties;
+  presetPickFailed: PresetPickEventProperties & {
+    error_category: "preferences_request_failed";
+  };
   controlHelpOpened: FeedAnalyticsProperties & {
     control_name: FeedControlName;
   };
   settingsViewed: FeedAnalyticsProperties;
   howItWorksViewed: FeedAnalyticsProperties;
+  promptFitted: FeedAnalyticsProperties;
   howItWorksComponentClicked: FeedAnalyticsProperties & {
     component_id: string;
     component_label: string;
@@ -49,6 +57,14 @@ export interface FeedAnalyticsProperties {
   feed_label: string;
 }
 
+export type PresetPickEventProperties = FeedAnalyticsProperties & {
+  preset: PresetKey;
+  previous_preset: PresetKey | null;
+  change_origin: "preset" | "preset_link";
+  /** The values already matched the definition before the pick. */
+  already_matching: boolean;
+};
+
 export interface FeedControlEventProperties {
   control_name: FeedControlName;
   change_origin?:
@@ -56,10 +72,17 @@ export interface FeedControlEventProperties {
     | "network_likes"
     | "authors_topics"
     | "popular"
+    | "llm"
     | "source_mix_master"
     | "reset_defaults"
     | "undo"
-    | "redo";
+    | "redo"
+    | "preset"
+    | "preset_link";
+  /** The preset the save left selected (null: none). */
+  preset?: PresetKey | null;
+  /** The preset selected before the save (null: none). */
+  previous_preset?: PresetKey | null;
   previous_value?: number;
   new_value?: number;
   previous_label?: string;
@@ -72,6 +95,8 @@ export interface FeedControlEventProperties {
   new_authors_topics_weight?: number;
   previous_popular_weight?: number;
   new_popular_weight?: number;
+  previous_llm_weight?: number;
+  new_llm_weight?: number;
   previous_hours?: number;
   new_hours?: number;
   previous_engaging_weight?: number;

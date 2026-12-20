@@ -42,10 +42,13 @@ const preferences: Preferences = {
     networkLikes: 0.2,
     authorsTopics: 0.25,
     popular: 0.25,
+    llm: 0,
   },
   freshness: 5,
   politics: 1,
   purpose: 0.5,
+  authorPenalty: 0.7,
+  topicPenalty: 0.7,
 };
 
 describe("AuthStore account changes", () => {
@@ -61,7 +64,11 @@ describe("AuthStore account changes", () => {
         acceptFeedPreview: vi.fn(),
         markSettingsVisited: vi.fn(),
         getPreferences: vi.fn().mockResolvedValue({ "your-feed": preferences }),
+        getPresets: vi.fn().mockResolvedValue({}),
         patchPreferences: vi.fn(),
+        getLlmPrompt: vi.fn().mockResolvedValue({ enabled: true, prompt: null }),
+        fitLlmPrompt: vi.fn(),
+        removeLlmPrompt: vi.fn(),
       },
       analyticsService: {
         identify: vi.fn(),
@@ -74,6 +81,7 @@ describe("AuthStore account changes", () => {
         unavailableReasonFor: vi.fn().mockReturnValue(null),
         submit: vi.fn(),
       },
+      feedbackRecordService: { save: vi.fn() },
     });
     const reset = vi.spyOn(root.feedStore, "reset");
     const accountA = { uid: "did:plc:a", email: null, displayName: "Alice" };
@@ -100,7 +108,11 @@ describe("AuthStore account changes", () => {
         acceptFeedPreview: vi.fn(),
         markSettingsVisited: vi.fn(),
         getPreferences: vi.fn().mockResolvedValue({}),
+        getPresets: vi.fn().mockResolvedValue({}),
         patchPreferences: vi.fn(),
+        getLlmPrompt: vi.fn().mockResolvedValue({ enabled: true, prompt: null }),
+        fitLlmPrompt: vi.fn(),
+        removeLlmPrompt: vi.fn(),
       },
       analyticsService: {
         identify: vi.fn(),
@@ -113,6 +125,7 @@ describe("AuthStore account changes", () => {
         unavailableReasonFor: vi.fn().mockReturnValue(null),
         submit: vi.fn(),
       },
+      feedbackRecordService: { save: vi.fn() },
     });
 
     expect(root.authStore.isInitialized).toBe(false);

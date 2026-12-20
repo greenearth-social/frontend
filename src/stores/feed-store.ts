@@ -5,7 +5,7 @@ import type {
   FilteringCounts,
   GeneratorDiagnostic,
 } from "../models/feed-debug-snapshot";
-import { transformFeedItems } from "../models/feed-debug-snapshot";
+import { topRecordedRankScore, transformFeedItems } from "../models/feed-debug-snapshot";
 import type { AlgorithmId } from "../constants/algorithms";
 import type { RootStore } from "./root-store";
 
@@ -84,6 +84,21 @@ export class FeedStore {
       this.currentSummary?.generatorDiagnostics ??
       []
     );
+  }
+
+  /** The highest recorded rank score among every item in the current load. */
+  get topRankScore(): number | null {
+    return topRecordedRankScore(this._allItems);
+  }
+
+  /** Every item of the current load, not only the visible page. */
+  get allItems(): readonly FeedItemView[] {
+    return this._allItems;
+  }
+
+  /** Any item of the current load, not only the visible page. */
+  itemByUri(uri: string): FeedItemView | null {
+    return this._allItems.find((item) => item.atUri === uri) ?? null;
   }
 
   private _updateVisibleItems(): void {
@@ -260,7 +275,15 @@ export class FeedStore {
     }
   }
 
-  async loadFeedDetail(requestId: string, options?: { background?: boolean }): Promise<void> {
+  async retryBlockCheck(): Promise<void> {
+    if (!this.currentRequestId || this.isLoading) return;
+    await this.loadFeedDetail(this.currentRequestId, { keepCurrentOnError: true });
+  }
+
+  async loadFeedDetail(
+    requestId: string,
+    options?: { background?: boolean; keepCurrentOnError?: boolean },
+  ): Promise<void> {
     const background = options?.background ?? false;
     const seq = ++this._loadSeq;
     if (!background) {
@@ -290,6 +313,7 @@ export class FeedStore {
       console.error("FeedStore.loadFeedDetail error:", e);
       if (background) return;
       this.error = e instanceof Error ? e.message : "Failed to load feed";
+      if (options?.keepCurrentOnError) return;
       this._allItems = [];
       this.currentApiReleaseSha = null;
       this._currentPage = 1;

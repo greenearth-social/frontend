@@ -24,11 +24,7 @@ describe("AnalyticsService", () => {
       identify: vi.fn(),
       reset: vi.fn(),
     };
-    const service = new PostHogAnalyticsService(
-      client,
-      "production",
-      "frontend-sha",
-    );
+    const service = new PostHogAnalyticsService(client, "production", "frontend-sha");
 
     service.capture("signInFailed", {
       failure_stage: "callback",
@@ -44,9 +40,7 @@ describe("AnalyticsService", () => {
       failure_stage: "callback",
       error_category: "token_exchange_failed",
     });
-    expect(JSON.stringify(vi.mocked(client.capture).mock.calls)).not.toContain(
-      "secret",
-    );
+    expect(JSON.stringify(vi.mocked(client.capture).mock.calls)).not.toContain("secret");
   });
 
   it("deduplicates identification and resets the browser identity", () => {
@@ -107,4 +101,20 @@ describe("AnalyticsService", () => {
       }),
     );
   });
+});
+
+it("suppresses identification and capture when deletion is pending", async () => {
+  const client = { identify: vi.fn(), capture: vi.fn(), reset: vi.fn() };
+  const allowed = vi.fn().mockResolvedValue(false);
+  const service = new PostHogAnalyticsService(client, "production", null, allowed);
+  service.identify("did:plc:alice");
+  service.capture("signInFailed", {
+    failure_stage: "callback",
+    error_category: "token_exchange_failed",
+  });
+  await vi.waitFor(() => {
+    expect(allowed).toHaveBeenCalledTimes(2);
+  });
+  expect(client.identify).not.toHaveBeenCalled();
+  expect(client.capture).not.toHaveBeenCalled();
 });

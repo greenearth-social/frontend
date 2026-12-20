@@ -22,9 +22,8 @@ export class MediaBadges extends LitElement {
               font-size: 0.75rem;
               padding: 0.1875rem 0.5rem;
               border-radius: 9999px;
-              background: rgba(245, 158, 11, 0.1);
-              color: #f59e0b;
-              border: 1px solid rgba(245, 158, 11, 0.3);
+              color: var(--color-text-media);
+              border: 1px solid var(--color-border-media);
               font-weight: 500;
             ">
               ${label}

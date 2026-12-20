@@ -81,7 +81,6 @@ src/
   models/                 → Domain types (feed-debug-snapshot.ts, bluesky-account.ts)
   components/             → Lit elements (MobxLitElement or LitElement)
     app-shell.ts          → Main layout + hash routing + scroll-to-top on route change
-    lifecycle-slider.ts   → 5-stage slider (eggs→butterfly) with drag, snap, popup
     feed-tabs.ts          → Horizontal scrollable tabs with gradient fade edges
     feed-item-card.ts     → Single post card; reference pattern for truncation CSS
   pages/                  → feed-page, unified settings-page, feedback-page
@@ -130,15 +129,19 @@ Preference state is keyed by `AlgorithmId`; never reuse a global preference valu
 when the selected feed changes. The API feed-preference response is the canonical
 source of enabled controls:
 
-- `your-feed`: Source Weights, Time Window, Purpose, Politics
-- `best-of-friends`: Time Window, Purpose, Politics
+- `your-feed`: Source Weights, Time Window, Purpose, Politics, Author Penalty, Topic Penalty
+- `best-of-friends`: Time Window, Purpose, Politics, Author Penalty, Topic Penalty
 - `random`: Time Window
 
 Politics uses a 0–2 multiplier with five slider positions (0, 0.5, 1, 1.5, 2)
-and neutral/default 1. Render it and include it in settings patches only when
-`supportsControl(feedName, "politics")` is true. Older API deployments that omit
+and default 0.5; 1 remains neutral. Render it and include it in settings patches
+only when `supportsControl(feedName, "politics")` is true. Older API deployments that omit
 politics keep it hidden. Political posts may still appear at 0; this control
 adjusts ranking scores rather than applying a categorical content filter.
+
+Author and topic penalties are independent 0–1 controls with default 0.7. The
+backend maps each setting to a maximum MMR coefficient of 0.5; the API and
+frontend persist the user-facing values, not the internal coefficients.
 
 `PreferencesStore.valuesByFeed` holds resolved UI values and
 `controlsByFeed` records the sparse controls returned for each feed. Components
@@ -168,7 +171,9 @@ The preference wire contract is:
       },
       "freshness": 5,
       "purpose": 0.5,
-      "politics": 1.0
+      "politics": 0.5,
+      "author_penalty": 0.7,
+      "topic_penalty": 0.7
     }
   }
 }
@@ -234,7 +239,10 @@ Frontend `app-shell` handles `#/auth/finish` by calling `signInWithCustomToken` 
 
 ## Firestore security rules
 
-Located at `firestore.rules`. Path-based only — no `resource.data` inspection.
+Located at `firestore.rules`. The `users` read rules are path-based. The only client
+write allowed is a create in `feedback/{submissionId}`, whose rule checks the
+signed-in sender, the id and the fields in `request.resource.data`. Read, update
+and delete on `feedback` are refused.
 This repository is the sole owner of Firebase rules, indexes, TTL policies,
 emulator configuration, Functions, Hosting, and their deployment.
 

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ApiFeedItem, FeedDetailResponse } from "../models/feed-debug-snapshot";
+import type {
+  ApiFeedItem,
+  FeedDetailResponse,
+  GeneratorDiagnostic,
+} from "../models/feed-debug-snapshot";
 import { FeedApiError, type FeedPreferences } from "../services/types";
 import type { RootStore } from "../stores/root-store";
 import { SettingsPreviewStore } from "../stores/settings-preview-store";
@@ -63,13 +67,14 @@ function harness(generatedAt = new Date().toISOString()) {
         generatedAt,
         feedName: "your-feed",
         apiReleaseSha: null,
-        appliedSocialRadius: null,
         generatorDiagnostics: [],
       },
     ],
   });
   const getFeedDetail = vi.fn().mockResolvedValue(detail("baseline-1", ["a", "b", "c"]));
+  const preferencesStore = { llmPrompt: null as { promptKey: string } | null };
   const root = {
+    preferencesStore,
     services: {
       feedApiService: {
         listFeeds,
@@ -82,6 +87,7 @@ function harness(generatedAt = new Date().toISOString()) {
   } as unknown as RootStore;
   return {
     root,
+    preferencesStore,
     acceptFeedPreview,
     createFeedPreview,
     getFeedDetail,
@@ -124,6 +130,7 @@ describe("SettingsPreviewStore", () => {
         networkLikes: 0.2,
         authorsTopics: 0.2,
         popular: 0.2,
+        llm: 0,
       },
       freshness: 2,
       purpose: 0.65,
@@ -146,7 +153,7 @@ describe("SettingsPreviewStore", () => {
     expect(store.isDisplayingBaseline).toBe(false);
   });
 
-  it("keeps politics variants distinct and reuses their slates on Undo and Redo", async () => {
+  it("rechecks and reuses matching slates when Preview is requested again", async () => {
     const { root, acceptFeedPreview, createFeedPreview, getFeedPreview } = harness();
     const store = new SettingsPreviewStore(root);
     await store.activateFeed("your-feed");
@@ -167,23 +174,30 @@ describe("SettingsPreviewStore", () => {
       });
     getFeedPreview
       .mockResolvedValueOnce(detail("preview-a", ["a-1", "a-2"]))
+      .mockResolvedValueOnce(detail("preview-b", ["b-1", "b-2"]))
+      .mockResolvedValueOnce(detail("preview-a", ["a-1", "a-2"]))
       .mockResolvedValueOnce(detail("preview-b", ["b-1", "b-2"]));
 
     const first = await store.preview(firstPatch);
     if (first) await store.acceptGeneratedPreview(first, firstPatch);
     const second = await store.preview(secondPatch);
     if (second) await store.acceptGeneratedPreview(second, secondPatch);
-    const undo = await store.preview({ politics: 0, purpose: 0.4, freshness: 2 });
-    if (undo) await store.acceptGeneratedPreview(undo, firstPatch);
-    const redo = await store.preview({ freshness: 2, purpose: 0.4, politics: 2 });
-    if (redo) await store.acceptGeneratedPreview(redo, secondPatch);
+    const firstAgain = await store.preview({ politics: 0, purpose: 0.4, freshness: 2 });
+    if (firstAgain) await store.acceptGeneratedPreview(firstAgain, firstPatch);
+    const secondAgain = await store.preview({ freshness: 2, purpose: 0.4, politics: 2 });
+    if (secondAgain) await store.acceptGeneratedPreview(secondAgain, secondPatch);
 
     expect(createFeedPreview).toHaveBeenCalledTimes(2);
-    expect(getFeedPreview).toHaveBeenCalledTimes(2);
-    expect(undo?.requestId).toBe("preview-a");
-    expect(undo?.items.map((item) => item.atUri)).toEqual(["a-1", "a-2"]);
-    expect(redo?.requestId).toBe("preview-b");
-    expect(redo?.items.map((item) => item.atUri)).toEqual(["b-1", "b-2"]);
+    expect(getFeedPreview.mock.calls).toEqual([
+      ["preview-a"],
+      ["preview-b"],
+      ["preview-a"],
+      ["preview-b"],
+    ]);
+    expect(firstAgain?.requestId).toBe("preview-a");
+    expect(firstAgain?.items.map((item) => item.atUri)).toEqual(["a-1", "a-2"]);
+    expect(secondAgain?.requestId).toBe("preview-b");
+    expect(secondAgain?.items.map((item) => item.atUri)).toEqual(["b-1", "b-2"]);
     expect(acceptFeedPreview).toHaveBeenNthCalledWith(3, "your-feed", "preview-a", firstPatch, [
       "a-1",
       "a-2",
@@ -192,6 +206,88 @@ describe("SettingsPreviewStore", () => {
       "b-1",
       "b-2",
     ]);
+  });
+
+  it.each([
+    ["authorPenalty", { authorPenalty: 0.2 }, { authorPenalty: 0.9 }],
+    ["topicPenalty", { topicPenalty: 0.2 }, { topicPenalty: 0.9 }],
+  ])("generates a new preview when %s changes", async (_control, before, after) => {
+    const { root, createFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const base = { freshness: 2, purpose: 0.4, politics: 0 };
+
+    await store.preview({ ...base, ...before });
+    await store.preview({ ...base, ...before });
+    expect(createFeedPreview).toHaveBeenCalledTimes(1);
+
+    await store.preview({ ...base, ...after });
+    expect(createFeedPreview).toHaveBeenCalledTimes(2);
+  });
+
+  it("generates again for the same settings once the prompt changes", async () => {
+    const { root, preferencesStore, createFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const patch = { freshness: 2, purpose: 0.4, politics: 0 };
+    preferencesStore.llmPrompt = { promptKey: "prompt-a" };
+
+    await store.preview(patch);
+    await store.preview(patch);
+    expect(createFeedPreview).toHaveBeenCalledTimes(1);
+
+    preferencesStore.llmPrompt = { promptKey: "prompt-b" };
+    await store.preview(patch);
+    expect(createFeedPreview).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not reuse a preview that was still running when the prompt changed", async () => {
+    const { root, preferencesStore, createFeedPreview, getFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const patch = { freshness: 2, purpose: 0.4, politics: 0 };
+    preferencesStore.llmPrompt = { promptKey: "prompt-a" };
+    const slowDetail = deferred<FeedDetailResponse>();
+    getFeedPreview.mockReturnValueOnce(slowDetail.promise);
+
+    const running = store.preview(patch);
+    preferencesStore.llmPrompt = { promptKey: "prompt-b" };
+    slowDetail.resolve(detail("preview-1", ["old-prompt"]));
+    await running;
+    await store.preview(patch);
+
+    expect(createFeedPreview).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not reuse a preview that was still running when the account changed", async () => {
+    const { root, createFeedPreview, getFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    store.activateAccount("account-a");
+    await store.activateFeed("your-feed");
+    const patch = { freshness: 2, purpose: 0.4, politics: 0 };
+    const slowDetail = deferred<FeedDetailResponse>();
+    getFeedPreview.mockReturnValueOnce(slowDetail.promise);
+
+    const running = store.preview(patch);
+    store.activateAccount("account-b");
+    await store.activateFeed("your-feed");
+    slowDetail.resolve(detail("preview-1", ["other-account"]));
+    await running;
+    await store.preview(patch);
+
+    expect(createFeedPreview).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps settings that differ only in the prompt weight distinct", async () => {
+    const { root, createFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const weights = { following: 0.4, networkLikes: 0.2, authorsTopics: 0.2, popular: 0.2 };
+
+    await store.preview({ sourceWeights: { ...weights, llm: 0 } });
+    await store.preview({ sourceWeights: { ...weights, llm: 0.2 } });
+
+    expect(createFeedPreview).toHaveBeenCalledTimes(2);
   });
 
   it("regenerates and accepts once when the Preview cache expires", async () => {
@@ -214,6 +310,7 @@ describe("SettingsPreviewStore", () => {
       });
     getFeedPreview
       .mockResolvedValueOnce(detail("preview-1", ["old-preview"]))
+      .mockResolvedValueOnce(detail("preview-2", ["replacement"]))
       .mockResolvedValueOnce(detail("preview-2", ["replacement"]));
     acceptFeedPreview
       .mockRejectedValueOnce(new FeedApiError(404, "Feed preview not found"))
@@ -234,6 +331,105 @@ describe("SettingsPreviewStore", () => {
     const reused = await store.preview(patch);
     expect(reused?.requestId).toBe("preview-2");
     expect(createFeedPreview).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes the same partial preview and stages it only after verification", async () => {
+    const { root, createFeedPreview, getFeedPreview, acceptFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const patch = { freshness: 2 };
+    const partial = detail("preview-1", ["first", "last"]);
+    partial.filteringCounts.blockCheckUnavailableCount = 1;
+    getFeedPreview
+      .mockResolvedValueOnce(partial)
+      .mockResolvedValueOnce(detail("preview-1", ["first", "recovered", "last"]));
+
+    const generated = await store.preview(patch);
+    if (!generated) throw new Error("Expected a partial preview");
+    const displayable = await store.acceptGeneratedPreview(generated, patch);
+    if (!displayable) throw new Error("Expected verified cards");
+    store.acceptPreview(displayable);
+    expect(store.displayedItems.map((item) => item.atUri)).toEqual(["first", "last"]);
+    expect(acceptFeedPreview).not.toHaveBeenCalled();
+
+    await store.retryBlockCheck(patch, () => true);
+
+    expect(getFeedPreview.mock.calls).toEqual([["preview-1"], ["preview-1"]]);
+    expect(createFeedPreview).toHaveBeenCalledTimes(1);
+    expect(store.displayedItems.map((item) => item.atUri)).toEqual(["first", "recovered", "last"]);
+    expect(acceptFeedPreview).toHaveBeenCalledExactlyOnceWith("your-feed", "preview-1", patch, [
+      "first",
+      "recovered",
+      "last",
+    ]);
+  });
+
+  it("recovers verified cards without staging settings edited since Preview", async () => {
+    const { root, createFeedPreview, getFeedPreview, acceptFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const partial = detail("preview-1", []);
+    partial.filteringCounts.blockCheckUnavailableCount = 1;
+    getFeedPreview
+      .mockResolvedValueOnce(partial)
+      .mockResolvedValueOnce(detail("preview-1", ["recovered"]));
+    const generated = await store.preview({ freshness: 2 });
+    if (!generated) throw new Error("Expected a partial preview");
+    store.acceptPreview(generated);
+
+    await store.retryBlockCheck({ freshness: 3 }, () => true);
+
+    expect(store.displayedItems.map((item) => item.atUri)).toEqual(["recovered"]);
+    expect(createFeedPreview).toHaveBeenCalledTimes(1);
+    expect(acceptFeedPreview).not.toHaveBeenCalled();
+  });
+
+  it("prompts for an explicit update when the partial preview expires", async () => {
+    const { root, createFeedPreview, getFeedPreview, acceptFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const patch = { freshness: 2 };
+    const partial = detail("preview-1", []);
+    partial.filteringCounts.blockCheckUnavailableCount = 1;
+    getFeedPreview
+      .mockResolvedValueOnce(partial)
+      .mockRejectedValueOnce(new FeedApiError(404, "Feed preview not found"));
+    const generated = await store.preview(patch);
+    if (!generated) throw new Error("Expected a partial preview");
+    store.acceptPreview(generated);
+
+    await store.retryBlockCheck(patch, () => true);
+
+    expect(store.blockCheckExpired).toBe(true);
+    expect(store.blockRetryError).toContain("Update preview");
+    expect(createFeedPreview).toHaveBeenCalledTimes(1);
+    expect(acceptFeedPreview).not.toHaveBeenCalled();
+  });
+
+  it("regenerates on an explicit Preview when blocks change the cached slate", async () => {
+    const { root, createFeedPreview, getFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const patch = { freshness: 2 };
+    getFeedPreview
+      .mockResolvedValueOnce(detail("preview-1", ["first", "blocked"]))
+      .mockResolvedValueOnce(detail("preview-1", ["first"]))
+      .mockResolvedValueOnce(detail("preview-2", ["first", "replacement"]));
+    createFeedPreview
+      .mockResolvedValueOnce({
+        requestId: "preview-1",
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      })
+      .mockResolvedValueOnce({
+        requestId: "preview-2",
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+
+    await store.preview(patch);
+    const preview = await store.preview(patch);
+
+    expect(getFeedPreview.mock.calls).toEqual([["preview-1"], ["preview-1"], ["preview-2"]]);
+    expect(preview?.items.map((item) => item.atUri)).toEqual(["first", "replacement"]);
   });
 
   it("exposes a stale-preference conflict only as an internal recovery signal", async () => {
@@ -478,7 +674,6 @@ describe("SettingsPreviewStore", () => {
           generatedAt: newerGeneratedAt,
           feedName: "your-feed",
           apiReleaseSha: null,
-          appliedSocialRadius: null,
           generatorDiagnostics: [],
         },
       ],
@@ -520,7 +715,6 @@ describe("SettingsPreviewStore", () => {
           generatedAt: new Date().toISOString(),
           feedName: "your-feed",
           apiReleaseSha: null,
-          appliedSocialRadius: null,
           generatorDiagnostics: [],
         },
       ],
@@ -612,7 +806,6 @@ describe("SettingsPreviewStore", () => {
           generatedAt: new Date().toISOString(),
           feedName: "your-feed",
           apiReleaseSha: null,
-          appliedSocialRadius: null,
           generatorDiagnostics: [],
         },
       ],
@@ -641,5 +834,151 @@ describe("SettingsPreviewStore", () => {
     expect(acceptFeedPreview).not.toHaveBeenCalled();
     expect(store.activeFeed).toBe("random");
     expect(store.displayedItems.map((item) => item.atUri)).toEqual(randomItems);
+  });
+});
+
+describe("SettingsPreviewStore displayed generator diagnostics", () => {
+  function diagnostic(name: string): GeneratorDiagnostic {
+    return {
+      name,
+      weight: 0.5,
+      requestedCount: 10,
+      returnedCount: 8,
+      contributedCount: 5,
+      status: "success",
+      reason: null,
+      mode: "primary",
+    };
+  }
+  const names = (store: SettingsPreviewStore): string[] =>
+    store.displayedGeneratorDiagnostics.map((item) => item.name);
+
+  function listedFeed(requestId: string, generatedAt: string, diagnostics: GeneratorDiagnostic[]) {
+    return {
+      feeds: [
+        {
+          requestId,
+          generatedAt,
+          feedName: "your-feed",
+          apiReleaseSha: null,
+          generatorDiagnostics: diagnostics,
+        },
+      ],
+    };
+  }
+
+  it("belongs to the opening feed: the detail's own, else the feed list entry's", async () => {
+    const { root, listFeeds, getFeedDetail } = harness();
+    listFeeds.mockResolvedValue(
+      listedFeed("baseline-1", new Date().toISOString(), [diagnostic("listed")]),
+    );
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    expect(names(store)).toEqual(["listed"]);
+
+    const own = detail("baseline-1", ["a", "b"]);
+    own.generatorDiagnostics = [diagnostic("own")];
+    getFeedDetail.mockResolvedValue(own);
+    await store.activateFeed("random");
+    await store.activateFeed("your-feed");
+    expect(names(store)).toEqual(["own"]);
+  });
+
+  it("follows an accepted preview", async () => {
+    const { root, getFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const next = detail("preview-1", ["b", "a", "new"]);
+    next.generatorDiagnostics = [diagnostic("preview")];
+    getFeedPreview.mockResolvedValue(next);
+
+    const preview = await store.preview({ freshness: 2 });
+    if (!preview) throw new Error("Expected a preview");
+    store.acceptPreview(preview);
+
+    expect(names(store)).toEqual(["preview"]);
+  });
+
+  it("follows a newer feed load", async () => {
+    const baselineGeneratedAt = new Date(Date.now() - 60_000).toISOString();
+    const newerGeneratedAt = new Date().toISOString();
+    const { root, listFeeds, getFeedDetail } = harness(baselineGeneratedAt);
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    listFeeds.mockResolvedValueOnce(
+      listedFeed("served-2", newerGeneratedAt, [diagnostic("served-2")]),
+    );
+    getFeedDetail.mockResolvedValueOnce(detail("served-2", ["x"], newerGeneratedAt));
+
+    await store.refreshBaselineIfNew("your-feed");
+
+    expect(names(store)).toEqual(["served-2"]);
+  });
+
+  it("follows a block-check retry", async () => {
+    const { root, getFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const patch = { freshness: 2 };
+    const partial = detail("preview-1", ["first", "last"]);
+    partial.filteringCounts.blockCheckUnavailableCount = 1;
+    partial.generatorDiagnostics = [diagnostic("partial")];
+    const recovered = detail("preview-1", ["first", "recovered", "last"]);
+    recovered.generatorDiagnostics = [diagnostic("recovered")];
+    getFeedPreview.mockResolvedValueOnce(partial).mockResolvedValueOnce(recovered);
+
+    const generated = await store.preview(patch);
+    if (!generated) throw new Error("Expected a partial preview");
+    const displayable = await store.acceptGeneratedPreview(generated, patch);
+    if (!displayable) throw new Error("Expected verified cards");
+    store.acceptPreview(displayable);
+    expect(names(store)).toEqual(["partial"]);
+
+    await store.retryBlockCheck(patch, () => true);
+
+    expect(names(store)).toEqual(["recovered"]);
+  });
+
+  it("is left alone by a baseline that does not replace the displayed items", async () => {
+    const { root, listFeeds, getFeedPreview } = harness();
+    const pendingBaseline = deferred<Awaited<ReturnType<typeof listFeeds>>>();
+    listFeeds.mockReturnValueOnce(pendingBaseline.promise);
+    const next = detail("preview-1", ["b", "a", "new"]);
+    next.generatorDiagnostics = [diagnostic("preview")];
+    getFeedPreview.mockResolvedValue(next);
+    const store = new SettingsPreviewStore(root);
+
+    const activation = store.activateFeed("your-feed");
+    const preview = await store.preview({ freshness: 2 });
+    if (preview) store.acceptPreview(preview);
+    pendingBaseline.resolve(
+      listedFeed("baseline-1", new Date().toISOString(), [diagnostic("late-baseline")]),
+    );
+    await activation;
+
+    expect(store.displayedItems.map((item) => item.atUri)).toEqual(["b", "a", "new"]);
+    expect(names(store)).toEqual(["preview"]);
+  });
+
+  it("is cleared when the feed is switched and on reset", async () => {
+    const { root, listFeeds } = harness();
+    listFeeds.mockResolvedValue(
+      listedFeed("baseline-1", new Date().toISOString(), [diagnostic("listed")]),
+    );
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    expect(names(store)).toEqual(["listed"]);
+
+    const pending = deferred<Awaited<ReturnType<typeof listFeeds>>>();
+    listFeeds.mockReturnValueOnce(pending.promise);
+    const switching = store.activateFeed("random");
+    expect(names(store)).toEqual([]);
+    pending.resolve(
+      listedFeed("baseline-1", new Date().toISOString(), [diagnostic("random-listed")]),
+    );
+    await switching;
+
+    store.reset();
+    expect(names(store)).toEqual([]);
   });
 });

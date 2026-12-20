@@ -38,6 +38,13 @@ export const ALGORITHMS: Record<AlgorithmId, AlgorithmConfig> = {
 
 export const ALGORITHM_IDS: AlgorithmId[] = ["your-feed", "best-of-friends", "random"];
 
+/** Feeds shown in the left panel. Any other route or remembered feed opens your feed. */
+export const PANEL_FEED_IDS: AlgorithmId[] = ["your-feed"];
+
+export function toPanelFeed(id: AlgorithmId): AlgorithmId {
+  return PANEL_FEED_IDS.includes(id) ? id : "your-feed";
+}
+
 export const ALGORITHM_FEED_NAME_SET = new Set<string>(ALGORITHM_IDS);
 
 const ALGORITHM_FEED_ALIASES: Record<string, AlgorithmId> = {

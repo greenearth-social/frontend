@@ -1,6 +1,5 @@
 import { LitElement, css, html } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import { ALGORITHMS } from "../constants/algorithms";
 import type { AlgorithmId } from "../constants/algorithms";
 import "../components/feedback-form";
 
@@ -19,9 +18,7 @@ export class FeedbackPage extends LitElement {
       top: 0;
       z-index: 30;
       border-bottom: 1px solid var(--bluesky-border);
-      background: rgba(21, 32, 43, 0.85);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      background: var(--color-background-header);
     }
     .header-row {
       display: flex;
@@ -32,6 +29,7 @@ export class FeedbackPage extends LitElement {
     h1 {
       flex: 1;
       margin: 0;
+      font-family: var(--font-display);
       color: var(--bluesky-text);
       font-size: 1.25rem;
       font-weight: 700;
@@ -47,18 +45,31 @@ export class FeedbackPage extends LitElement {
       border-radius: 9999px;
       background: transparent;
       color: var(--bluesky-text);
+      font-family: inherit;
       cursor: pointer;
     }
     .hamburger-btn:hover,
     .hamburger-btn:focus-visible {
-      background: var(--bluesky-bg-hover);
+      background: var(--color-background-nav-hover);
+    }
+    .hamburger-btn:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
     .hamburger-btn svg {
       width: 22px;
       height: 22px;
     }
     .content {
-      padding: 1.5rem;
+      padding: 1rem 1.125rem;
+    }
+    @media (min-width: 768px) {
+      .content {
+        box-sizing: border-box;
+        max-width: calc(460px + 3rem);
+        margin: 0 auto;
+        padding: 1.5rem;
+      }
     }
     @media (max-width: 1023px) {
       .hamburger-btn {
@@ -93,15 +104,13 @@ export class FeedbackPage extends LitElement {
               <line x1="3" y1="18" x2="21" y2="18" />
             </svg>
           </button>
-          <h1>Feedback</h1>
+          <h1>Tell us</h1>
         </div>
       </div>
       <div class="content">
         <feedback-form
           surface="general"
           .selectedFeed=${this.selectedAlgorithm}
-          .prompt=${`We'd love to know what you think of ${ALGORITHMS[this.selectedAlgorithm].label}`}
-          placeholder="Share your feedback"
         ></feedback-form>
       </div>
     `;

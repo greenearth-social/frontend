@@ -117,7 +117,15 @@ jobs:
         run: |
           sed -i 's/__CLOUD_RUN_SERVICE__/greenearth-api-prod/' firebase.json
           firebase deploy \
-            --only hosting,functions:authBluesky,functions:oauthCallback,functions:oauthClientMetadata,functions:oauthJwks,functions:oauthRevoke \
+            --only hosting,functions:authBluesky,functions:oauthCallback,functions:oauthRetry,functions:oauthClientMetadata,functions:oauthJwks,functions:oauthRevoke \
             --project greenearth-471522 \
             --non-interactive \
             --force
+
+      - name: Deploy branded link routing
+        run: |
+          firebase deploy \
+            --config firebase.redirects.json \
+            --only hosting \
+            --project greenearth-471522 \
+            --non-interactive

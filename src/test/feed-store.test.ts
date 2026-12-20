@@ -90,6 +90,40 @@ describe("FeedStore pagination", () => {
   });
 });
 
+it("retries the selected snapshot and restores newly verified cards in order", async () => {
+  const store = makeStore(vi.fn());
+  const getDetail = vi.mocked(store.root.services.feedApiService.getFeedDetail);
+  const items = [makeFeedItem(1), makeFeedItem(2), makeFeedItem(3)];
+  const filteringCounts = {
+    storedItemCount: 3,
+    displayedItemCount: 2,
+    publiclyFilteredCount: 0,
+    unavailableCount: 0,
+    blockCheckUnavailableCount: 1,
+  };
+  const snapshot = { requestId: "r1", generatedAt: "2026-08-16T00:00:00Z", apiReleaseSha: null };
+  getDetail
+    .mockResolvedValueOnce({
+      ...snapshot,
+      items: items.filter((item) => item.rank !== 2),
+      filteringCounts,
+    })
+    .mockResolvedValueOnce({
+      ...snapshot,
+      items,
+      filteringCounts: { ...filteringCounts, displayedItemCount: 3, blockCheckUnavailableCount: 0 },
+    });
+
+  await store.loadFeedDetail("r1");
+  expect(store.items.map((item) => item.atUri)).toEqual([items[0]?.atUri, items[2]?.atUri]);
+  expect(store.currentFilteringCounts?.blockCheckUnavailableCount).toBe(1);
+  await store.retryBlockCheck();
+
+  expect(getDetail.mock.calls).toEqual([["r1"], ["r1"]]);
+  expect(store.items.map((item) => item.atUri)).toEqual(items.map((item) => item.atUri));
+  expect(store.currentFilteringCounts?.blockCheckUnavailableCount).toBe(0);
+});
+
 describe("FeedStore.loadFeedList", () => {
   it("records a successful empty response as loaded", async () => {
     const listFeeds = vi.fn().mockResolvedValue({ feeds: [] });
@@ -131,7 +165,6 @@ describe("FeedStore.loadFeedList", () => {
           generatedAt: "2026-07-28T00:00:00Z",
           feedName: "your-feed",
           apiReleaseSha: null,
-          appliedSocialRadius: null,
           generatorDiagnostics: [],
         },
       ],
@@ -151,7 +184,6 @@ describe("FeedStore.loadFeedList", () => {
           generatedAt: "2026-08-10T12:00:00Z",
           feedName: "random",
           apiReleaseSha: null,
-          appliedSocialRadius: null,
           generatorDiagnostics: [],
         },
       ],
@@ -183,7 +215,6 @@ describe("FeedStore.loadFeedList", () => {
           generatedAt: "2026-08-10T12:05:00Z",
           feedName: "your-feed",
           apiReleaseSha: null,
-          appliedSocialRadius: null,
           generatorDiagnostics: [],
         },
       ],
@@ -216,7 +247,6 @@ describe("FeedStore.loadFeedList", () => {
         generatedAt: "2026-08-10T12:00:00Z",
         feedName: "your-feed",
         apiReleaseSha: null,
-        appliedSocialRadius: null,
         generatorDiagnostics: [],
       },
     ];
@@ -245,7 +275,6 @@ describe("FeedStore.loadFeedList", () => {
         generatedAt: "2026-08-10T12:00:00Z",
         feedName: "your-feed",
         apiReleaseSha: null,
-        appliedSocialRadius: null,
         generatorDiagnostics: [],
       },
     ];
@@ -272,7 +301,6 @@ describe("FeedStore.loadFeedList", () => {
         generatedAt: "2026-08-10T12:00:00Z",
         feedName: "your-feed",
         apiReleaseSha: null,
-        appliedSocialRadius: null,
         generatorDiagnostics: [],
       },
     ];
@@ -321,7 +349,6 @@ describe("FeedStore.loadFeedList", () => {
             generatedAt: "2026-08-10T12:00:00Z",
             feedName: "random",
             apiReleaseSha: null,
-            appliedSocialRadius: null,
             generatorDiagnostics: [],
           },
         ],
@@ -366,7 +393,6 @@ describe("FeedStore.loadFeedList", () => {
           generatedAt: "2026-08-10T13:00:00Z",
           feedName: "random",
           apiReleaseSha: null,
-          appliedSocialRadius: null,
           generatorDiagnostics: [
             {
               name: "random_posts",
@@ -451,7 +477,6 @@ describe("FeedStore.loadFeedList – selectedAlgorithm", () => {
             generatedAt: "2026-07-28T12:00:00Z",
             feedName: "best-of-friends",
             apiReleaseSha: null,
-            appliedSocialRadius: null,
             generatorDiagnostics: [],
           },
         ],
@@ -480,7 +505,6 @@ describe("FeedStore.loadFeedList – selectedAlgorithm", () => {
             generatedAt: "2026-08-07T12:00:00Z",
             feedName: "best-of-friends",
             apiReleaseSha: null,
-            appliedSocialRadius: null,
             generatorDiagnostics: [],
           },
           {
@@ -488,7 +512,6 @@ describe("FeedStore.loadFeedList – selectedAlgorithm", () => {
             generatedAt: "2026-08-07T11:00:00Z",
             feedName: "random",
             apiReleaseSha: null,
-            appliedSocialRadius: null,
             generatorDiagnostics: [],
           },
         ],
@@ -525,7 +548,6 @@ describe("FeedStore.loadFeedList – selectedAlgorithm", () => {
           generatedAt: "2026-08-07T11:00:00Z",
           feedName: "random",
           apiReleaseSha: null,
-          appliedSocialRadius: null,
           generatorDiagnostics: [],
         },
       ],
@@ -565,7 +587,6 @@ describe("FeedStore.loadFeedList – selectedAlgorithm", () => {
             generatedAt: "2026-07-28T02:00:00Z",
             feedName: "best-of-friends",
             apiReleaseSha: null,
-            appliedSocialRadius: null,
             generatorDiagnostics: [],
           },
           {
@@ -573,7 +594,6 @@ describe("FeedStore.loadFeedList – selectedAlgorithm", () => {
             generatedAt: "2026-07-28T01:00:00Z",
             feedName: "your-feed",
             apiReleaseSha: null,
-            appliedSocialRadius: null,
             generatorDiagnostics: [],
           },
         ],
@@ -603,7 +623,6 @@ describe("FeedStore.loadFeedList – selectedAlgorithm", () => {
             generatedAt: "2026-07-28T00:00:00Z",
             feedName: "your-feed",
             apiReleaseSha: null,
-            appliedSocialRadius: null,
             generatorDiagnostics: [],
           },
         ],
@@ -637,7 +656,6 @@ describe("FeedStore.loadFeedList – selectedAlgorithm", () => {
             generatedAt: "2026-07-28T13:00:00Z",
             feedName: "cutoff-preview",
             apiReleaseSha: null,
-            appliedSocialRadius: null,
             generatorDiagnostics: [],
           },
           {
@@ -645,7 +663,6 @@ describe("FeedStore.loadFeedList – selectedAlgorithm", () => {
             generatedAt: "2026-07-28T12:00:00Z",
             feedName: "your-feed",
             apiReleaseSha: null,
-            appliedSocialRadius: null,
             generatorDiagnostics: [],
           },
         ],
@@ -663,5 +680,64 @@ describe("FeedStore.loadFeedList – selectedAlgorithm", () => {
     expect(setSelectedAlgorithm).toHaveBeenCalledWith("your-feed");
     expect(getFeedDetail).toHaveBeenCalledWith("r1");
     expect(getFeedDetail).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("FeedStore topRankScore and itemByUri", () => {
+  async function loadItems(items: ApiFeedItem[]): Promise<FeedStore> {
+    const store = makeStore(vi.fn().mockResolvedValue({ feeds: [] }));
+    vi.mocked(store.root.services.feedApiService.getFeedDetail).mockResolvedValue({
+      requestId: "r1",
+      generatedAt: "2026-08-16T00:00:00Z",
+      apiReleaseSha: null,
+      items,
+      filteringCounts: {
+        storedItemCount: items.length,
+        displayedItemCount: items.length,
+        publiclyFilteredCount: 0,
+        unavailableCount: 0,
+      },
+    });
+    await store.loadFeedDetail("r1");
+    return store;
+  }
+
+  it("takes the top score from every item in the load, not only the visible page", async () => {
+    const items: ApiFeedItem[] = Array.from({ length: 25 }, (_, index) => ({
+      ...makeFeedItem(index + 1),
+      rankScore: 0.5,
+    }));
+    items[22] = { ...items[22], rankScore: 0.9 } as ApiFeedItem;
+    const store = await loadItems(items);
+
+    expect(store.items).toHaveLength(20);
+    expect(store.topRankScore).toBeCloseTo(0.9);
+  });
+
+  it("falls back to the recorded score for older snapshots", async () => {
+    const store = await loadItems([
+      {
+        ...makeFeedItem(1),
+        modelScores: [{ name: "heavy_ranker", weight: 1, score: 0.4 }],
+      },
+      { ...makeFeedItem(2), rankScore: 0.3 },
+    ]);
+
+    expect(store.topRankScore).toBeCloseTo(0.4);
+  });
+
+  it("is null when no item has a score", async () => {
+    expect((await loadItems([makeFeedItem(1)])).topRankScore).toBeNull();
+    expect((await loadItems([])).topRankScore).toBeNull();
+  });
+
+  it("finds an item on any page and returns null for an unknown uri", async () => {
+    const store = await loadItems(Array.from({ length: 25 }, (_, index) => makeFeedItem(index + 1)));
+
+    expect(store.itemByUri("at://did:plc:test/post/24")?.finalPosition).toBe(24);
+    expect(store.itemByUri("at://did:plc:test/post/99")).toBeNull();
+    // allItems is the whole load, not the visible page.
+    expect(store.allItems.length).toBe(store.totalCount);
+    expect(store.allItems.length).toBeGreaterThan(store.items.length);
   });
 });

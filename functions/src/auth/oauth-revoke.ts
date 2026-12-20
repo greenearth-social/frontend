@@ -1,8 +1,12 @@
+import { getFirestore } from "firebase-admin/firestore";
 import { onRequest } from "firebase-functions/v2/https";
 import type { Request, Response } from "express";
 import { initializeApp, getApps } from "firebase-admin/app";
 import {
   decryptGrantSecrets,
+  PENDING,
+  retryOne,
+  grantDatabaseId,
   isValidDid,
   loadGrant,
   tombstoneRevokedGrant,
@@ -16,11 +20,38 @@ if (getApps().length === 0) {
 export type RevokeOutcome = "revoked" | "already_revoked" | "no_session" | "failed";
 
 /**
- * Never throws. `failed` leaves the stored grant untouched and is safe to retry.
+ * A failed result may include partial progress. Unresolved grants remain retryable.
  * A login that replaces the grant while it is being revoked yields `failed` (the
  * newer grant is still live); the retry revokes the newer grant.
  */
 export async function revokeGrant(did: string): Promise<RevokeOutcome> {
+  if (!isValidDid(did)) return "failed";
+  try {
+    const pending = getFirestore(grantDatabaseId())
+      .collection(PENDING)
+      .where("did", "==", did)
+      .limit(4);
+    const old = await pending.get();
+    // Work on a bounded batch alongside the active grant. A concurrent login,
+    // leased retry or larger backlog must not be reported as a disconnect.
+    const [outcome] = await Promise.all([
+      revokeCurrent(did),
+      ...old.docs.map((doc) => retryOne(doc.id, true)),
+    ] as const);
+    if (
+      outcome === "failed" ||
+      (await loadGrant(did))?.status === "active" ||
+      !(await pending.get()).empty
+    )
+      return "failed";
+    return old.empty ? outcome : "revoked";
+  } catch {
+    console.error("Could not verify OAuth revocation");
+    return "failed";
+  }
+}
+
+async function revokeCurrent(did: string): Promise<RevokeOutcome> {
   try {
     const grant = await loadGrant(did);
     if (!grant) return "no_session";

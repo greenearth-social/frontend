@@ -1,30 +1,7 @@
 import { describe, it, expect } from "vitest";
-import {
-  scoreAxisPositionPct,
-  weightedRankScore,
-  transformFeedItems,
-} from "../models/feed-debug-snapshot";
+import { weightedRankScore, transformFeedItems } from "../models/feed-debug-snapshot";
 import type { ApiFeedItem } from "../models/feed-debug-snapshot";
 import sampleFixture from "./fixtures/sample-feed-debug.json";
-
-describe("scoreAxisPositionPct", () => {
-  it("maps -1 to 0%", () => {
-    expect(scoreAxisPositionPct(-1)).toBe(0);
-  });
-
-  it("maps 0 to 50%", () => {
-    expect(scoreAxisPositionPct(0)).toBe(50);
-  });
-
-  it("maps 1 to 100%", () => {
-    expect(scoreAxisPositionPct(1)).toBe(100);
-  });
-
-  it("clamps values outside [-1, 1]", () => {
-    expect(scoreAxisPositionPct(-2)).toBe(0);
-    expect(scoreAxisPositionPct(2)).toBe(100);
-  });
-});
 
 describe("weightedRankScore", () => {
   it("computes weighted average", () => {
@@ -68,6 +45,53 @@ describe("transformFeedItems", () => {
     const withImages = result.find((i) => i.mediaLabels.includes("2 images"));
     expect(withImages).toBeDefined();
     expect(withImages?.imageUrls).toHaveLength(2);
+  });
+
+  it("keeps the link card's URL and takes its image from the post's images", () => {
+    const [source] = items;
+    if (!source) throw new Error("Fixture has no posts");
+    const media = {
+      imageUrls: ["https://example.com/card.jpg"],
+      videoUrl: null,
+      videoThumbnailUrl: null,
+      linkCardUrl: "https://example.com/article",
+      linkCardTitle: "Article",
+      linkCardDescription: "About",
+      labels: ["link"],
+    };
+
+    const [withImage, withoutImage] = transformFeedItems([
+      { ...source, media },
+      { ...source, media: { ...media, imageUrls: [] } },
+    ]);
+
+    expect(withImage?.linkCard).toEqual({
+      url: "https://example.com/article",
+      title: "Article",
+      description: "About",
+      imageUrl: "https://example.com/card.jpg",
+    });
+    expect(withImage?.imageUrls).toEqual(["https://example.com/card.jpg"]);
+    expect(withoutImage?.linkCard?.imageUrl).toBe("");
+  });
+
+  it("flattens the video thumbnail, with null when the payload has none", () => {
+    const [source] = items;
+    if (!source) throw new Error("Fixture has no posts");
+    const media = {
+      imageUrls: [],
+      videoUrl: "https://example.com/video.m3u8",
+      videoThumbnailUrl: "https://example.com/thumbnail.jpg",
+      linkCardUrl: null,
+      linkCardTitle: null,
+      linkCardDescription: null,
+      labels: ["video"],
+    };
+
+    const result = transformFeedItems([{ ...source, media }, source]);
+
+    expect(result[0]?.videoThumbnailUrl).toBe("https://example.com/thumbnail.jpg");
+    expect(result[1]?.videoThumbnailUrl).toBeNull();
   });
 
   it("flattens engagement object", () => {

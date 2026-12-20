@@ -16,6 +16,83 @@ service cloud.firestore {
       allow read: if docId == userDocId(request.auth.uid);
     }
 
+    function canCollect(uid) {
+      let marker = /databases/$(database)/documents/account_deletions/$(uid);
+      return request.auth != null && request.auth.uid == uid
+        && (!exists(marker) || (get(marker).data.paused == false
+          && request.auth.token.auth_time > get(marker).data.cutoff));
+    }
+
+    // A read of this empty path checks permission without exposing operator data.
+    match /collection_access/{uid} {
+      allow get: if canCollect(uid);
+    }
+
+    // Feedback notes (#173): each one holds the note and the sender's
+    // settings when they sent it. The signed-in sender creates it once.
+    // Nobody reads, changes or deletes a note from the client, the sender
+    // included; the team reads them in the Firebase console. The document id
+    // is the submission id that PostHog's event also carries.
+    match /feedback/{submissionId} {
+      allow create: if isValidFeedback(submissionId, request.resource.data)
+        && canCollect(request.auth.uid);
+    }
+
+    function isNumberIn(value, low, high) {
+      return value is number && value >= low && value <= high;
+    }
+
+    function isValidSourceWeights(weights) {
+      return weights is map
+        && weights.keys().hasOnly(['following', 'network_likes', 'authors_topics', 'popular', 'llm'])
+        && weights.keys().hasAll(['following', 'network_likes', 'authors_topics', 'popular', 'llm'])
+        && isNumberIn(weights.following, 0, 1)
+        && isNumberIn(weights.network_likes, 0, 1)
+        && isNumberIn(weights.authors_topics, 0, 1)
+        && isNumberIn(weights.popular, 0, 1)
+        && isNumberIn(weights.llm, 0, 1);
+    }
+
+    // null when the sender's settings couldn't be loaded.
+    function isValidSettings(settings) {
+      return settings == null || (
+        settings is map
+        && settings.keys().hasOnly(['source_weights', 'freshness', 'politics', 'purpose',
+                                    'author_penalty', 'topic_penalty', 'preset'])
+        && settings.keys().hasAll(['source_weights', 'freshness', 'politics', 'purpose',
+                                   'author_penalty', 'topic_penalty', 'preset'])
+        && isValidSourceWeights(settings.source_weights)
+        && isNumberIn(settings.freshness, 0, 5)
+        && isNumberIn(settings.politics, 0, 2)
+        && isNumberIn(settings.purpose, 0, 1)
+        && isNumberIn(settings.author_penalty, 0, 1)
+        && isNumberIn(settings.topic_penalty, 0, 1)
+        && (settings.preset == null
+            || settings.preset in ['calmer', 'people', 'ideas', 'balanced'])
+      );
+    }
+
+    // 1600 is FEEDBACK_MAX_LENGTH in src/constants/feedback.ts; change both together.
+    function isValidFeedback(submissionId, data) {
+      return request.auth != null
+        && request.auth.uid.matches('did:[a-z]+:[A-Za-z0-9._:%-]+')
+        && submissionId.matches('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+        && data.keys().hasOnly(['uid', 'note', 'created_at', 'schema_version', 'surface',
+                                'feed_name', 'settings'])
+        && data.keys().hasAll(['uid', 'note', 'created_at', 'schema_version', 'surface',
+                               'feed_name', 'settings'])
+        && data.uid == request.auth.uid
+        && data.note is string
+        && data.note.size() <= 1600
+        && data.note.trim().size() > 0
+        && data.created_at == request.time
+        && data.schema_version is int
+        && data.schema_version == 1
+        && data.surface in ['general', 'controls', 'how_it_works']
+        && data.feed_name in ['your-feed', 'best-of-friends', 'random']
+        && isValidSettings(data.settings);
+    }
+
     // Deny everything else
     match /{document=**} {
       allow read, write: if false;

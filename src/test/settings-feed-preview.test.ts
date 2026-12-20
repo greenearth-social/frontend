@@ -3,8 +3,8 @@ import type { FeedItemView } from "../models/feed-debug-snapshot";
 import {
   deletionCascadeDelay,
   previewPageTransition,
+  movementChip,
   PREVIEW_ANIMATION_TIMINGS,
-  rankMovement,
   revealCascadeDelay,
   SettingsFeedPreview,
 } from "../components/settings-feed-preview";
@@ -23,6 +23,7 @@ function item(atUri: string): FeedItemView {
     mediaLabels: [],
     imageUrls: [],
     videoUrl: null,
+    videoThumbnailUrl: null,
     linkCard: null,
     generators: [{ name: "two_tower", score: 1 }],
     rankPosition: null,
@@ -36,41 +37,218 @@ function item(atUri: string): FeedItemView {
   };
 }
 
-describe("settings feed rank movement", () => {
-  const before = ["a", "b", "c", "d", "e"].map(item);
+function mockReducedMotion(matches: boolean) {
+  return vi.spyOn(window, "matchMedia").mockReturnValue({
+    matches,
+    media: "(prefers-reduced-motion: reduce)",
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  });
+}
 
+describe("settings feed movement chip", () => {
   it("uses single chevrons while retaining the movement distance", () => {
-    const after = ["d", "a", "c", "b", "e"].map(item);
-
-    expect(rankMovement("a", before, after)).toMatchObject({
+    expect(movementChip({ kind: "down", delta: 1 })).toEqual({
       kind: "down",
-      delta: -1,
       icon: "arrow-down",
+      text: "1",
       label: "Moved down 1 position",
     });
-    expect(rankMovement("d", before, after)).toMatchObject({
+    expect(movementChip({ kind: "up", delta: 3 })).toEqual({
       kind: "up",
-      delta: 3,
       icon: "arrow-up",
+      text: "3",
       label: "Moved up 3 positions",
     });
   });
 
-  it("uses a neutral minus for unchanged posts and a seedling for additions", () => {
-    const after = ["a", "new", "c", "d", "e"].map(item);
-
-    expect(rankMovement("a", before, after)).toEqual({
-      kind: "unchanged",
-      delta: 0,
-      icon: "minus",
-      label: "Rank unchanged",
-    });
-    expect(rankMovement("new", before, after)).toEqual({
+  it("uses a seedling and the word New for additions", () => {
+    expect(movementChip({ kind: "new", delta: null })).toEqual({
       kind: "new",
-      delta: null,
       icon: "seedling",
+      text: "New",
       label: "New post",
     });
+  });
+
+  it("has no chip for a post that did not move or has no movement", () => {
+    expect(movementChip({ kind: "none", delta: 0 })).toBeNull();
+    expect(movementChip(undefined)).toBeNull();
+  });
+});
+
+describe("settings feed chips against the opening feed", () => {
+  it("shows no chip on a post that kept its place", async () => {
+    const element = document.createElement("settings-feed-preview");
+    const before = ["a", "b", "c"].map(item);
+    element.baselineItems = before;
+    element.items = ["a", "c", "b"].map(item);
+    document.body.appendChild(element);
+    await element.updateComplete;
+
+    const cards = [...(element.shadowRoot?.querySelectorAll<HTMLElement>(".card") ?? [])];
+    expect(cards.map((card) => card.querySelector(".movement") !== null)).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    expect(cards[0]?.querySelector(".why-btn")).not.toBeNull();
+    expect(element.shadowRoot?.querySelector(".movement.unchanged")).toBeNull();
+    element.remove();
+  });
+
+  it("shows no chips at all when the baseline is empty", async () => {
+    const element = document.createElement("settings-feed-preview");
+    element.items = ["a", "b", "c"].map(item);
+    document.body.appendChild(element);
+    await element.updateComplete;
+
+    expect(element.shadowRoot?.querySelector(".movement")).toBeNull();
+    expect(element.shadowRoot?.querySelectorAll(".why-btn")).toHaveLength(3);
+
+    const matchMedia = mockReducedMotion(true);
+    try {
+      await element.animateTo(["c", "a", "b"].map(item));
+      await element.updateComplete;
+      expect(element.shadowRoot?.querySelector(".movement")).toBeNull();
+      expect(element.shadowRoot?.querySelectorAll(".why-btn")).toHaveLength(3);
+    } finally {
+      matchMedia.mockRestore();
+      element.remove();
+    }
+  });
+
+  it("compares every preview with the opening feed, not with the previous preview", async () => {
+    const matchMedia = mockReducedMotion(true);
+    const opening = ["a", "b", "c", "d"].map(item);
+    const element = document.createElement("settings-feed-preview");
+    element.baselineItems = opening;
+    element.items = opening;
+    document.body.appendChild(element);
+    await element.updateComplete;
+    const chips = () =>
+      [...(element.shadowRoot?.querySelectorAll<HTMLElement>(".card") ?? [])].map((card) => [
+        card.dataset.uri,
+        card.querySelector(".movement")?.getAttribute("aria-label") ?? null,
+      ]);
+
+    try {
+      expect(chips().every(([, chip]) => chip === null)).toBe(true);
+
+      await element.animateTo(["b", "a", "c", "d"].map(item));
+      await element.updateComplete;
+      expect(chips()).toEqual([
+        ["b", "Moved up 1 position"],
+        ["a", "Moved down 1 position"],
+        ["c", null],
+        ["d", null],
+      ]);
+
+      // The second preview puts "a" back in first place. Against the first
+      // preview "a" would show as moved up; against the opening it did not move.
+      await element.animateTo(["a", "c", "b", "x"].map(item));
+      await element.updateComplete;
+      expect(chips()).toEqual([
+        ["a", null],
+        ["c", "Moved up 1 position"],
+        ["b", "Moved down 1 position"],
+        ["x", "New post"],
+      ]);
+    } finally {
+      matchMedia.mockRestore();
+      element.remove();
+    }
+  });
+
+  it("shows chips only once the run has finished", async () => {
+    vi.useFakeTimers();
+    const matchMedia = mockReducedMotion(false);
+    const originalAnimate = HTMLElement.prototype.animate;
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      value: vi.fn(() => ({ finished: Promise.resolve() })),
+    });
+    const opening = ["a", "b", "c"].map(item);
+    const element = document.createElement("settings-feed-preview");
+    element.baselineItems = opening;
+    element.items = opening;
+    document.body.appendChild(element);
+    await element.updateComplete;
+
+    try {
+      const finished = element.animateTo(["c", "a", "b"].map(item));
+      await vi.advanceTimersByTimeAsync(PREVIEW_ANIMATION_TIMINGS.fadeOut);
+      expect(element.shadowRoot?.querySelector(".movement")).toBeNull();
+      await vi.runAllTimersAsync();
+      await finished;
+      await element.updateComplete;
+      expect(element.shadowRoot?.querySelector(".movement.up")).not.toBeNull();
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, "animate", {
+        configurable: true,
+        value: originalAnimate,
+      });
+      matchMedia.mockRestore();
+      element.remove();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("settings feed Why? button", () => {
+  it("emits open-why with the post's uri, and does not open the post", async () => {
+    const linked = item("at://did:plc:author/app.bsky.feed.post/one");
+    linked.postUrl = "https://bsky.app/profile/did:plc:author/post/one";
+    const other = item("at://did:plc:author/app.bsky.feed.post/two");
+    const element = await render(linked, other);
+    const heard: string[] = [];
+    element.addEventListener("open-why", (event) => {
+      heard.push((event as CustomEvent<{ uri: string }>).detail.uri);
+    });
+
+    const buttons = element.shadowRoot?.querySelectorAll<HTMLButtonElement>(".why-btn");
+    buttons?.[1]?.click();
+    buttons?.[0]?.click();
+
+    expect(heard).toEqual([other.atUri, linked.atUri]);
+    expect(buttons?.[0]?.textContent.replace(/\s+/g, " ").trim()).toBe("Why? ›");
+    expect(buttons?.[0]?.getAttribute("aria-label")).toMatch(/^Why\?/);
+    element.remove();
+  });
+
+  it("sits in one pill with the chip, as the last thing in the action row", async () => {
+    const element = document.createElement("settings-feed-preview");
+    element.baselineItems = ["a", "b"].map(item);
+    element.items = ["b", "a"].map(item);
+    document.body.appendChild(element);
+    await element.updateComplete;
+
+    const row = element.shadowRoot?.querySelector(".engagement");
+    const pill = row?.lastElementChild;
+    expect(pill?.classList).toContain("rank-pill");
+    expect([...(pill?.children ?? [])].map((child) => child.tagName.toLowerCase())).toEqual([
+      "span",
+      "span",
+      "button",
+    ]);
+    expect(pill?.querySelector(".movement")).not.toBeNull();
+    element.remove();
+  });
+
+  it("is not nested inside a link and keeps a 44px tap area", async () => {
+    const post = item("post");
+    post.postUrl = "https://bsky.app/profile/did:plc:author/post/post-1";
+    const element = await render(post);
+
+    expect(element.shadowRoot?.querySelector("a button, a .why-btn")).toBeNull();
+    expect(SettingsFeedPreview.styles.cssText).toMatch(
+      /\.why-btn::after\s*\{[^}]*inset:\s*-0\.875rem -0\.5rem/,
+    );
+    element.remove();
   });
 });
 
@@ -80,46 +258,230 @@ describe("settings feed content badges", () => {
     mediaItem.mediaLabels = ["image", "image", "video", "link"];
     mediaItem.imageUrls = ["one.jpg", "two.jpg"];
     mediaItem.videoUrl = "video.mp4";
-    mediaItem.linkCard = { title: "Link", description: "", imageUrl: "" };
+    mediaItem.linkCard = {
+      url: "https://example.com",
+      title: "Link",
+      description: "",
+      imageUrl: "",
+    };
 
     expect(countedMediaLabels(mediaItem)).toEqual(["2 images", "1 video", "1 link"]);
     expect(countedMediaLabels(item("text"))).toEqual([]);
   });
 
-  it("renders the candidate before movement and content pills below post text", async () => {
+  it("keeps the source pill and shows no media label pills", async () => {
     const mediaItem = item("media-card");
     mediaItem.mediaLabels = ["image"];
     mediaItem.imageUrls = ["one.jpg"];
-    const element = document.createElement("settings-feed-preview");
-    element.items = [mediaItem];
-    document.body.appendChild(element);
+    const element = await render(mediaItem);
+
+    expect(element.shadowRoot?.querySelector(".metadata .candidate-pill")?.textContent).toBe(
+      "Author/Topic",
+    );
+    expect(element.shadowRoot?.querySelector(".content-pill, .content-row")).toBeNull();
+    expect(element.shadowRoot?.textContent).not.toContain("1 image");
+    expect(SettingsFeedPreview.styles.cssText).toContain(
+      "border: 1px solid var(--color-bluesky-pill-border)",
+    );
+    expect(SettingsFeedPreview.styles.cssText).toContain("background: var(--color-bluesky-pill)");
+    expect(SettingsFeedPreview.styles.cssText).not.toContain("--source-border");
+    expect(SettingsFeedPreview.styles.cssText).not.toContain("--source-color");
+    expect(SettingsFeedPreview.styles.cssText).not.toContain("max-height: 8rem");
+    element.remove();
+  });
+});
+
+async function render(
+  ...items: FeedItemView[]
+): Promise<HTMLElementTagNameMap["settings-feed-preview"]> {
+  const element = document.createElement("settings-feed-preview");
+  element.items = items;
+  document.body.appendChild(element);
+  await element.updateComplete;
+  return element;
+}
+
+describe("settings feed post card", () => {
+  it("shows the avatar, name, handle and post age", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-08-02T16:00:00Z"));
+    const post = item("post");
+    post.avatarUrl = "avatar.jpg";
+    post.createdAt = "2026-08-02T12:00:00Z";
+
+    try {
+      const element = await render(post);
+      const root = element.shadowRoot;
+
+      expect(root?.querySelector("img.avatar")?.getAttribute("src")).toBe("avatar.jpg");
+      expect(root?.querySelector(".author")?.textContent).toBe("Author");
+      expect(root?.querySelector(".handle")?.textContent).toBe("@author.test");
+      expect(root?.querySelector(".post-time")?.textContent).toBe("4h");
+      expect(root?.querySelector(".post-time")?.getAttribute("datetime")).toBe(post.createdAt);
+      element.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows an initial when there is no avatar, skipping a handle's at sign", async () => {
+    const post = item("post");
+    post.displayName = "";
+    const element = await render(post);
+
+    expect(element.shadowRoot?.querySelector("img.avatar")).toBeNull();
+    expect(element.shadowRoot?.querySelector(".avatar-placeholder")?.textContent).toBe("A");
+    expect(element.shadowRoot?.querySelector(".author")?.textContent).toBe("@author.test");
+    element.remove();
+  });
+
+  it("shows the full post text", async () => {
+    const post = item("post");
+    post.content = `First line\n\n${"A long sentence that used to be cut off. ".repeat(20)}End.`;
+    const element = await render(post);
+
+    expect(element.shadowRoot?.querySelector(".post-text")?.textContent).toBe(post.content);
+    element.remove();
+  });
+
+  it("shows images without nesting links in the card link, with a fallback", async () => {
+    const post = item("post");
+    post.postUrl = "https://bsky.app/profile/did:plc:author/post/post-1";
+    post.imageUrls = ["one.jpg", "two.jpg"];
+    const element = await render(post);
+    const root = element.shadowRoot;
+
+    expect(root?.querySelectorAll(".card .post-image")).toHaveLength(2);
+    expect(root?.querySelectorAll(".card a")).toHaveLength(1);
+    expect(root?.querySelector(".card-link")?.children).toHaveLength(0);
+
+    root?.querySelector(".post-image")?.dispatchEvent(new Event("error"));
     await element.updateComplete;
 
-    const metadata = element.shadowRoot?.querySelector(".metadata");
-    const candidate = metadata?.querySelector(".candidate-pill");
-    const movement = metadata?.querySelector(".movement");
-    expect(candidate?.textContent).toBe("Author/Topic");
-    expect(candidate?.nextElementSibling).toBe(movement);
-    expect(element.shadowRoot?.querySelector(".content-pill")?.textContent).toBe("1 image");
-    const snippet = element.shadowRoot?.querySelector(".snippet");
-    expect(snippet?.nextElementSibling?.classList.contains("content-row")).toBe(true);
-    expect(SettingsFeedPreview.styles.cssText).toContain("border: 1px solid var(--source-border)");
-    expect(SettingsFeedPreview.styles.cssText).toContain("color: var(--source-color)");
-    expect(SettingsFeedPreview.styles.cssText).toContain("max-height: 8rem");
+    expect(root?.querySelector(".image-unavailable")?.textContent).toContain("Image unavailable");
+    expect(root?.querySelectorAll(".post-image")).toHaveLength(1);
+    element.remove();
+  });
+
+  it("shows a link card with image, title and site instead of a gallery", async () => {
+    const post = item("post");
+    post.imageUrls = ["card.jpg"];
+    post.linkCard = {
+      url: "https://www.example.com/article",
+      title: "Article title",
+      description: "About",
+      imageUrl: "card.jpg",
+    };
+    const element = await render(post);
+    const root = element.shadowRoot;
+
+    expect(root?.querySelector(".media-gallery")).toBeNull();
+    expect(root?.querySelector(".link-image img")?.getAttribute("src")).toBe("card.jpg");
+    expect(root?.querySelector(".link-title")?.textContent).toBe("Article title");
+    expect(root?.querySelector(".link-site")?.textContent).toBe("example.com");
+
+    root?.querySelector(".link-image img")?.dispatchEvent(new Event("error"));
+    await element.updateComplete;
+
+    expect(root?.querySelector(".link-image")?.textContent).toContain("Image unavailable");
+    element.remove();
+  });
+
+  it("leaves the image out of a link card without one and names the site as title", async () => {
+    const post = item("post");
+    post.linkCard = { url: "https://example.com/a", title: "", description: "", imageUrl: "" };
+    const element = await render(post);
+
+    expect(element.shadowRoot?.querySelector(".link-image")).toBeNull();
+    expect(element.shadowRoot?.querySelector(".link-title")?.textContent).toBe("example.com");
+    expect(element.shadowRoot?.querySelector(".link-site")).toBeNull();
+    element.remove();
+  });
+
+  it("shows a video's thumbnail under the Watch on Bluesky label, with no player", async () => {
+    const post = item("post");
+    post.videoUrl = "video.m3u8";
+    post.videoThumbnailUrl = "thumbnail.jpg";
+    const element = await render(post);
+    const root = element.shadowRoot;
+
+    expect(root?.querySelector(".video-thumbnail")?.getAttribute("src")).toBe("thumbnail.jpg");
+    expect(root?.querySelector(".video-label")?.textContent).toBe("Watch on Bluesky");
+    expect(root?.querySelector("video, iframe, .video-box button, .video-box wa-icon")).toBeNull();
+
+    root?.querySelector(".video-thumbnail")?.dispatchEvent(new Event("error"));
+    await element.updateComplete;
+
+    expect(root?.querySelector(".video-thumbnail")).toBeNull();
+    expect(root?.querySelector(".video-label")?.textContent).toBe("Watch on Bluesky");
+    element.remove();
+  });
+
+  it("shows a plain labelled box for a video without a thumbnail", async () => {
+    const post = item("post");
+    post.videoUrl = "video.m3u8";
+    const element = await render(post);
+    const root = element.shadowRoot;
+
+    expect(root?.querySelector(".video-box img")).toBeNull();
+    expect(root?.querySelector(".video-label")?.textContent).toBe("Watch on Bluesky");
+    expect(root?.querySelector("video, iframe, .video-box button, .video-box wa-icon")).toBeNull();
+    element.remove();
+  });
+
+  it("puts the counts and the Why? pill in one row", async () => {
+    const post = item("post");
+    post.replyCount = 1;
+    post.repostCount = 12;
+    post.likeCount = 1234;
+    const element = await render(post);
+    const row = element.shadowRoot?.querySelector(".engagement");
+
+    expect(
+      [...(row?.querySelectorAll(".count") ?? [])].map((count) => [
+        count.getAttribute("aria-label"),
+        count.textContent.trim(),
+      ]),
+    ).toEqual([
+      ["1 reply", "1"],
+      ["12 reposts", "12"],
+      ["1234 likes", "1.2K"],
+    ]);
+    expect(row?.lastElementChild?.classList).toContain("rank-pill");
+    element.remove();
+  });
+
+  it("keeps the fallback text for partial posts and shows no post details", async () => {
+    const post = item("partial");
+    post.isPartial = true;
+    post.imageUrls = ["one.jpg"];
+    const element = await render(post);
+    const root = element.shadowRoot;
+
+    expect(root?.querySelector(".author")?.textContent).toBe("Post details unavailable");
+    expect(root?.querySelector(".post-text")?.textContent).toBe(
+      "Ranked by MySky. Full post details are temporarily unavailable.",
+    );
+    expect(root?.querySelector(".avatar, .avatar-placeholder, .handle")).toBeNull();
+    expect(root?.querySelector(".media-gallery, .count")).toBeNull();
+    expect(root?.querySelector(".engagement .why-btn")).not.toBeNull();
     element.remove();
   });
 });
 
 describe("settings feed movement presentation", () => {
-  it("uses the 1.5x animation timings and reduced-motion crossfade", () => {
+  it("uses the 1.5x animation timings and has no reduced-motion timing", () => {
     expect(PREVIEW_ANIMATION_TIMINGS).toEqual({
       fadeOut: 450,
       fadeOutStagger: 225,
       move: 1550,
       fadeIn: 450,
       fadeInStagger: 225,
-      reducedMotion: 160,
     });
+    expect(SettingsFeedPreview.styles.cssText).not.toContain("80ms");
+    expect(SettingsFeedPreview.styles.cssText).toMatch(
+      /prefers-reduced-motion: reduce\)\s*\{\s*\.card\s*\{\s*transition:\s*none/,
+    );
     expect(SettingsFeedPreview.styles.cssText).toContain("opacity 450ms ease");
     expect(SettingsFeedPreview.styles.cssText).toContain(
       "transition-delay: var(--removal-delay, 0ms)",
@@ -261,6 +623,7 @@ describe("settings feed movement presentation", () => {
       value: vi.fn(() => ({ finished: Promise.resolve() })),
     });
     const element = document.createElement("settings-feed-preview");
+    element.baselineItems = before;
     element.items = before;
     document.body.appendChild(element);
     await element.updateComplete;
@@ -289,26 +652,29 @@ describe("settings feed movement presentation", () => {
     }
   });
 
-  it("settles an incoming feed baseline after the previous feed is cleared", async () => {
+  it("shows no chips for an incoming feed that is its own baseline", async () => {
     const element = document.createElement("settings-feed-preview");
-    element.items = ["feed-a-1", "feed-a-2"].map(item);
+    element.baselineItems = ["feed-a-1", "feed-a-2"].map(item);
+    element.items = element.baselineItems;
     document.body.appendChild(element);
     await element.updateComplete;
 
     element.items = [];
     await element.updateComplete;
-    element.items = ["feed-b-1", "feed-b-2"].map(item);
+    element.baselineItems = ["feed-b-1", "feed-b-2"].map(item);
+    element.items = element.baselineItems;
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelectorAll(".movement.unchanged")).toHaveLength(2);
-    expect(element.shadowRoot?.querySelector(".movement.new")).toBeNull();
+    expect(element.shadowRoot?.querySelectorAll(".card")).toHaveLength(2);
+    expect(element.shadowRoot?.querySelector(".movement")).toBeNull();
     element.remove();
   });
 
-  it("uses outcome colors and settles a restored slate to unchanged markers", async () => {
+  it("uses outcome colors and drops the chips when the opening feed is shown again", async () => {
     const before = ["a", "b", "c"].map(item);
     const after = ["c", "a", "new"].map(item);
     const element = document.createElement("settings-feed-preview");
+    element.baselineItems = before;
     element.items = before;
     document.body.appendChild(element);
     await element.updateComplete;
@@ -320,15 +686,14 @@ describe("settings feed movement presentation", () => {
       "New post",
     );
 
-    element.settleAsOrigin(after);
+    element.settleAsOrigin(before);
     await element.updateComplete;
-    expect(element.shadowRoot?.querySelectorAll(".movement.unchanged")).toHaveLength(3);
-    expect(
-      element.shadowRoot?.querySelector(".movement.up, .movement.down, .movement.new"),
-    ).toBeNull();
-    expect(SettingsFeedPreview.styles.cssText).toContain("var(--bluesky-brand, #1083fe)");
-    expect(SettingsFeedPreview.styles.cssText).toContain("var(--bluesky-danger, #f4212e)");
-    expect(SettingsFeedPreview.styles.cssText).toContain("var(--bluesky-repost, #00ba7c)");
+    expect(element.shadowRoot?.querySelectorAll(".card")).toHaveLength(3);
+    expect(element.shadowRoot?.querySelector(".movement")).toBeNull();
+    expect(SettingsFeedPreview.styles.cssText).toContain("var(--color-text-link)");
+    expect(SettingsFeedPreview.styles.cssText).toContain("var(--color-text-danger)");
+    expect(SettingsFeedPreview.styles.cssText).toContain("var(--color-text-success)");
+    expect(SettingsFeedPreview.styles.cssText).not.toMatch(/var\(--bluesky-[a-z-]+,/);
     element.remove();
   });
 
@@ -340,11 +705,24 @@ describe("settings feed movement presentation", () => {
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const card = element.shadowRoot?.querySelector<HTMLAnchorElement>("a.card");
-    expect(card?.href).toBe("https://bsky.app/profile/did:plc:author/post/post-1");
-    expect(card?.target).toBe("_blank");
-    expect(card?.rel).toBe("noopener noreferrer");
+    const card = element.shadowRoot?.querySelector<HTMLElement>(".card.linked");
+    const link = card?.querySelector<HTMLAnchorElement>("a.card-link");
+    expect(link?.parentElement).toBe(card);
+    expect(link?.href).toBe("https://bsky.app/profile/did:plc:author/post/post-1");
+    expect(link?.target).toBe("_blank");
+    expect(link?.rel).toBe("noopener noreferrer");
+    expect(link?.getAttribute("aria-label")).toBe("Open post by Author in Bluesky");
     expect(card?.textContent).toContain("Post");
+    // The link is stretched over the whole card; the Why? pill stays above it.
+    expect(SettingsFeedPreview.styles.cssText).toMatch(
+      /\.card-link\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0/,
+    );
+    expect(SettingsFeedPreview.styles.cssText).toMatch(/\.rank-pill\s*\{[^}]*z-index:\s*1/);
+    // The red "↓ n" chip is 4.60:1 on this pill and 4.17:1 on the old chip background.
+    // Other rules use these tokens too, so the check is tied to the .rank-pill rule.
+    const pillRule = /\.rank-pill\s*\{([^}]*)\}/.exec(SettingsFeedPreview.styles.cssText)?.[1] ?? "";
+    expect(pillRule).toMatch(/background:\s*var\(--color-bluesky-pill\);/);
+    expect(pillRule).toMatch(/border:\s*1px solid var\(--color-bluesky-pill-border\);/);
     element.remove();
   });
 
@@ -425,47 +803,73 @@ describe("settings feed movement presentation", () => {
     }
   });
 
-  it("keeps a newer feed baseline when it arrives during an animation", async () => {
-    const matchMedia = vi.spyOn(window, "matchMedia").mockReturnValue({
-      matches: true,
-      media: "(prefers-reduced-motion: reduce)",
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    });
-    let rejectAnimation: ((reason: Error) => void) | undefined;
-    const animation = {
-      finished: new Promise<void>((_resolve, reject) => {
-        rejectAnimation = reject;
-      }),
-      cancel: vi.fn(() => {
-        rejectAnimation?.(new Error("cancelled"));
-      }),
-    } as unknown as Animation;
-    const element = document.createElement("settings-feed-preview");
-    Object.defineProperty(element, "animate", {
+  it("makes no animate() call and swaps the order in one render with reduced motion", async () => {
+    const matchMedia = mockReducedMotion(true);
+    const animate = vi.fn(() => ({ finished: Promise.resolve() }));
+    const originalAnimate = HTMLElement.prototype.animate;
+    Object.defineProperty(HTMLElement.prototype, "animate", {
       configurable: true,
-      value: vi.fn(() => animation),
+      value: animate,
     });
-    element.items = [item("feed-a-baseline")];
+    const elementAnimate = vi.fn(() => ({ finished: Promise.resolve() }));
+    const before = ["a", "b", "c", "d"].map(item);
+    const element = document.createElement("settings-feed-preview");
+    Object.defineProperty(element, "animate", { configurable: true, value: elementAnimate });
+    element.baselineItems = before;
+    element.items = before;
+    document.body.appendChild(element);
+    await element.updateComplete;
+    const classes = new Set<string>();
+    const observer = new MutationObserver(() => {
+      classes.add(element.shadowRoot?.querySelector(".feed")?.className ?? "");
+    });
+    const feed = element.shadowRoot?.querySelector(".feed");
+    if (feed) observer.observe(feed, { attributes: true, attributeFilter: ["class"] });
+
+    try {
+      // "d" leaves and "new" arrives, so full motion would fade, slide and reveal.
+      await element.animateTo(["c", "a", "b", "new"].map(item));
+      await element.updateComplete;
+
+      expect(animate).not.toHaveBeenCalled();
+      expect(elementAnimate).not.toHaveBeenCalled();
+      expect([...classes].filter((name) => /fade|move/.test(name))).toEqual([]);
+      expect(element.shadowRoot?.querySelector(".feed")?.className.trim()).toBe("feed idle");
+      expect(
+        [...(element.shadowRoot?.querySelectorAll<HTMLElement>(".card") ?? [])].map(
+          (card) => card.dataset.uri,
+        ),
+      ).toEqual(["c", "a", "b", "new"]);
+      expect(element.shadowRoot?.querySelector(".card.removed, .card.new")).toBeNull();
+    } finally {
+      observer.disconnect();
+      Object.defineProperty(HTMLElement.prototype, "animate", {
+        configurable: true,
+        value: originalAnimate,
+      });
+      matchMedia.mockRestore();
+      element.remove();
+    }
+  });
+
+  it("keeps a newer feed baseline when it arrives after a reduced-motion preview", async () => {
+    const matchMedia = mockReducedMotion(true);
+    const element = document.createElement("settings-feed-preview");
+    element.baselineItems = [item("feed-a-baseline")];
+    element.items = element.baselineItems;
     document.body.appendChild(element);
     await element.updateComplete;
 
     try {
-      const pending = element.animateTo([item("feed-a-preview")]);
+      await element.animateTo([item("feed-a-preview")]);
+      element.baselineItems = [item("feed-b-baseline")];
+      element.items = element.baselineItems;
       await element.updateComplete;
-      element.items = [item("feed-b-baseline")];
-      await element.updateComplete;
-      await pending;
 
-      expect(animation.cancel).toHaveBeenCalledOnce();
       expect(element.shadowRoot?.querySelector<HTMLElement>(".card")?.dataset.uri).toBe(
         "feed-b-baseline",
       );
-      expect(element.shadowRoot?.querySelector(".movement.new")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".movement")).toBeNull();
     } finally {
       matchMedia.mockRestore();
       element.remove();

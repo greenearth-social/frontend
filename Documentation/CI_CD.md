@@ -39,7 +39,7 @@ Git push to main
 | `public/config.json` | Default (dev) runtime config. Swapped per environment during deploy |
 | `functions/.env` | Function env vars. Generated during deploy from GitHub Variables |
 | `firebase.json` / `firebase.stage.json` | Hosting rewrites, named Firestore databases, emulator ports, function source directory |
-| `firestore.rules` | Path-based read-only security rules |
+| `firestore.rules` | Security rules: path-based `users` reads and a create-only `feedback` collection (read, update and delete refused) |
 | `firestore.indexes.json` | Canonical composite indexes for both named databases |
 | `scripts/deploy-firestore.sh` | Deploys rules, indexes, and TTL policies for one environment |
 
@@ -405,3 +405,26 @@ firebase hosting:channel:deploy stage
 | Functions deploy fails on `OAUTH_SESSION_ENCRYPTION_KEY[_STAGE]` | Secret missing or the functions runtime service account cannot access it | Run the api `scripts/gcp_setup.sh`; grant `roles/secretmanager.secretAccessor` on the secret to the functions runtime service account |
 | Stage deploys but prod doesn't | `production` environment not approved | Go to Actions → pending deploy → Review deployments → Approve |
 | Deploy cannot download `dist` or `functions-build` | The approval-gated deployment outlived artifact retention | Artifacts are retained for 7 days; rerun the full CI workflow to recreate artifacts for an already-expired run |
+
+### OAuth cleanup and deletion checks
+
+Deploy the stage or production callback, private revoke function and corresponding
+`oauthRetryStage` or `oauthRetry` together. Deploy Firestore rules first. Both
+the callback and retry worker need the same environment’s persistent session
+key, issuer client key and database. Keep previous keys available on rollback.
+The scheduled function claims up to 12 superseded grants every five minutes,
+four at a time. Never delete `oauth_pending` using a TTL. Inspect repeated
+“Persistent OAuth cleanup failure” errors and overdue records before rollout.
+
+Use an isolated emulator with both `OAUTH_TEST_EMULATOR` and
+`FIRESTORE_EMULATOR_HOST` pointing at its loopback host and port. Run
+`npm run test:unit` for the concurrency test and Firestore rules. Use a
+disposable stage identity to verify actual provider disconnect, client
+assertion, nonce retry, new login continuity, service account permissions
+and the API's token audience. Check that unauthenticated invocation fails.
+
+The API deletion marker in `account_deletions` is server-only. Signed-in
+web clients check a rules-only path before identifying, capturing or submitting
+surveys. Verify the currently deployed frontend has those checks. Older
+open tabs may still send directly to PostHog. Drain prior clients or enforce
+an ingestion filter and verify before processing live requests.

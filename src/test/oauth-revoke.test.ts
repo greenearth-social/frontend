@@ -2,14 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RevokeInput, RevokeResult } from "../../functions/src/auth/oauth-revocation";
 
-type Doc = Record<string, unknown>;
-interface MockRef {
-  id: string;
-}
-
 const mocks = vi.hoisted(() => ({
   store: new Map<string, Record<string, unknown>>(),
   failSet: false,
+  databases: [] as string[],
+  collections: [] as string[],
   transactions: 0,
   initializeApp: vi.fn(),
   revoke: vi.fn<(input: RevokeInput) => Promise<RevokeResult>>(),
@@ -21,42 +18,72 @@ vi.mock("../../functions/node_modules/firebase-admin/lib/esm/app/index.js", () =
 }));
 
 vi.mock("../../functions/node_modules/firebase-admin/lib/esm/firestore/index.js", () => {
-  const snapshot = (id: string) => ({
-    exists: mocks.store.has(id),
-    data: () => mocks.store.get(id),
-  });
-  const write = (id: string, value: Doc) => {
-    if (mocks.failSet) return Promise.reject(new Error("firestore down"));
-    mocks.store.set(id, value);
-    return Promise.resolve();
-  };
-  return {
-    getFirestore: () => ({
-      collection: () => ({
-        doc: (id: string): MockRef & Record<string, unknown> => ({
-          id,
-          get: () => Promise.resolve(snapshot(id)),
-          set: (value: Doc) => write(id, value),
-        }),
-      }),
-      runTransaction: async <T>(
-        fn: (tx: {
-          get: (ref: MockRef) => Promise<ReturnType<typeof snapshot>>;
-          set: (ref: MockRef, value: Doc) => void;
-        }) => Promise<T>,
-      ): Promise<T> => {
-        mocks.transactions += 1;
-        const writes: [string, Doc][] = [];
-        const result = await fn({
-          get: (ref) => Promise.resolve(snapshot(ref.id)),
-          set: (ref, value) => {
-            writes.push([ref.id, value]);
-          },
-        });
-        for (const [id, value] of writes) await write(id, value);
-        return result;
+  type Data = Record<string, unknown>;
+  const ref = (name: string, id: string) => {
+    const key = name === "oauth_grants" ? id : name + "/" + id;
+    return {
+      id,
+      key,
+      get: () =>
+        Promise.resolve({ exists: mocks.store.has(key), data: () => mocks.store.get(key) }),
+      set: (data: Data) => {
+        if (mocks.failSet) throw new Error("offline");
+        mocks.store.set(key, data);
       },
-    }),
+    };
+  };
+  type Ref = ReturnType<typeof ref>;
+  return {
+    getFirestore: (database: string) => {
+      mocks.databases.push(database);
+      return {
+        collection: (name: string) => {
+          mocks.collections.push(name);
+          return {
+            doc: (id: string) => ref(name, id),
+            where: (field: string, op: string, value: number | string) => {
+              const result = {
+                get: () => {
+                  const docs = Array.from(mocks.store.entries())
+                    .filter(
+                      ([key, data]) =>
+                        key.startsWith(name + "/") &&
+                        (op === "=="
+                          ? data[field] === value
+                          : Number(data[field]) <= Number(value)),
+                    )
+                    .map(([key]) => ({ id: key.slice(name.length + 1) }));
+                  return Promise.resolve({ docs, empty: !docs.length, size: docs.length });
+                },
+              };
+              return { limit: () => result, orderBy: () => ({ limit: () => result }) };
+            },
+          };
+        },
+        runTransaction: async <T>(
+          fn: (tx: {
+            get: (r: Ref) => ReturnType<Ref["get"]>;
+            set: (r: Ref, data: Data) => void;
+            delete: (r: Ref) => void;
+          }) => Promise<T>,
+        ) => {
+          mocks.transactions++;
+          const writes: (() => void)[] = [];
+          const result = await fn({
+            get: (r) => r.get(),
+            set: (r, data) => writes.push(() => { r.set(data); }),
+            delete: (r) =>
+              writes.push(() => {
+                mocks.store.delete(r.key);
+              }),
+          });
+          writes.forEach((write) => {
+            write();
+          });
+          return result;
+        },
+      };
+    },
   };
 });
 
@@ -95,6 +122,7 @@ function loggedText(): string {
 
 async function seed(refreshToken = "r1-secret"): Promise<void> {
   expect(await login(refreshToken)).toBe(true);
+  mocks.transactions = 0;
   mocks.revoke.mockReset();
 }
 
@@ -340,4 +368,19 @@ describe("oauthRevokeHandler", () => {
     expect(status).toHaveBeenCalledWith(200);
     expect(json).toHaveBeenCalledWith({ outcome: "failed" });
   });
+});
+
+it("refuses partial revocation and drains pending grants on retry", async () => {
+  await seed();
+  mocks.revoke.mockResolvedValue("failed");
+  await login("r2-secret");
+  mocks.revoke.mockImplementation(({ refreshToken }) =>
+    Promise.resolve(refreshToken === "r2-secret" ? "revoked" : "failed"),
+  );
+  expect(await revokeGrant(DID)).toBe("failed");
+  expect((await loadGrant(DID))?.status).toBe("revoked");
+  mocks.revoke.mockResolvedValue("revoked");
+  expect(await revokeGrant(DID)).toBe("revoked");
+  expect(await revokeGrant(DID)).toBe("already_revoked");
+  expect(mocks.store.size).toBe(1);
 });

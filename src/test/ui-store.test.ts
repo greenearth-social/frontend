@@ -8,16 +8,28 @@ describe("UIStore remembered feed", () => {
     window.localStorage.clear();
   });
 
-  it("defaults a new account to GreenEarth and remembers later selections", () => {
-    const firstSession = new UIStore();
-    firstSession.activateAccount("account-a");
-    expect(firstSession.selectedAlgorithm).toBe("your-feed");
-
-    firstSession.setSelectedAlgorithm("random");
-    const nextSession = new UIStore();
-    nextSession.activateAccount("account-a");
-    expect(nextSession.selectedAlgorithm).toBe("random");
+  it("defaults a new account to GreenEarth", () => {
+    const store = new UIStore();
+    store.activateAccount("account-a");
+    expect(store.selectedAlgorithm).toBe("your-feed");
   });
+
+  it.each(["best-of-friends", "random"] as const)(
+    "opens your feed when the remembered feed is %s",
+    (feed) => {
+      const firstSession = new UIStore();
+      firstSession.activateAccount("account-a");
+      firstSession.setSelectedAlgorithm(feed);
+
+      const nextSession = new UIStore();
+      nextSession.activateAccount("account-a");
+
+      expect(nextSession.selectedAlgorithm).toBe("your-feed");
+      expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}")).toEqual({
+        "account-a": "your-feed",
+      });
+    },
+  );
 
   it("keeps remembered selections isolated by account", () => {
     const store = new UIStore();
@@ -27,9 +39,9 @@ describe("UIStore remembered feed", () => {
     store.setSelectedAlgorithm("random");
     store.activateAccount("account-a");
 
-    expect(store.selectedAlgorithm).toBe("best-of-friends");
+    expect(store.selectedAlgorithm).toBe("your-feed");
     expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}")).toEqual({
-      "account-a": "best-of-friends",
+      "account-a": "your-feed",
       "account-b": "random",
     });
   });
@@ -55,8 +67,11 @@ describe("UIStore remembered feed", () => {
     store.setSelectedAlgorithm("random");
     store.deactivateAccount();
     expect(store.selectedAlgorithm).toBeNull();
+    expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}")).toEqual({
+      "account-a": "random",
+    });
 
     store.activateAccount("account-a");
-    expect(store.selectedAlgorithm).toBe("random");
+    expect(store.selectedAlgorithm).toBe("your-feed");
   });
 });

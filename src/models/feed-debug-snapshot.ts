@@ -7,7 +7,6 @@ export interface FeedSummary {
   generatedAt: string;
   feedName: string;
   apiReleaseSha: string | null;
-  appliedSocialRadius: number | null;
   generatorDiagnostics: GeneratorDiagnostic[];
 }
 
@@ -35,6 +34,7 @@ export interface ApiAuthorView {
 export interface ApiMediaView {
   imageUrls: string[];
   videoUrl: string | null;
+  videoThumbnailUrl: string | null;
   linkCardUrl: string | null;
   linkCardTitle: string | null;
   linkCardDescription: string | null;
@@ -86,6 +86,8 @@ export interface FilteringCounts {
   storedItemCount: number;
   displayedItemCount: number;
   publiclyFilteredCount: number;
+  blockedItemCount?: number;
+  blockCheckUnavailableCount?: number;
   unavailableCount: number;
   partialItemCount?: number;
 }
@@ -102,7 +104,9 @@ export interface FeedItemView {
   mediaLabels: string[];
   imageUrls: string[];
   videoUrl: string | null;
+  videoThumbnailUrl: string | null;
   linkCard: {
+    url: string;
     title: string;
     description: string;
     imageUrl: string;
@@ -126,8 +130,25 @@ export function weightedRankScore(modelScores: ModelScoreView[]): number | null 
   return modelScores.reduce((sum, s) => sum + s.score * s.weight, 0) / totalWeight;
 }
 
-export function scoreAxisPositionPct(score: number): number {
-  return Math.min(100, Math.max(0, ((score + 1) / 2) * 100));
+/** The rank score recorded for an item, falling back for older snapshots. */
+export function recordedRankScore(
+  item: Pick<FeedItemView, "rankScore" | "politicsAdjustment" | "modelScores">,
+): number | null {
+  return (
+    item.rankScore ?? item.politicsAdjustment?.scoreAfter ?? weightedRankScore(item.modelScores)
+  );
+}
+
+/** The highest recorded rank score among `items`, or null when none has one. */
+export function topRecordedRankScore(
+  items: readonly Pick<FeedItemView, "rankScore" | "politicsAdjustment" | "modelScores">[],
+): number | null {
+  let top: number | null = null;
+  for (const item of items) {
+    const score = recordedRankScore(item);
+    if (score !== null && (top === null || score > top)) top = score;
+  }
+  return top;
 }
 
 export function transformFeedItems(apiItems: ApiFeedItem[] | null | undefined): FeedItemView[] {
@@ -143,11 +164,14 @@ export function transformFeedItems(apiItems: ApiFeedItem[] | null | undefined): 
     mediaLabels: item.media?.labels ?? [],
     imageUrls: item.media?.imageUrls ?? [],
     videoUrl: item.media?.videoUrl ?? null,
+    videoThumbnailUrl: item.media?.videoThumbnailUrl ?? null,
     linkCard: item.media?.linkCardUrl
       ? {
+          url: item.media.linkCardUrl,
           title: item.media.linkCardTitle ?? "",
           description: item.media.linkCardDescription ?? "",
-          imageUrl: "",
+          // The api sends a link card's thumbnail as the post's only image.
+          imageUrl: item.media.imageUrls[0] ?? "",
         }
       : null,
     generators: item.generators,
