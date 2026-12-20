@@ -6,31 +6,76 @@ const mocks = vi.hoisted(() => ({
   store: new Map<string, Record<string, unknown>>(),
   databases: [] as string[],
   collections: [] as string[],
+  transactions: 0,
   failSet: false,
   revoke: vi.fn<(input: RevokeInput) => Promise<RevokeResult>>(),
 }));
 
-vi.mock("../../functions/node_modules/firebase-admin/lib/esm/firestore/index.js", () => ({
-  getFirestore: (databaseId: string) => {
-    mocks.databases.push(databaseId);
+vi.mock("../../functions/node_modules/firebase-admin/lib/esm/firestore/index.js", () => {
+  type Data = Record<string, unknown>;
+  const ref = (name: string, id: string) => {
+    const key = name === "oauth_grants" ? id : name + "/" + id;
     return {
-      collection: (name: string) => {
-        mocks.collections.push(name);
-        return {
-          doc: (id: string) => ({
-            get: () =>
-              Promise.resolve({ exists: mocks.store.has(id), data: () => mocks.store.get(id) }),
-            set: (value: Record<string, unknown>) => {
-              if (mocks.failSet) return Promise.reject(new Error("firestore down"));
-              mocks.store.set(id, value);
-              return Promise.resolve();
-            },
-          }),
-        };
+      id,
+      key,
+      get: () =>
+        Promise.resolve({ exists: mocks.store.has(key), data: () => mocks.store.get(key) }),
+      set: (data: Data) => {
+        if (mocks.failSet) throw new Error("offline");
+        mocks.store.set(key, data);
       },
     };
-  },
-}));
+  };
+  type Ref = ReturnType<typeof ref>;
+  return {
+    getFirestore: (database: string) => {
+      mocks.databases.push(database);
+      return {
+        collection: (name: string) => {
+          mocks.collections.push(name);
+          return {
+            doc: (id: string) => ref(name, id),
+            where: (field: string, op: string, value: number | string) => {
+              const docs = Array.from(mocks.store.entries())
+                .filter(
+                  ([key, data]) =>
+                    key.startsWith(name + "/") &&
+                    (op === "==" ? data[field] === value : Number(data[field]) <= Number(value)),
+                )
+                .map(([key]) => ({ id: key.slice(name.length + 1) }));
+              const result = {
+                get: () => Promise.resolve({ docs, empty: !docs.length, size: docs.length }),
+              };
+              return { limit: () => result, orderBy: () => ({ limit: () => result }) };
+            },
+          };
+        },
+        runTransaction: async <T>(
+          fn: (tx: {
+            get: (r: Ref) => ReturnType<Ref["get"]>;
+            set: (r: Ref, data: Data) => void;
+            delete: (r: Ref) => void;
+          }) => Promise<T>,
+        ) => {
+          mocks.transactions++;
+          const writes: (() => void)[] = [];
+          const result = await fn({
+            get: (r) => r.get(),
+            set: (r, data) => writes.push(() => r.set(data)),
+            delete: (r) =>
+              writes.push(() => {
+                mocks.store.delete(r.key);
+              }),
+          });
+          writes.forEach((write) => {
+            write();
+          });
+          return result;
+        },
+      };
+    },
+  };
+});
 
 vi.mock("../../functions/src/auth/oauth-revocation", () => ({
   revokeRefreshToken: mocks.revoke,
@@ -42,6 +87,7 @@ import {
   encryptGrantSecrets,
   grantDatabaseId,
   loadGrant,
+  retryDue,
   persistLoginGrant,
   saveTombstone,
 } from "../../functions/src/auth/oauth-grants";
@@ -208,7 +254,7 @@ describe("persistLoginGrant", () => {
     expect(mocks.revoke).not.toHaveBeenCalled();
   });
 
-  it("revokes the previous grant on re-login before overwriting", async () => {
+  it("revokes the previous grant on re-login after safe replacement", async () => {
     await persistLoginGrant(input);
     await persistLoginGrant({ ...input, refreshToken: "r2-secret" });
 
@@ -303,4 +349,34 @@ describe("persistLoginGrant", () => {
     mocks.revoke.mockRejectedValue(new Error("unexpected"));
     expect(await persistLoginGrant(input)).toBe(false);
   });
+});
+
+it("recovers failed superseded grants without touching the current one", async () => {
+  await persistLoginGrant(input);
+  mocks.revoke.mockResolvedValueOnce("failed");
+  await persistLoginGrant({ ...input, refreshToken: "new" });
+  const entry = Array.from(mocks.store.entries()).find(([k]) => k.startsWith("oauth_pending/"));
+  expect(entry?.[1]["attempts"]).toBe(1);
+  expect(JSON.stringify(entry)).not.toContain("r1-secret");
+  await retryDue();
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+  if (!entry) throw new Error("missing pending grant");
+  entry[1]["due"] = 0;
+  entry[1]["leaseUntil"] = Date.now() + 10000;
+  await retryDue();
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
+  entry[1]["leaseUntil"] = 0;
+  await retryDue();
+  expect(revokeCall(1).refreshToken).toBe("r1-secret");
+  expect(mocks.store.size).toBe(1);
+  expect(
+    (await decryptGrantSecrets((await loadGrant(DID))?.ciphertext ?? "", DID)).refresh_token,
+  ).toBe("new");
+});
+
+it("refuses new grants during deletion", async () => {
+  mocks.store.set("account_deletions/" + DID, { paused: true });
+  expect(await persistLoginGrant(input)).toBe(false);
+  expect(mocks.store.has(DID)).toBe(false);
+  expect(mocks.revoke).toHaveBeenCalledTimes(1);
 });

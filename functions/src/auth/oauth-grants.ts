@@ -92,28 +92,75 @@ export async function loadGrant(did: string): Promise<GrantDoc | null> {
   return snap.exists ? (snap.data() as GrantDoc) : null;
 }
 
-export async function saveActiveGrant(input: {
-  did: string;
-  issuer: string;
-  scope: string;
-  secrets: GrantSecrets;
-}): Promise<void> {
-  const ref = grantRef(input.did);
-  const ciphertext = await encryptGrantSecrets(input.secrets, input.did);
-  const now = new Date();
-  await ref.set({
-    did: input.did,
-    status: "active",
-    issuer: input.issuer,
-    scope: input.scope,
-    ciphertext,
-    created_at: now,
-    updated_at: now,
+export async function saveTombstone(did: string): Promise<void> {
+  await grantRef(did).set({ did, status: "revoked", revoked_at: new Date() });
+}
+
+export const PENDING = "oauth_pending";
+export const DELETIONS = "account_deletions";
+const database = () => getFirestore(grantDatabaseId());
+
+export async function deletionPending(did: string): Promise<boolean> {
+  return (await database().collection(DELETIONS).doc(did).get()).data()?.["paused"] === true;
+}
+
+type Pending = GrantDoc & { attempts: number; due: number; leaseUntil?: number; lease?: string };
+
+// A lease belongs to a single immutable copy, never to the current grant.
+export async function retryOne(id: string, force = false): Promise<boolean> {
+  const db = database();
+  const ref = db.collection(PENDING).doc(id);
+  const lease = crypto.randomUUID();
+  const old = await db.runTransaction(async (tx) => {
+    const doc = (await tx.get(ref)).data() as Pending | undefined;
+    const now = Date.now();
+    if (!doc || (doc.leaseUntil ?? 0) > now || (!force && doc.due > now)) return null;
+    tx.set(ref, { ...doc, lease, leaseUntil: now + 90000, due: now + 90000 });
+    return doc;
+  });
+  if (!old) return false;
+  let success = false;
+  try {
+    if (!old.ciphertext || !old.issuer) throw new Error("Incomplete grant");
+    const secrets = await decryptGrantSecrets(old.ciphertext, old.did);
+    const outcome = await revokeRefreshToken({
+      issuer: old.issuer,
+      refreshToken: secrets.refresh_token,
+      dpopPrivateJwk: secrets.dpop_private_jwk,
+    });
+    success = outcome === "revoked" || outcome === "already_revoked";
+    console.log("Previous OAuth grant revocation", { outcome });
+  } catch {
+    console.error("Previous OAuth grant could not be revoked");
+  }
+  const attempts = old.attempts + 1;
+  if (!success && attempts >= 5) console.error("Persistent OAuth cleanup failure", { attempts });
+  return db.runTransaction(async (tx) => {
+    const current = (await tx.get(ref)).data();
+    if (current?.["lease"] !== lease) return false;
+    if (success) tx.delete(ref);
+    else
+      tx.set(ref, {
+        ...old,
+        attempts,
+        lease: "",
+        leaseUntil: 0,
+        due: Date.now() + Math.min(3600000, 60000 * 2 ** Math.min(6, attempts - 1)),
+      });
+    return success;
   });
 }
 
-export async function saveTombstone(did: string): Promise<void> {
-  await grantRef(did).set({ did, status: "revoked", revoked_at: new Date() });
+export async function retryDue(): Promise<void> {
+  const due = await database()
+    .collection(PENDING)
+    .where("due", "<=", Date.now())
+    .orderBy("due")
+    .limit(12)
+    .get();
+  for (let i = 0; i < due.docs.length; i += 4) {
+    await Promise.all(due.docs.slice(i, i + 4).map((doc) => retryOne(doc.id)));
+  }
 }
 
 export async function persistLoginGrant(input: {
@@ -123,39 +170,43 @@ export async function persistLoginGrant(input: {
   refreshToken: string;
   dpopPrivateJwk: JsonWebKey;
 }): Promise<boolean> {
+  const { did, issuer, scope, refreshToken, dpopPrivateJwk } = input;
+  const id = crypto.randomUUID();
+  let queued: boolean;
   try {
-    const existing = await loadGrant(input.did);
-    if (existing?.status === "active" && existing.ciphertext && existing.issuer) {
-      try {
-        const old = await decryptGrantSecrets(existing.ciphertext, input.did);
-        const outcome = await revokeRefreshToken({
-          issuer: existing.issuer,
-          refreshToken: old.refresh_token,
-          dpopPrivateJwk: old.dpop_private_jwk,
-        });
-        console.log("Previous OAuth grant revocation", { outcome });
-      } catch (err: unknown) {
-        console.error("Previous OAuth grant could not be revoked", {
-          error: err instanceof Error ? err.name : "unknown",
-        });
+    const active = grantRef(did);
+    const db = database();
+    const pending = db.collection(PENDING).doc(id);
+    const marker = db.collection(DELETIONS).doc(did);
+    const ciphertext = await encryptGrantSecrets(
+      { refresh_token: refreshToken, dpop_private_jwk: dpopPrivateJwk },
+      did,
+    );
+    queued = await db.runTransaction(async (tx) => {
+      if ((await tx.get(marker)).data()?.["paused"])
+        throw new Error("Account deletion in progress");
+      const old = (await tx.get(active)).data() as GrantDoc | undefined;
+      const now = new Date();
+      if (old?.status === "active") {
+        tx.set(pending, { ...old, did, attempts: 0, due: now.getTime() });
       }
-    }
-    await saveActiveGrant({
-      did: input.did,
-      issuer: input.issuer,
-      scope: input.scope,
-      secrets: { refresh_token: input.refreshToken, dpop_private_jwk: input.dpopPrivateJwk },
+      tx.set(active, {
+        did,
+        issuer,
+        scope,
+        ciphertext,
+        status: "active",
+        created_at: now,
+        updated_at: now,
+      });
+      return old?.status === "active";
     });
-    return true;
-  } catch (err: unknown) {
-    console.error("OAuth grant persistence failed", {
-      error: err instanceof Error ? err.name : "unknown",
-    });
-    await revokeRefreshToken({
-      issuer: input.issuer,
-      refreshToken: input.refreshToken,
-      dpopPrivateJwk: input.dpopPrivateJwk,
-    }).catch(() => undefined);
+  } catch {
+    console.error("OAuth grant persistence failed");
+    await revokeRefreshToken({ issuer, refreshToken, dpopPrivateJwk }).catch(() => undefined);
     return false;
   }
+  // A failed cleanup must never revoke the new grant after its transaction committed.
+  if (queued) await retryOne(id).catch(() => console.error("OAuth cleanup deferred"));
+  return true;
 }

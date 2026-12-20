@@ -46,6 +46,7 @@ vi.mock("../../functions/src/auth/safe-http", async (importOriginal) => {
 });
 
 vi.mock("../../functions/src/auth/oauth-grants", () => ({
+  deletionPending: () => Promise.resolve(false),
   persistLoginGrant: edge.persist,
 }));
 
