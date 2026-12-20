@@ -102,6 +102,11 @@ export async function oauthCallbackHandler(req: Request, res: Response): Promise
       return;
     }
 
+    if (session.expectedDid && await deletionPending(session.expectedDid)) {
+      redirectOAuthFailure(res, "callback_failed", "Account deletion in progress");
+      return;
+    }
+
     // 3. Discover auth server token endpoint
     let authServerMeta: Record<string, string>;
     try {
