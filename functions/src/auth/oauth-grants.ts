@@ -175,6 +175,12 @@ export async function retryOne(id: string, force = false): Promise<boolean> {
 }
 
 export async function retryDue(): Promise<void> {
+  const overdue = await database()
+    .collection(PENDING)
+    .where("queuedAt", "<=", Date.now() - 3600000)
+    .limit(1)
+    .get();
+  if (!overdue.empty) console.error("OAuth cleanup pending for over one hour");
   const due = await database()
     .collection(PENDING)
     .where("due", "<=", Date.now())
@@ -216,6 +222,7 @@ export async function persistLoginGrant(input: {
           ciphertext,
           status: "active",
           attempts: 0,
+          queuedAt: Date.now(),
           due: Date.now(),
         });
         tx.set(marker, { ...state, last_pending: id });
@@ -224,7 +231,7 @@ export async function persistLoginGrant(input: {
       const old = (await tx.get(active)).data() as GrantDoc | undefined;
       const now = new Date();
       if (old?.status === "active") {
-        tx.set(pending, { ...old, did, attempts: 0, due: now.getTime() });
+        tx.set(pending, { ...old, did, attempts: 0, queuedAt: now.getTime(), due: now.getTime() });
       }
       tx.set(active, {
         did,

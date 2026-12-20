@@ -418,3 +418,15 @@ it("queues cleanup if a deletion races the token exchange and the provider is do
   const key = "oauth_pending/" + String(marker?.["last_pending"]);
   expect(mocks.store.get(key)?.["attempts"]).toBe(1);
 });
+
+it("reports an aged backlog without leaking grant data or bypassing backoff", async () => {
+  mocks.store.set("oauth_pending/old", { queuedAt: 1, due: Date.now() + 60000, did: DID });
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    await retryDue();
+    expect(error).toHaveBeenCalledWith("OAuth cleanup pending for over one hour");
+    expect(mocks.revoke).not.toHaveBeenCalled();
+  } finally {
+    error.mockRestore();
+  }
+});
