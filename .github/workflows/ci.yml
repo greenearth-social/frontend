@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # Test the revocation PR against its grant-storage parent.
+    branches: [main, 'issue.519.oauth-grants']
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -95,7 +96,7 @@ jobs:
   # -----------------------------------------------------------------------
   deploy-stage:
     needs: ci
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
     runs-on: ubuntu-latest
     environment: stage
     permissions:
