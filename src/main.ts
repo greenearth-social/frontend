@@ -1,3 +1,4 @@
+import { canCollect } from "./services/firebase/collection-access";
 import "./styles/index.css";
 
 import { setBasePath } from "@awesome.me/webawesome";
@@ -24,8 +25,8 @@ async function init() {
   if (runtimeConfig.blueskyUrls) {
     Object.assign(blueskyRuntimeConfig.blueskyUrls, runtimeConfig.blueskyUrls);
   }
-  const analyticsService = await createAnalyticsService(runtimeConfig);
-  const feedbackService = createFeedbackService(runtimeConfig);
+  const analyticsService = await createAnalyticsService(runtimeConfig, useMock ? undefined : canCollect);
+  const feedbackService = createFeedbackService(runtimeConfig, useMock ? undefined : canCollect);
   let services: ServiceProvider;
 
   if (useMock) {

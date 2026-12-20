@@ -51,7 +51,7 @@ Git push to main
 |-------|----------|---------------------------|
 | `BLUESKY_OAUTH_CLIENT_PRIVATE_KEY` | Google Cloud Secret Manager | Set ONCE via CLI. Bound to functions via `{ secrets: [...] }` in code |
 | `OAUTH_STATE_ENCRYPTION_KEY` | Google Cloud Secret Manager | 64-character hexadecimal AES-256 key. Bound to OAuth functions in code |
-| `OAUTH_SESSION_ENCRYPTION_KEY` / `OAUTH_SESSION_ENCRYPTION_KEY_STAGE` | Google Cloud Secret Manager | 64-character hexadecimal AES-256 key that encrypts stored OAuth grants in Firestore `oauth_grants/{did}`. Created once per environment by `api/scripts/gcp_setup.sh`; NEVER rotated (rotation makes every stored grant unrevokable). Bound to `oauthCallback` / `oauthCallbackStage` in code |
+| `OAUTH_SESSION_ENCRYPTION_KEY` / `OAUTH_SESSION_ENCRYPTION_KEY_STAGE` | Google Cloud Secret Manager | 64-character hexadecimal AES-256 key that encrypts stored OAuth grants in Firestore `oauth_grants/{did}`. Created once per environment by `api/scripts/gcp_setup.sh`; NEVER rotated (rotation makes every stored grant unrevokable). Bound to `oauthCallback` / `oauthCallbackStage` and `oauthRevoke` / `oauthRevokeStage` in code |
 | `BLUESKY_OAUTH_PUBLIC_JWKS` | GitHub Variable | CI writes to `functions/.env` before deploy. Deployed with functions |
 | `APP_ORIGIN` | GitHub Variable | CI writes to `functions/.env` before deploy |
 | `BLUESKY_OAUTH_CLIENT_KID` | GitHub Variable | CI writes to `functions/.env` before deploy |
@@ -94,7 +94,35 @@ export const oauthCallbackStage = onRequest(
 The callback stores the refresh token and DPoP key AES-GCM-encrypted in Firestore `oauth_grants/{did}`
 (`greenearth-prod` when the prod key is bound, otherwise `greenearth-stage`; `GE_FIRESTORE_DATABASE`
 overrides for emulators) so the grant can be revoked later. If the key is missing or the grant cannot be
-stored, login fails closed.
+stored, login fails closed. A provider that omits the refresh token leaves no new
+long-lived grant to store. Verify connected apps in Bluesky for those logins.
+
+`oauthRevoke` / `oauthRevokeStage` revoke a stored grant at the user's authorization server and replace
+`oauth_grants/{did}` with a token-free tombstone `{did, status: "revoked", revoked_at}`. They are private:
+not in any Hosting rewrite, and their service-level invoker binding names only the api's runtime service
+account, which calls them with a Google ID token whose audience is the function URL (`GE_OAUTH_REVOKE_URL`
+in the api). Project-level roles that grant `run.routes.invoke` still apply (see below).
+
+```typescript
+// oauth-revoke.ts
+export const oauthRevoke = onRequest(
+  { secrets: ["BLUESKY_OAUTH_CLIENT_PRIVATE_KEY", "OAUTH_SESSION_ENCRYPTION_KEY"],
+    invoker: ["api-runner-prod@greenearth-471522.iam.gserviceaccount.com"] },
+  oauthRevokeHandler,
+);
+export const oauthRevokeStage = onRequest(
+  { secrets: ["BLUESKY_OAUTH_CLIENT_PRIVATE_KEY_STAGE", "OAUTH_SESSION_ENCRYPTION_KEY_STAGE"],
+    invoker: ["api-runner-stage@greenearth-471522.iam.gserviceaccount.com"] },
+  oauthRevokeHandler,
+);
+```
+
+`POST {"did": "<did>"}` returns `200 {"outcome": "revoked" | "already_revoked" | "no_session" | "failed"}`,
+`400` for a malformed DID and `405` for other methods. `failed` can leave unresolved grants and is safe
+to retry. Firebase deploy sets the function's Cloud Run service-level `roles/run.invoker` binding to the
+listed service account only; unauthenticated callers get 403 from Google's front end. Project-level roles
+that grant `run.routes.invoke` (`roles/owner`, `roles/editor`, `roles/run.admin`, project-level
+`roles/run.invoker`) still apply, so principals holding those can also invoke it.
 
 Everything else (`APP_ORIGIN`, `BLUESKY_OAUTH_CLIENT_KID`, `BLUESKY_OAUTH_PUBLIC_JWKS`) is non-sensitive and flows through GitHub Variables → `functions/.env` → deployed.
 
@@ -378,3 +406,27 @@ firebase hosting:channel:deploy stage
 | Functions deploy fails on `OAUTH_SESSION_ENCRYPTION_KEY[_STAGE]` | Secret missing or the functions runtime service account cannot access it | Run the api `scripts/gcp_setup.sh`; grant `roles/secretmanager.secretAccessor` on the secret to the functions runtime service account |
 | Stage deploys but prod doesn't | `production` environment not approved | Go to Actions → pending deploy → Review deployments → Approve |
 | Deploy cannot download `dist` or `functions-build` | The approval-gated deployment outlived artifact retention | Artifacts are retained for 7 days; rerun the full CI workflow to recreate artifacts for an already-expired run |
+
+### OAuth cleanup and deletion checks
+
+Deploy the stage or production callback, private revoke function and corresponding
+`oauthRetryStage` or `oauthRetry` together. Deploy Firestore rules first. Both
+the callback and retry worker need the same environment’s persistent session
+key, issuer client key and database. Keep previous keys available on rollback.
+The scheduled function claims up to 12 superseded grants every five minutes,
+four at a time. Never delete `oauth_pending` using a TTL. Inspect repeated
+“Persistent OAuth cleanup failure” errors. Configure log alerts for that message,
+“OAuth cleanup pending for over one hour” and missed scheduled invocations.
+
+Use an isolated emulator with both `OAUTH_TEST_EMULATOR` and
+`FIRESTORE_EMULATOR_HOST` pointing at its loopback host and port. Run
+`npm run test:unit` for the concurrency test and Firestore rules. Use a
+disposable stage identity to verify actual provider disconnect, client
+assertion, nonce retry, new login continuity, service account permissions
+and the API's token audience. Check that unauthenticated invocation fails.
+
+The API deletion marker in `account_deletions` is server-only. Signed-in
+web clients check a rules-only path before identifying, capturing or submitting
+surveys. Verify the currently deployed frontend has those checks. Older
+open tabs may still send directly to PostHog. Drain prior clients or enforce
+an ingestion filter and verify before processing live requests.

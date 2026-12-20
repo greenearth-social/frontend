@@ -10,6 +10,8 @@
     }
   ],
   "fieldOverrides": [
+    { "collectionGroup": "oauth_grants", "fieldPath": "ciphertext", "indexes": [] },
+    { "collectionGroup": "oauth_pending", "fieldPath": "ciphertext", "indexes": [] },
     {
       "collectionGroup": "popularity_cache",
       "fieldPath": "payload",

@@ -92,7 +92,7 @@ import {
   loadGrant,
   retryDue,
   persistLoginGrant,
-  saveTombstone,
+  tombstoneRevokedGrant,
 } from "../../functions/src/auth/oauth-grants";
 
 const DID = "did:plc:abc";
@@ -221,15 +221,39 @@ describe("grant documents", () => {
     expect(mocks.databases).toEqual([]);
   });
 
-  it("writes a token-free tombstone", async () => {
+  it("writes a token-free tombstone over the grant it was given", async () => {
     await persistLoginGrant(input);
-    await saveTombstone(DID);
+    const ciphertext = (await loadGrant(DID))?.ciphertext ?? "";
+    expect(await tombstoneRevokedGrant(DID, ciphertext)).toBe("tombstoned");
     const written = mocks.store.get(DID);
     expect(Object.keys(written ?? {}).sort()).toEqual(["did", "revoked_at", "status"]);
     expect(written?.["revoked_at"]).toBeInstanceOf(Date);
     const doc = await loadGrant(DID);
     expect(doc).toMatchObject({ did: DID, status: "revoked" });
     expect(doc?.ciphertext).toBeUndefined();
+  });
+
+  it("does not tombstone a newer grant, an existing tombstone or a deleted doc", async () => {
+    await persistLoginGrant(input);
+    const stale = (await loadGrant(DID))?.ciphertext ?? "";
+    await persistLoginGrant({ ...input, refreshToken: "r2-secret" });
+    const newer = structuredClone(mocks.store.get(DID));
+    expect(await tombstoneRevokedGrant(DID, stale)).toBe("superseded");
+    expect(mocks.store.get(DID)).toEqual(newer);
+
+    const tombstone = { did: DID, status: "revoked", revoked_at: new Date(0) };
+    mocks.store.set(DID, tombstone);
+    expect(await tombstoneRevokedGrant(DID, stale)).toBe("gone");
+    expect(mocks.store.get(DID)).toBe(tombstone);
+
+    mocks.store.delete(DID);
+    expect(await tombstoneRevokedGrant(DID, stale)).toBe("gone");
+    expect(mocks.store.has(DID)).toBe(false);
+  });
+
+  it("rejects a malformed DID before touching Firestore", async () => {
+    await expect(tombstoneRevokedGrant("did:plc:a/b", "x")).rejects.toThrow(/Malformed DID/);
+    expect(mocks.databases).toEqual([]);
   });
 });
 
@@ -288,7 +312,7 @@ describe("persistLoginGrant", () => {
   );
 
   it("does not try to revoke a tombstoned grant", async () => {
-    await saveTombstone(DID);
+    mocks.store.set(DID, { did: DID, status: "revoked", revoked_at: new Date() });
     expect(await persistLoginGrant(input)).toBe(true);
     expect(mocks.revoke).not.toHaveBeenCalled();
     expect((await loadGrant(DID))?.status).toBe("active");

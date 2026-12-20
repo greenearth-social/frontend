@@ -16,13 +16,26 @@ service cloud.firestore {
       allow read: if docId == userDocId(request.auth.uid);
     }
 
+    function canCollect(uid) {
+      let marker = /databases/$(database)/documents/account_deletions/$(uid);
+      return request.auth != null && request.auth.uid == uid
+        && (!exists(marker) || (get(marker).data.paused == false
+          && request.auth.token.auth_time > get(marker).data.cutoff));
+    }
+
+    // A read of this empty path checks permission without exposing operator data.
+    match /collection_access/{uid} {
+      allow get: if canCollect(uid);
+    }
+
     // Feedback notes (#173): each one holds the note and the sender's
     // settings when they sent it. The signed-in sender creates it once.
     // Nobody reads, changes or deletes a note from the client, the sender
     // included; the team reads them in the Firebase console. The document id
     // is the submission id that PostHog's event also carries.
     match /feedback/{submissionId} {
-      allow create: if isValidFeedback(submissionId, request.resource.data);
+      allow create: if isValidFeedback(submissionId, request.resource.data)
+        && canCollect(request.auth.uid);
     }
 
     function isNumberIn(value, low, high) {

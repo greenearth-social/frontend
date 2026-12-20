@@ -161,6 +161,27 @@ describe.skipIf(!EMULATOR_HOST)("feedback rules (Firestore emulator)", () => {
     await Promise.all(apps.map((app) => deleteApp(app)));
   });
 
+  it("keeps grants, pending work, deletion metadata and audits private", async () => {
+    for (const name of ["oauth_grants","oauth_pending","oauth_revocations","account_deletions"]) {
+      const ref = doc(alice, name, ALICE);
+      await expectDenied(getDoc(ref));
+      await expectDenied(setDoc(ref, {paused:false}));
+      await expectDenied(deleteDoc(ref));
+    }
+  });
+
+  it("suppresses direct feedback and identified analytics only for the paused account", async () => {
+    const access = doc(alice, "collection_access", ALICE);
+    expect((await getDoc(access)).exists()).toBe(false);
+    const url = `http://${EMULATOR_HOST}/v1/projects/${PROJECT_ID}/databases/(default)/documents/account_deletions/${ALICE}`;
+    const res = await fetch(url, {method:"PATCH", headers:{Authorization:"Bearer owner","Content-Type":"application/json"},
+      body: JSON.stringify({fields:{paused:{booleanValue:true}}})});
+    expect(res.ok).toBe(true);
+    await expectDenied(getDoc(access));
+    await expectDenied(create(alice,validNote()));
+    await expect(create(bob,validNote({uid:BOB}))).resolves.toBeUndefined();
+  });
+
   describe("accepts", () => {
     it("a valid note from its signed-in sender", async () => {
       await expect(create(alice, validNote())).resolves.toBeUndefined();

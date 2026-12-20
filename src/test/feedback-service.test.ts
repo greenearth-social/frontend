@@ -335,3 +335,11 @@ describe("confirmed feedback delivery", () => {
     },
   );
 });
+
+it("does not send feedback directly to PostHog during account deletion", async () => {
+  const request = vi.spyOn(globalThis, "fetch");
+  const service = createFeedbackService(config, () => Promise.resolve(false));
+  await expect(service.submit(submission)).rejects.toThrow("unavailable for this account");
+  expect(request).not.toHaveBeenCalled();
+  request.mockRestore();
+});

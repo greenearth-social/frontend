@@ -1,8 +1,5 @@
 import type { RuntimeConfig } from "../../config/runtime-config";
-import type {
-  AnalyticsEventProperties,
-  IAnalyticsService,
-} from "./types";
+import type { AnalyticsEventProperties, IAnalyticsService } from "./types";
 
 export interface PostHogClient {
   capture(event: string, properties: Record<string, unknown>): unknown;
@@ -32,15 +29,38 @@ export class PostHogAnalyticsService implements IAnalyticsService {
     private client: PostHogClient,
     private environment: string,
     private frontendReleaseSha: string | null,
+    private allowed?: (uid: string) => Promise<boolean>,
   ) {}
 
   identify(distinctId: string): void {
     if (this.identifiedId === distinctId) return;
-    this.client.identify(distinctId);
     this.identifiedId = distinctId;
+    this.dispatch(() => {
+      this.client.identify(distinctId);
+    });
+  }
+
+  private deliveries = Promise.resolve();
+  private generation = 0;
+
+  private dispatch(send: () => void): void {
+    const uid = this.identifiedId;
+    const allowed = this.allowed;
+    if (!allowed || !uid) {
+      send();
+      return;
+    }
+    const generation = this.generation;
+    this.deliveries = this.deliveries
+      .then(async () => {
+        if ((await allowed(uid)) && generation === this.generation && this.identifiedId === uid)
+          send();
+      })
+      .catch(() => undefined);
   }
 
   reset(): void {
+    this.generation++;
     this.client.reset();
     this.identifiedId = null;
   }
@@ -49,19 +69,23 @@ export class PostHogAnalyticsService implements IAnalyticsService {
     event: EventName,
     properties: AnalyticsEventProperties[EventName],
   ): void {
-    this.client.capture(event, {
+    const payload = {
       surface: "greenearth_web",
       environment: this.environment,
       frontend_release_sha: this.frontendReleaseSha,
       app_route: currentAppRoute(),
       schema_version: 1,
       ...properties,
+    };
+    this.dispatch(() => {
+      this.client.capture(event, { ...payload });
     });
   }
 }
 
 export async function createAnalyticsService(
   config: RuntimeConfig,
+  allowed?: (uid: string) => Promise<boolean>,
 ): Promise<IAnalyticsService> {
   if (config.environment !== "production" || config.posthog.mode !== "posthog") {
     return new NoopAnalyticsService();
@@ -72,6 +96,7 @@ export async function createAnalyticsService(
     posthog.init(config.posthog.projectKey, {
       api_host: config.posthog.host,
       autocapture: false,
+      request_batching: false,
       capture_pageview: false,
       capture_pageleave: false,
       capture_dead_clicks: false,
@@ -86,6 +111,7 @@ export async function createAnalyticsService(
       posthog,
       config.environment,
       config.frontendReleaseSha,
+      allowed,
     );
   } catch (error) {
     console.error("Failed to initialize production analytics:", error);

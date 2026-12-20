@@ -31,6 +31,7 @@ const DELIVERY_ERROR =
   "We couldn't confirm your feedback was received. Check your connection or browser's tracking protection, then try again.";
 
 interface PostHogFeedbackConfig {
+  allowed?: (uid: string) => Promise<boolean>;
   projectKey: string;
   host: string;
   frontendReleaseSha: string | null;
@@ -127,6 +128,9 @@ export class PostHogFeedbackService implements IFeedbackService {
     if (!submission.distinctId.trim() || !submission.response.trim()) {
       throw new Error("Sign in and enter your feedback before sending.");
     }
+    if (this.config.allowed && !(await this.config.allowed(submission.distinctId))) {
+      throw new Error("Feedback is unavailable for this account.");
+    }
     const payload = buildFeedbackEvent(submission, survey);
     const controller = new AbortController();
     const timeout = setTimeout(() => {
@@ -181,7 +185,7 @@ export class PostHogFeedbackService implements IFeedbackService {
   }
 }
 
-export function createFeedbackService(config: RuntimeConfig): IFeedbackService {
+export function createFeedbackService(config: RuntimeConfig, allowed?: (uid: string) => Promise<boolean>): IFeedbackService {
   if (config.feedback.mode === "unavailable") {
     return new UnavailableFeedbackService(config.feedback.reason);
   }
@@ -191,6 +195,7 @@ export function createFeedbackService(config: RuntimeConfig): IFeedbackService {
       return new UnavailableFeedbackService("Feedback delivery is temporarily unavailable.");
     }
     return new PostHogFeedbackService({
+      allowed,
       projectKey: config.posthog.projectKey,
       host: config.posthog.host,
       frontendReleaseSha: config.frontendReleaseSha,
