@@ -5,7 +5,7 @@ import type {
   FilteringCounts,
   GeneratorDiagnostic,
 } from "../models/feed-debug-snapshot";
-import { recordedRankScore, transformFeedItems } from "../models/feed-debug-snapshot";
+import { topRecordedRankScore, transformFeedItems } from "../models/feed-debug-snapshot";
 import type { AlgorithmId } from "../constants/algorithms";
 import type { RootStore } from "./root-store";
 
@@ -88,12 +88,7 @@ export class FeedStore {
 
   /** The highest recorded rank score among every item in the current load. */
   get topRankScore(): number | null {
-    let top: number | null = null;
-    for (const item of this._allItems) {
-      const score = recordedRankScore(item);
-      if (score !== null && (top === null || score > top)) top = score;
-    }
-    return top;
+    return topRecordedRankScore(this._allItems);
   }
 
   /** Every item of the current load, not only the visible page. */

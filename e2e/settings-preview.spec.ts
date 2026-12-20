@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { RootStore } from "../src/stores/root-store";
 
 async function openSettings(page: Page): Promise<void> {
@@ -117,6 +117,41 @@ async function publishNewServedSlate(page: Page, requestId: string): Promise<voi
   }, requestId);
 }
 
+/** The movement line's text with whitespace normalised. */
+function normalise(text: string | null): string {
+  return (text ?? "").replace(/\s+/g, " ").trim();
+}
+
+/** Waits for the movement line to read `expected`; returns the text found. */
+async function expectMoves(settings: Locator, expected: string): Promise<string> {
+  const moves = settings.locator(".preview-moves");
+  await expect
+    .poll(async () => normalise(await moves.textContent()), { timeout: 15_000 })
+    .toBe(expected);
+  return normalise(await moves.textContent());
+}
+
+// The mock opens with post1, post3, post6, post2, post4, post5. Freshness 2
+// previews post6, post1, a new post, post4, post3, post5, then 39 extra posts
+// (post2 is not among them), so by position: post6 up 2, post1 down 1, the new
+// post New, post4 up 1, post3 down 3, post5 unchanged, post2 left.
+const FRESHNESS_2_LINE = "Your top 10 posts: ✕ 1 left, ↑ 2 moved up, ↓ 2 moved down.";
+
+/** Opens Tune at `width`, sets freshness to 2, presses Preview and waits until it is done. */
+async function runFreshness2Preview(page: Page, width: number, height = 800): Promise<Locator> {
+  await page.setViewportSize({ width, height });
+  await stubPostImages(page);
+  await openSettings(page);
+  const settings = page.locator("settings-page");
+  await releaseFreshness(page, "2");
+  await settings.locator(width < 1024 ? ".mobile-preview-btn" : "#update-preview").click();
+  await expectMoves(settings, FRESHNESS_2_LINE);
+  await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
+    timeout: 12_000,
+  });
+  return settings;
+}
+
 test("desktop keeps posts visible at 1280px with the divider chevron", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await openSettings(page);
@@ -148,7 +183,11 @@ test("desktop keeps posts visible at 1280px with the divider chevron", async ({ 
 
   const settings = page.locator("settings-page");
   await expect(settings.locator(".feed-column")).toBeVisible();
-  await expect(settings.locator(".preview-movement-help")).toHaveCount(0);
+  await expect(settings.locator(".preview-moves")).toBeAttached();
+  await expect(settings.locator(".preview-moves")).toBeEmpty();
+  await expect(settings.locator(".preview-moves-hint")).toHaveText(
+    "Change a setting and watch it move.",
+  );
   const updatePreview = settings.getByRole("button", { name: "Preview", exact: true });
   await expect(updatePreview).toBeDisabled();
   await expect(settings.getByRole("button", { name: "Show post color legend" })).toHaveCount(0);
@@ -165,15 +204,17 @@ test("desktop keeps posts visible at 1280px with the divider chevron", async ({ 
   ).toBeLessThanOrEqual(1);
   await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
   const previewCard = settings.locator("settings-feed-preview .card").first();
-  await expect(previewCard).toHaveAttribute("href", /^https:\/\/bsky\.app\/profile\//);
-  await expect(previewCard).toHaveAttribute("target", "_blank");
+  const cardLink = previewCard.locator(".card-link");
+  await expect(cardLink).toHaveAttribute("href", /^https:\/\/bsky\.app\/profile\//);
+  await expect(cardLink).toHaveAttribute("target", "_blank");
   const candidate = previewCard.locator(".metadata .candidate-pill");
   await expect(candidate).toBeVisible();
   await expect(candidate).toHaveText(/\S+/);
   await expect(candidate).toHaveCSS("border-top-width", "1px");
   await expect(candidate).toHaveCSS("border-bottom-width", "1px");
   await expect(previewCard.locator(".engagement .count")).toHaveCount(3);
-  await expect(previewCard.locator(".engagement .movement")).toBeVisible();
+  await expect(previewCard.locator(".movement")).toHaveCount(0);
+  await expect(previewCard.getByRole("button", { name: /^Why\?/ })).toBeVisible();
   await expect(settings.locator("settings-feed-preview .content-pill")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Save|Discard/ })).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: /Review|Save your settings/ })).toHaveCount(0);
@@ -343,8 +384,10 @@ test("100% Liked by them reaches Preview and preserves ranked fallback cards", a
       "settings-page .feed-column .preview-warning, settings-page .feed-column .preview-sync-status, settings-page .feed-column .baseline-refresh-error",
     ),
   ).toHaveCount(0);
-  await expect(page.locator("settings-page .feed-column .preview-movement-help")).toHaveText(
-    "Here’s how far up or down each post moved",
+  // The opening feed has 6 posts; this preview keeps the first two in place, so
+  // the other four left the top 10 and nothing moved up or down.
+  await expect(page.locator("settings-page .feed-column .preview-moves")).toHaveText(
+    "Your top 10 posts: ✕ 4 left.",
   );
 
   const payloads = await page.evaluate(() => ({
@@ -517,8 +560,9 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
   });
-  await expect(settings.locator(".preview-movement-help")).toHaveText(
-    "Here’s how far up or down each post moved",
+  const movesText = await expectMoves(
+    settings,
+    "Your top 10 posts: ✕ 1 left, ↑ 2 moved up, ↓ 2 moved down.",
   );
 
   await settings.getByRole("button", { name: "Undo last settings change" }).click();
@@ -526,13 +570,17 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   await expect(settings.getByRole("button", { name: "Redo last settings change" })).toBeEnabled();
   await expect(settings.getByRole("button", { name: "Undo last settings change" })).toBeDisabled();
   await expect(preview).toBeEnabled();
-  await expect(settings.locator(".preview-movement-help")).toBeVisible();
+  // Undo changes a setting but shows no new preview: the line stays as it was.
+  await expect(settings.locator(".preview-moves")).toHaveText(movesText);
 
   await preview.click();
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/fade-out/);
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
   });
+  // Freshness 5 gives the opening order back.
+  await expectMoves(settings, "Your top 10 posts are the same as before.");
+  await expect(settings.locator("settings-feed-preview .movement")).toHaveCount(0);
   await expect(preview).toHaveText("New Feed", { timeout: 12_000 });
   await expect(preview).toBeDisabled();
 
@@ -1440,4 +1488,332 @@ test("the help sheet fits at 320px with Got it fully visible", async ({ page }) 
   await expectFits("Tone");
   await openVarietyView(page);
   await expectFits("Same person again");
+});
+
+test("the movement line matches the chips after a preview at 1280px", async ({ page }) => {
+  const settings = await runFreshness2Preview(page, 1280, 720);
+  const cards = settings.locator("settings-feed-preview .card");
+  const keys = await cards.evaluateAll((elements) =>
+    elements.slice(0, 7).map((card) => card.getAttribute("data-uri")?.split("/").pop() ?? ""),
+  );
+  expect(keys).toEqual(["post6", "post1", "preview-new", "post4", "post3", "post5", "extra-0"]);
+
+  const chip = async (key: string): Promise<string> => {
+    const movement = settings.locator(`settings-feed-preview .card[data-uri$="/${key}"] .movement`);
+    const count = await movement.count();
+    if (count === 0) return "none";
+    return `${(await movement.getAttribute("class"))?.replace("movement ", "") ?? ""} ${normalise(await movement.textContent())}`;
+  };
+  expect(await chip("post6")).toBe("up 2");
+  expect(await chip("post1")).toBe("down 1");
+  expect(await chip("preview-new")).toBe("new New");
+  expect(await chip("post4")).toBe("up 1");
+  expect(await chip("post3")).toBe("down 3");
+  expect(await chip("post5")).toBe("none");
+  await expect(
+    settings.locator('settings-feed-preview .movement.up[aria-label="Moved up 2 positions"]'),
+  ).toHaveCount(1);
+
+  // The chips on the first 10 cards agree with the line: 2 up, 2 down.
+  const counts = await cards.evaluateAll((elements) => {
+    const top = elements.slice(0, 10);
+    const count = (kind: string) =>
+      top.filter((card) => card.querySelector(`.movement.${kind}`)).length;
+    return { up: count("up"), down: count("down") };
+  });
+  expect(counts).toEqual({ up: 2, down: 2 });
+  const line = normalise(await settings.locator(".preview-moves").textContent());
+  expect(line).toContain(`↑ ${String(counts.up)} moved up`);
+  expect(line).toContain(`↓ ${String(counts.down)} moved down`);
+  // post2 left the top 10 (and the preview): the one "left".
+  await expect(settings.locator('settings-feed-preview .card[data-uri$="/post2"]')).toHaveCount(0);
+  expect(line).toContain("✕ 1 left");
+});
+
+test("only the movement line is announced: empty before a preview, polite, no hint after", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await stubPostImages(page);
+  await openSettings(page);
+  const settings = page.locator("settings-page");
+  const moves = settings.locator(".preview-moves");
+  await expect(moves).toHaveAttribute("aria-live", "polite");
+  await expect(moves).toBeEmpty();
+  await expect(settings.locator(".preview-moves-hint")).toBeVisible();
+  await expect(settings.locator(".preview-moves-hint")).not.toHaveAttribute("aria-live", /.*/);
+  await expect(settings.locator("settings-feed-preview .feed")).not.toHaveAttribute(
+    "aria-live",
+    /.*/,
+  );
+
+  await releaseFreshness(page, "2");
+  await settings.locator("#update-preview").click();
+  // While the run is in progress nothing is announced yet.
+  await expect(moves).toBeEmpty();
+  await expectMoves(settings, FRESHNESS_2_LINE);
+  await expect(moves).toHaveAttribute("aria-live", "polite");
+  await expect(settings.locator(".preview-moves-hint")).toHaveCount(0);
+  await expect(settings.locator("settings-feed-preview .feed")).not.toHaveAttribute(
+    "aria-live",
+    /.*/,
+  );
+});
+
+for (const width of [320, 390, 1600]) {
+  test(`the movement line and pills lay out without overflow at ${String(width)}px`, async ({
+    page,
+  }) => {
+    const settings = await runFreshness2Preview(page, width);
+    const geometry = await settings.evaluate((host) => {
+      const root = host.shadowRoot;
+      const feedHost = root?.querySelector("settings-feed-preview");
+      const feedRoot = feedHost?.shadowRoot;
+      const over = (element: Element | null | undefined) =>
+        element ? element.scrollWidth - element.clientWidth : Number.NaN;
+      const cards = Array.from(feedRoot?.querySelectorAll(".card") ?? []);
+      const moves = root?.querySelector(".preview-moves");
+      const header = root?.querySelector(".preview-header");
+      const movesRect = moves?.getBoundingClientRect();
+      const headerRect = header?.getBoundingClientRect();
+
+      const lines = (element: Element): number => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size;
+      };
+      const pills = cards.map((card) => {
+        const cardRect = card.getBoundingClientRect();
+        const pill = card.querySelector(".rank-pill")?.getBoundingClientRect();
+        const row = card.querySelector(".engagement")?.getBoundingClientRect();
+        const why = card.querySelector(".why-btn");
+        const whyRect = why?.getBoundingClientRect();
+        const after = why ? getComputedStyle(why, "::after") : null;
+        const tapHeight = after ? Number.parseFloat(after.height) : 0;
+        const tapTop = whyRect ? whyRect.top + (whyRect.height - tapHeight) / 2 : 0;
+        return {
+          inside:
+            !!pill &&
+            pill.left >= cardRect.left &&
+            pill.right <= cardRect.right &&
+            pill.top >= cardRect.top &&
+            pill.bottom <= cardRect.bottom,
+          atRightEnd: !!pill && !!row && Math.abs(pill.right - row.right) <= 1,
+          tapHeight,
+          // Inside the card's overflow: hidden box (the 1px border is outside it).
+          tapClipped:
+            tapTop < cardRect.top + 1 || tapTop + tapHeight > cardRect.bottom - 1 ? 1 : 0,
+          whyHeight: whyRect?.height ?? 0,
+          pillHeight: pill?.height ?? 0,
+        };
+      });
+      return {
+        page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        column: over(root?.querySelector(".feed-column")),
+        scroll: over(root?.querySelector(".feed-scroll")),
+        moves: over(moves),
+        cards: cards.map(over).filter((value) => value > 0).length,
+        cardCount: cards.length,
+        directlyUnderHeader:
+          moves?.previousElementSibling === header &&
+          !!movesRect &&
+          !!headerRect &&
+          Math.abs(movesRect.top - headerRect.bottom) <= 1,
+        partLines: Array.from(moves?.querySelectorAll(".move-part") ?? []).map(lines),
+        pills,
+      };
+    });
+
+    expect(geometry.page).toBeLessThanOrEqual(0);
+    expect(geometry.column).toBeLessThanOrEqual(0);
+    expect(geometry.scroll).toBeLessThanOrEqual(0);
+    expect(geometry.moves).toBeLessThanOrEqual(0);
+    expect(geometry.cards).toBe(0);
+    expect(geometry.cardCount).toBeGreaterThan(0);
+    expect(geometry.directlyUnderHeader).toBe(true);
+    expect(geometry.partLines).toEqual([1, 1, 1]);
+    for (const pill of geometry.pills) {
+      expect(pill.inside).toBe(true);
+      expect(pill.atRightEnd).toBe(true);
+    }
+    if (width < 1024) {
+      for (const pill of geometry.pills) {
+        expect(pill.tapHeight).toBeGreaterThanOrEqual(44);
+        expect(pill.tapClipped).toBe(0);
+      }
+    }
+  });
+}
+
+const BACK_FROM_WHY = "Back from Why am I seeing this post?";
+
+/** Presses "Why? ›" on the preview post with this key; waits for the screen. */
+async function openPreviewWhy(settings: Locator, key: string): Promise<void> {
+  await settings.locator(`settings-feed-preview .card[data-uri$="/${key}"] .why-btn`).click();
+  await expect(settings.locator("why-this-post")).toBeVisible();
+}
+
+/** The key of the post whose "Why? ›" has focus in the preview list, or "". */
+function focusedWhyKey(settings: Locator): Promise<string> {
+  return settings.locator("settings-feed-preview").evaluate((host) => {
+    const active = host.shadowRoot?.activeElement;
+    if (!active?.classList.contains("why-btn")) return "";
+    return active.closest("[data-uri]")?.getAttribute("data-uri")?.split("/").pop() ?? "";
+  });
+}
+
+test("Why? opens inside Tune at 1280px: the header and line stay, Back and Your setting work, Preview closes it", async ({
+  page,
+}) => {
+  const settings = await runFreshness2Preview(page, 1280, 720);
+  const scroller = settings.locator(".feed-scroll");
+  await scroller.evaluate((element) => {
+    element.scrollTop = 40;
+  });
+
+  await openPreviewWhy(settings, "post4");
+  const scrollWithWhy = await scroller.evaluate((element) => element.scrollTop);
+  // It covers the post list only: the header, Preview button and line are still there.
+  await expect(settings.locator(".preview-header")).toBeVisible();
+  await expect(settings.locator("#update-preview")).toBeVisible();
+  await expect(settings.locator(".preview-moves")).toHaveText(FRESHNESS_2_LINE);
+  await expect(settings.getByRole("button", { name: BACK_FROM_WHY })).toBeFocused();
+  const boxes = await settings.evaluate((host) => {
+    const root = host.shadowRoot;
+    const rect = (selector: string) => root?.querySelector(selector)?.getBoundingClientRect();
+    return {
+      layer: rect(".why-layer"),
+      viewport: rect(".preview-viewport"),
+      line: rect(".preview-moves"),
+    };
+  });
+  expect(boxes.layer?.top).toBeGreaterThanOrEqual((boxes.line?.bottom ?? 0) - 1);
+  expect(Math.abs((boxes.layer?.top ?? 0) - (boxes.viewport?.top ?? 1))).toBeLessThanOrEqual(1);
+
+  // Back: the screen closes, the same post's "Why? ›" has focus, the list has not moved.
+  await settings.getByRole("button", { name: BACK_FROM_WHY }).click();
+  await expect(settings.locator("why-this-post")).toHaveCount(0);
+  expect(await focusedWhyKey(settings)).toBe("post4");
+  expect(await scroller.evaluate((element) => element.scrollTop)).toBe(scrollWithWhy);
+
+  // "Your setting ›": the screen stays open and the slider on the left has focus.
+  await openPreviewWhy(settings, "post1");
+  await settings.locator('why-this-post .setting-link[data-control="source"]').click();
+  await expect(page.getByRole("slider", { name: "Source", exact: true })).toBeFocused();
+  await expect(settings.locator("why-this-post")).toBeVisible();
+
+  // Pressing Preview closes it.
+  await releaseFreshness(page, "5");
+  const preview = settings.locator("#update-preview");
+  await expect(preview).toBeEnabled();
+  await preview.click();
+  await expect(settings.locator("why-this-post")).toHaveCount(0);
+  await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
+    timeout: 12_000,
+  });
+});
+
+test("Why? covers the whole screen at 390px; Back returns to the preview and Your setting lands in Tune", async ({
+  page,
+}) => {
+  const settings = await runFreshness2Preview(page, 390, 800);
+
+  await openPreviewWhy(settings, "post1");
+  const covers = await settings.evaluate((host) => {
+    const layer = host.shadowRoot?.querySelector(".why-layer")?.getBoundingClientRect();
+    return {
+      left: layer?.left,
+      top: layer?.top,
+      width: layer?.width,
+      height: layer?.height,
+      viewportWidth: document.documentElement.clientWidth,
+      viewportHeight: window.innerHeight,
+    };
+  });
+  expect(covers.left).toBe(0);
+  expect(covers.top).toBe(0);
+  expect(covers.width).toBe(covers.viewportWidth);
+  expect(covers.height).toBe(covers.viewportHeight);
+  await expect(settings.getByRole("button", { name: BACK_FROM_WHY })).toBeFocused();
+
+  await settings.getByRole("button", { name: BACK_FROM_WHY }).click();
+  await expect(settings.locator("why-this-post")).toHaveCount(0);
+  await expect(settings.locator(".feed-column")).toBeVisible();
+  expect(await focusedWhyKey(settings)).toBe("post1");
+
+  await openPreviewWhy(settings, "post1");
+  await settings.locator('why-this-post .setting-link[data-control="source"]').click();
+  await expect(settings.locator("why-this-post")).toHaveCount(0);
+  await expect(settings.locator(".feed-column")).not.toBeVisible();
+  await expect(page.getByRole("slider", { name: "Source", exact: true })).toBeFocused();
+});
+
+for (const width of [320, 390, 1024, 1600]) {
+  test(`the Why screen has no horizontal overflow at ${String(width)}px`, async ({ page }) => {
+    const settings = await runFreshness2Preview(page, width, 800);
+    await openPreviewWhy(settings, "post1");
+
+    const overflow = await settings.evaluate((host) => {
+      const root = host.shadowRoot;
+      const over = (element: Element | null | undefined) =>
+        element ? element.scrollWidth - element.clientWidth : Number.NaN;
+      const why = root?.querySelector("why-this-post");
+      return {
+        page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        column: over(root?.querySelector(".feed-column")),
+        layer: over(root?.querySelector(".why-layer")),
+        screen: over(why),
+        inside: over(why?.shadowRoot?.querySelector(".screen")),
+      };
+    });
+    expect(overflow.page).toBeLessThanOrEqual(0);
+    expect(overflow.column).toBeLessThanOrEqual(0);
+    expect(overflow.layer).toBeLessThanOrEqual(0);
+    expect(overflow.screen).toBeLessThanOrEqual(0);
+    expect(overflow.inside).toBeLessThanOrEqual(0);
+  });
+}
+
+test("reduced motion swaps the order in one render, with no animation phases", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await stubPostImages(page);
+  await openSettings(page);
+  const settings = page.locator("settings-page");
+  const feed = settings.locator("settings-feed-preview .feed");
+  await expect(feed).toBeVisible();
+  await feed.evaluate((element) => {
+    const seen: string[] = [element.getAttribute("class") ?? ""];
+    Reflect.set(window, "__feedClasses", seen);
+    new MutationObserver(() => {
+      seen.push(element.getAttribute("class") ?? "");
+    }).observe(element, { attributes: true, attributeFilter: ["class"] });
+  });
+
+  await releaseFreshness(page, "2");
+  await settings.locator("#update-preview").click();
+  await expectMoves(settings, FRESHNESS_2_LINE);
+  await expect(feed).toHaveClass(/idle/);
+
+  const seen = await page.evaluate(() => Reflect.get(window, "__feedClasses") as string[]);
+  expect(seen.length).toBeGreaterThan(0);
+  for (const className of seen) {
+    expect(className).not.toMatch(/fade-out|move|fade-in/);
+  }
+  const keys = await settings
+    .locator("settings-feed-preview .card")
+    .evaluateAll((cards) =>
+      cards.slice(0, 6).map((card) => card.getAttribute("data-uri")?.split("/").pop() ?? ""),
+    );
+  expect(keys).toEqual(["post6", "post1", "preview-new", "post4", "post3", "post5"]);
+  // The first six cards: five chips, post5 kept its place.
+  const chipsOnFirstSix = await settings
+    .locator("settings-feed-preview .card")
+    .evaluateAll(
+      (cards) => cards.slice(0, 6).filter((card) => card.querySelector(".movement")).length,
+    );
+  expect(chipsOnFirstSix).toBe(5);
+  expect(normalise(await settings.locator(".preview-moves").textContent())).toBe(
+    FRESHNESS_2_LINE,
+  );
 });

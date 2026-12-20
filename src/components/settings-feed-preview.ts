@@ -2,47 +2,34 @@ import { LitElement, css, html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import type { FeedItemView, FilteringCounts } from "../models/feed-debug-snapshot";
+import { previewMovement, type PostMovement } from "../models/preview-movement";
 import { compactRelativeTime } from "../utils/relative-time";
 import { generatorPresentation } from "./generator-presentation";
 import { postMediaStyles, renderPostAvatar, renderPostGallery } from "./post-media";
 import "@awesome.me/webawesome/dist/components/icon/icon.js";
 
-export type RankMovement =
-  | { kind: "new"; delta: null; icon: "seedling"; label: "New post" }
-  | {
-      kind: "up" | "down" | "unchanged";
-      delta: number;
-      icon: "arrow-up" | "arrow-down" | "minus";
-      label: string;
-    };
+export interface MovementChip {
+  kind: "up" | "down" | "new";
+  icon: "arrow-up" | "arrow-down" | "seedling";
+  text: string;
+  label: string;
+}
 
-export function rankMovement(
-  atUri: string,
-  before: FeedItemView[],
-  after: FeedItemView[],
-): RankMovement {
-  const oldIndex = before.findIndex((item) => item.atUri === atUri);
-  if (oldIndex < 0) return { kind: "new", delta: null, icon: "seedling", label: "New post" };
-  const newIndex = after.findIndex((item) => item.atUri === atUri);
-  const delta = oldIndex - newIndex;
-  if (delta === 0) {
-    return { kind: "unchanged", delta, icon: "minus", label: "Rank unchanged" };
+/** The chip for a post's movement, or null when the post did not move. */
+export function movementChip(movement: PostMovement | undefined): MovementChip | null {
+  if (!movement || movement.kind === "none") return null;
+  if (movement.kind === "new") {
+    return { kind: "new", icon: "seedling", text: "New", label: "New post" };
   }
-  if (delta > 0) {
-    return {
-      kind: "up",
-      delta,
-      icon: "arrow-up",
-      label: `Moved up ${String(delta)} ${delta === 1 ? "position" : "positions"}`,
-    };
-  }
-  const absoluteDelta = Math.abs(delta);
-  return {
-    kind: "down",
-    delta,
-    icon: "arrow-down",
-    label: `Moved down ${String(absoluteDelta)} ${absoluteDelta === 1 ? "position" : "positions"}`,
-  };
+  const places = `${String(movement.delta)} ${movement.delta === 1 ? "position" : "positions"}`;
+  return movement.kind === "up"
+    ? { kind: "up", icon: "arrow-up", text: String(movement.delta), label: `Moved up ${places}` }
+    : {
+        kind: "down",
+        icon: "arrow-down",
+        text: String(movement.delta),
+        label: `Moved down ${places}`,
+      };
 }
 
 function delay(milliseconds: number): Promise<void> {
@@ -57,7 +44,6 @@ export const PREVIEW_ANIMATION_TIMINGS = {
   move: 1550,
   fadeIn: 450,
   fadeInStagger: 225,
-  reducedMotion: 160,
 } as const;
 
 export function deletionCascadeDelay(index: number, count: number): number {
@@ -137,8 +123,9 @@ export class SettingsFeedPreview extends LitElement {
   @property({ type: Boolean }) loading = false;
   @property({ type: String }) error = "";
   @property({ attribute: false }) filteringCounts: FilteringCounts | null = null;
+  /** The feed as it was when the page opened; movement chips compare with it. */
+  @property({ attribute: false }) baselineItems: FeedItemView[] = [];
   @state() private renderedItems: FeedItemView[] = [];
-  @state() private comparisonItems: FeedItemView[] = [];
   @state() private currentPage = 1;
   @state() private phase: "idle" | "fade-out" | "move" | "fade-in" = "idle";
   @state() private removedUris = new Set<string>();
@@ -220,6 +207,7 @@ export class SettingsFeedPreview extends LitElement {
     }
 
     .card {
+      position: relative;
       box-sizing: border-box;
       display: block;
       overflow: hidden;
@@ -236,18 +224,26 @@ export class SettingsFeedPreview extends LitElement {
       will-change: transform, opacity;
     }
 
-    a.card {
+    .card.linked {
       cursor: pointer;
     }
 
-    a.card:hover,
-    a.card:focus-visible {
+    .card.linked:hover,
+    .card.linked:has(.card-link:focus-visible) {
       background: var(--color-background-post-hover);
     }
 
-    a.card:focus-visible {
+    /* The link covers the whole card, so a click anywhere opens the post. The
+       "Why? ›" button sits above it; a button cannot be nested in a link. */
+    .card-link {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+    }
+
+    .card-link:focus-visible {
       outline: var(--focus-ring);
-      outline-offset: var(--focus-ring-offset);
+      outline-offset: calc(var(--focus-ring-offset) * -1);
     }
 
     .metadata {
@@ -328,8 +324,9 @@ export class SettingsFeedPreview extends LitElement {
     .engagement {
       display: flex;
       min-height: 1.25rem;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 1.25rem;
+      gap: 0.25rem 1.25rem;
       margin-top: 0.625rem;
       color: var(--color-bluesky-text-secondary);
       font-size: 0.75rem;
@@ -348,12 +345,56 @@ export class SettingsFeedPreview extends LitElement {
       font-size: 1rem;
     }
 
+    /* Movement chip and "Why? ›" in one pill at the end of the row. */
+    .rank-pill {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      min-width: 0;
+      flex: none;
+      align-items: center;
+      margin-left: auto;
+      padding: 0.125rem 0.625rem;
+      border: 1px solid var(--color-bluesky-pill-border);
+      border-radius: 999px;
+      background: var(--color-bluesky-pill);
+    }
+
+    .pill-sep {
+      margin: 0 0.4rem;
+      color: var(--color-text-muted);
+      font-weight: 700;
+    }
+
+    .why-btn {
+      position: relative;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--color-text-link);
+      font: inherit;
+      font-size: 0.75rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    /* A 44px-high tap area without making the pill taller. */
+    .why-btn::after {
+      position: absolute;
+      inset: -0.875rem -0.5rem;
+      content: "";
+    }
+
+    .why-btn:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
+    }
+
     .movement {
       display: inline-flex;
       flex: none;
       align-items: center;
       gap: 0.125rem;
-      margin-left: auto;
       color: var(--color-text-muted);
       font-size: 0.6875rem;
       font-variant-numeric: tabular-nums;
@@ -376,10 +417,6 @@ export class SettingsFeedPreview extends LitElement {
 
     .movement.new {
       color: var(--color-text-link);
-    }
-
-    .movement.unchanged {
-      color: var(--color-text-muted);
     }
 
     .post-body {
@@ -499,7 +536,7 @@ export class SettingsFeedPreview extends LitElement {
 
     @media (prefers-reduced-motion: reduce) {
       .card {
-        transition-duration: 80ms;
+        transition: none;
       }
     }
   `;
@@ -507,18 +544,10 @@ export class SettingsFeedPreview extends LitElement {
   protected willUpdate(changed: PropertyValues<this>): void {
     if (changed.has("items")) {
       this.failedImageUrls = new Set();
-      const interruptedAnimation = this.isAnimating;
-      if (interruptedAnimation) this.cancelActiveAnimation();
+      if (this.isAnimating) this.cancelActiveAnimation();
       this.currentSlate = [...this.items];
       this.currentPage = Math.min(this.currentPage, this.totalPagesFor(this.currentSlate));
       this.renderedItems = this.pageItems(this.currentSlate, this.currentPage);
-      if (interruptedAnimation || this.currentSlate.length === 0) {
-        // A feed switch or lifecycle refresh supersedes the old comparison
-        // origin, so the incoming baseline settles to unchanged markers.
-        this.comparisonItems = this.currentSlate;
-      } else if (this.comparisonItems.length === 0) {
-        this.comparisonItems = this.currentSlate;
-      }
     }
   }
 
@@ -539,7 +568,6 @@ export class SettingsFeedPreview extends LitElement {
       this.currentPage = nextPage;
       if (fromItems || supersedesAnimation) {
         this.currentSlate = current;
-        this.comparisonItems = current;
         this.renderedItems = currentVisible;
         this.removedUris = new Set();
         this.newUris = new Set();
@@ -549,21 +577,13 @@ export class SettingsFeedPreview extends LitElement {
       }
       const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (reducedMotion) {
-        const animation = this.animate([{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }], {
-          duration: PREVIEW_ANIMATION_TIMINGS.reducedMotion,
-          easing: "ease-out",
-        });
-        const animationFinished = this.waitForAnimation(animation);
-        this.comparisonItems = current;
+        // No animation at all: the new order appears in one render.
         this.currentSlate = next;
         this.renderedItems = nextVisible;
         await this.updateComplete;
-        if (!this.isCurrentAnimation(animationOperation)) return;
-        await animationFinished;
         return;
       }
 
-      this.comparisonItems = current;
       // Only the visible page participates in the animation. The complete
       // `next` slate is still adopted below so pagination exposes every
       // off-page change as soon as the transition finishes.
@@ -638,9 +658,8 @@ export class SettingsFeedPreview extends LitElement {
       if (this.isCurrentAnimation(animationOperation)) {
         // Re-assert the final page before marking the animation idle so a
         // delayed Lit update can never leave a card paired with the wrong
-        // comparison badge.
+        // movement chip.
         this.currentSlate = next;
-        this.comparisonItems = current;
         this.currentPage = nextPage;
         this.renderedItems = nextVisible;
         this.removedUris = new Set();
@@ -655,7 +674,6 @@ export class SettingsFeedPreview extends LitElement {
     if (this.isAnimating) this.cancelActiveAnimation();
     const settled = [...items];
     this.currentSlate = settled;
-    this.comparisonItems = settled;
     this.currentPage = 1;
     this.renderedItems = settled.slice(0, PREVIEW_PAGE_SIZE);
     this.removedUris = new Set();
@@ -706,12 +724,18 @@ export class SettingsFeedPreview extends LitElement {
     }
     const totalPages = this.totalPagesFor(this.currentSlate);
     const paginationDisabled = this.loading || this.phase !== "idle";
+    // Chips compare with the opening feed and show only once a run has
+    // finished. Without a baseline there is nothing to compare with.
+    const movements =
+      this.phase === "idle" && this.baselineItems.length > 0
+        ? previewMovement(this.baselineItems, this.currentSlate).byUri
+        : null;
     return html`
-      <div class="feed ${this.phase}" aria-live="polite">
+      <div class="feed ${this.phase}">
         ${repeat(
           this.renderedItems,
           (item) => item.atUri,
-          (item) => this.renderCard(item),
+          (item) => this.renderCard(item, movements),
         )}
       </div>
       ${
@@ -863,16 +887,29 @@ export class SettingsFeedPreview extends LitElement {
     </div>`;
   }
 
-  private renderCard(item: FeedItemView) {
+  /**
+   * Puts focus on a post's "Why? ›" without scrolling: the post with `uri`, or
+   * the first post when `uri` is null or not on this page.
+   */
+  focusWhyButton(uri: string | null): void {
+    const cards = [...this.renderRoot.querySelectorAll<HTMLElement>(".feed > [data-uri]")];
+    const card = (uri === null ? null : cards.find((c) => c.dataset["uri"] === uri)) ?? cards[0];
+    card?.querySelector<HTMLButtonElement>(".why-btn")?.focus({ preventScroll: true });
+  }
+
+  private openWhy(uri: string): void {
+    this.dispatchEvent(
+      new CustomEvent("open-why", { detail: { uri }, bubbles: true, composed: true }),
+    );
+  }
+
+  private renderCard(item: FeedItemView, movements: Map<string, PostMovement> | null) {
     const source = generatorPresentation(item.generators[0]?.name);
     const displayName = item.displayName || item.author;
     const handle = item.author.startsWith("@") ? item.author : `@${item.author}`;
     const postAge = compactRelativeTime(item.createdAt);
     const postUrl = blueskyPostUrl(item);
-    const movement = rankMovement(item.atUri, this.comparisonItems, this.currentSlate);
-    const delta = movement.delta === null ? "" : String(Math.abs(movement.delta));
-    const movementText =
-      movement.kind === "new" ? "New" : movement.kind === "unchanged" ? "" : delta;
+    const chip = movementChip(movements?.get(item.atUri));
     const removedItems = this.renderedItems.filter((candidate) =>
       this.removedUris.has(candidate.atUri),
     );
@@ -912,31 +949,51 @@ export class SettingsFeedPreview extends LitElement {
                 renderCount("heart", item.likeCount, "like", "likes"),
               ]
         }
-        <span
-          class="movement ${movement.kind}"
-          aria-label=${movement.label}
-          title=${movement.label}
-        >
-          <wa-icon library="app" name=${movement.icon}></wa-icon>${movementText || nothing}
+        <span class="rank-pill">
+          ${
+            chip
+              ? html`<span
+                    class="movement ${chip.kind}"
+                    aria-label=${chip.label}
+                    title=${chip.label}
+                  >
+                    <wa-icon library="app" name=${chip.icon}></wa-icon>${chip.text}
+                  </span>
+                  <span class="pill-sep" aria-hidden="true">·</span>`
+              : nothing
+          }
+          <button
+            class="why-btn"
+            type="button"
+            aria-label="Why? See why the post by ${displayName} is in your feed"
+            @click=${() => {
+              this.openWhy(item.atUri);
+            }}
+          >
+            Why? <span aria-hidden="true">›</span>
+          </button>
         </span>
       </div>
     `;
-    const className = `card ${item.isPartial ? "partial" : ""} ${this.removedUris.has(item.atUri) ? "removed" : ""} ${this.newUris.has(item.atUri) ? "new" : ""}`;
+    const className = `card ${postUrl ? "linked" : ""} ${item.isPartial ? "partial" : ""} ${this.removedUris.has(item.atUri) ? "removed" : ""} ${this.newUris.has(item.atUri) ? "new" : ""}`;
     const style = `--removal-delay:${String(removalDelay)}ms;--reveal-delay:${String(revealDelay)}ms`;
-    return postUrl
-      ? html`<a
-          class=${className}
-          data-uri=${item.atUri}
-          style=${style}
-          href=${postUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Open post by ${item.displayName || item.author} in Bluesky"
-          >${content}</a
-        >`
-      : html`<article class=${className} data-uri=${item.atUri} style=${style}>
-          ${content}
-        </article>`;
+    // The link is a sibling of the content (not its parent) so the "Why? ›"
+    // button is not nested inside a link. It comes last so it paints over any
+    // positioned media; the pill has a z-index and stays above it.
+    return html`<article class=${className} data-uri=${item.atUri} style=${style}>
+      ${content}
+      ${
+        postUrl
+          ? html`<a
+              class="card-link"
+              href=${postUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Open post by ${displayName} in Bluesky"
+            ></a>`
+          : nothing
+      }
+    </article>`;
   }
 }
 

@@ -19,6 +19,16 @@ function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
 }
 
+/** A load's diagnostics: the detail's own, else the feed list entry's, else none. */
+function diagnosticsFor(
+  detail: Pick<FeedDetailResponse, "generatorDiagnostics">,
+  listed?: GeneratorDiagnostic[] | null,
+): GeneratorDiagnostic[] {
+  return detail.generatorDiagnostics && detail.generatorDiagnostics.length > 0
+    ? detail.generatorDiagnostics
+    : (listed ?? []);
+}
+
 function generatorLabel(name: string): string {
   switch (name) {
     case "followed_users":
@@ -100,6 +110,8 @@ export class SettingsPreviewStore {
   activeFeed: AlgorithmId | null = null;
   baselineItems: FeedItemView[] = [];
   displayedItems: FeedItemView[] = [];
+  /** The generator diagnostics of the same load as `displayedItems`. */
+  displayedGeneratorDiagnostics: GeneratorDiagnostic[] = [];
   baselineFilteringCounts: FilteringCounts = { ...EMPTY_FILTERING_COUNTS };
   displayedFilteringCounts: FilteringCounts = { ...EMPTY_FILTERING_COUNTS };
   baselineRequestId: string | null = null;
@@ -164,6 +176,7 @@ export class SettingsPreviewStore {
     this.activeFeed = null;
     this.baselineItems = [];
     this.displayedItems = [];
+    this.displayedGeneratorDiagnostics = [];
     this.baselineFilteringCounts = { ...EMPTY_FILTERING_COUNTS };
     this.displayedFilteringCounts = { ...EMPTY_FILTERING_COUNTS };
     this.baselineRequestId = null;
@@ -204,6 +217,7 @@ export class SettingsPreviewStore {
     this.activeFeed = feedName;
     this.baselineItems = [];
     this.displayedItems = [];
+    this.displayedGeneratorDiagnostics = [];
     this.baselineFilteringCounts = { ...EMPTY_FILTERING_COUNTS };
     this.displayedFilteringCounts = { ...EMPTY_FILTERING_COUNTS };
     this.baselineRequestId = null;
@@ -260,6 +274,7 @@ export class SettingsPreviewStore {
         this.setBaseline(
           transformFeedItems(detail.items),
           detail.filteringCounts,
+          diagnosticsFor(detail, latest.generatorDiagnostics),
           latest.requestId,
           latest.generatedAt,
           this.displayRevision === initialDisplayRevision,
@@ -275,6 +290,7 @@ export class SettingsPreviewStore {
         this.setBaseline(
           transformFeedItems(detail.items),
           detail.filteringCounts,
+          diagnosticsFor(detail),
           null,
           detail.generatedAt,
           this.displayRevision === initialDisplayRevision,
@@ -290,6 +306,7 @@ export class SettingsPreviewStore {
         this.setBaseline(
           transformFeedItems(staleDetail.items),
           staleDetail.filteringCounts,
+          diagnosticsFor(staleDetail, latest?.generatorDiagnostics),
           staleRequestId,
           staleDetail.generatedAt,
           this.displayRevision === initialDisplayRevision,
@@ -377,6 +394,7 @@ export class SettingsPreviewStore {
       this.setBaseline(
         transformFeedItems(detail.items),
         detail.filteringCounts,
+        diagnosticsFor(detail, latest.generatorDiagnostics),
         latest.requestId,
         latest.generatedAt,
         true,
@@ -549,6 +567,7 @@ export class SettingsPreviewStore {
         this.setBaseline(
           transformFeedItems(detail.items),
           detail.filteringCounts,
+          diagnosticsFor(detail),
           request.kind === "detail" ? request.requestId : null,
           detail.generatedAt,
           true,
@@ -595,6 +614,7 @@ export class SettingsPreviewStore {
   acceptPreview(preview: GeneratedSettingsPreview): void {
     if (preview.feedName !== this.activeFeed || preview.generation !== this.feedGeneration) return;
     this.displayedItems = preview.items;
+    this.displayedGeneratorDiagnostics = preview.generatorDiagnostics;
     this.displayedFilteringCounts = preview.filteringCounts;
     this.setDisplayedRequest({ kind: "preview", requestId: preview.requestId });
     this.pendingPreview = preview.filteringCounts.blockCheckUnavailableCount ? preview : null;
@@ -624,6 +644,7 @@ export class SettingsPreviewStore {
   private setBaseline(
     items: FeedItemView[],
     filteringCounts: FilteringCounts,
+    generatorDiagnostics: GeneratorDiagnostic[],
     requestId: string | null,
     generatedAt: string | null,
     replaceDisplayed: boolean,
@@ -633,6 +654,7 @@ export class SettingsPreviewStore {
     this.baselineFilteringCounts = { ...filteringCounts };
     if (replaceDisplayed) {
       this.displayedItems = [...items];
+      this.displayedGeneratorDiagnostics = [...generatorDiagnostics];
       this.displayedFilteringCounts = { ...filteringCounts };
       const displayedRequestId = requestId ?? previewRequestId;
       this.setDisplayedRequest(

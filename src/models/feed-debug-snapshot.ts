@@ -139,6 +139,18 @@ export function recordedRankScore(
   );
 }
 
+/** The highest recorded rank score among `items`, or null when none has one. */
+export function topRecordedRankScore(
+  items: readonly Pick<FeedItemView, "rankScore" | "politicsAdjustment" | "modelScores">[],
+): number | null {
+  let top: number | null = null;
+  for (const item of items) {
+    const score = recordedRankScore(item);
+    if (score !== null && (top === null || score > top)) top = score;
+  }
+  return top;
+}
+
 export function transformFeedItems(apiItems: ApiFeedItem[] | null | undefined): FeedItemView[] {
   return (apiItems ?? []).map((item, index) => ({
     atUri: item.atUri,

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ApiFeedItem, FeedDetailResponse } from "../models/feed-debug-snapshot";
+import type {
+  ApiFeedItem,
+  FeedDetailResponse,
+  GeneratorDiagnostic,
+} from "../models/feed-debug-snapshot";
 import { FeedApiError, type FeedPreferences } from "../services/types";
 import type { RootStore } from "../stores/root-store";
 import { SettingsPreviewStore } from "../stores/settings-preview-store";
@@ -830,5 +834,151 @@ describe("SettingsPreviewStore", () => {
     expect(acceptFeedPreview).not.toHaveBeenCalled();
     expect(store.activeFeed).toBe("random");
     expect(store.displayedItems.map((item) => item.atUri)).toEqual(randomItems);
+  });
+});
+
+describe("SettingsPreviewStore displayed generator diagnostics", () => {
+  function diagnostic(name: string): GeneratorDiagnostic {
+    return {
+      name,
+      weight: 0.5,
+      requestedCount: 10,
+      returnedCount: 8,
+      contributedCount: 5,
+      status: "success",
+      reason: null,
+      mode: "primary",
+    };
+  }
+  const names = (store: SettingsPreviewStore): string[] =>
+    store.displayedGeneratorDiagnostics.map((item) => item.name);
+
+  function listedFeed(requestId: string, generatedAt: string, diagnostics: GeneratorDiagnostic[]) {
+    return {
+      feeds: [
+        {
+          requestId,
+          generatedAt,
+          feedName: "your-feed",
+          apiReleaseSha: null,
+          generatorDiagnostics: diagnostics,
+        },
+      ],
+    };
+  }
+
+  it("belongs to the opening feed: the detail's own, else the feed list entry's", async () => {
+    const { root, listFeeds, getFeedDetail } = harness();
+    listFeeds.mockResolvedValue(
+      listedFeed("baseline-1", new Date().toISOString(), [diagnostic("listed")]),
+    );
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    expect(names(store)).toEqual(["listed"]);
+
+    const own = detail("baseline-1", ["a", "b"]);
+    own.generatorDiagnostics = [diagnostic("own")];
+    getFeedDetail.mockResolvedValue(own);
+    await store.activateFeed("random");
+    await store.activateFeed("your-feed");
+    expect(names(store)).toEqual(["own"]);
+  });
+
+  it("follows an accepted preview", async () => {
+    const { root, getFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const next = detail("preview-1", ["b", "a", "new"]);
+    next.generatorDiagnostics = [diagnostic("preview")];
+    getFeedPreview.mockResolvedValue(next);
+
+    const preview = await store.preview({ freshness: 2 });
+    if (!preview) throw new Error("Expected a preview");
+    store.acceptPreview(preview);
+
+    expect(names(store)).toEqual(["preview"]);
+  });
+
+  it("follows a newer feed load", async () => {
+    const baselineGeneratedAt = new Date(Date.now() - 60_000).toISOString();
+    const newerGeneratedAt = new Date().toISOString();
+    const { root, listFeeds, getFeedDetail } = harness(baselineGeneratedAt);
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    listFeeds.mockResolvedValueOnce(
+      listedFeed("served-2", newerGeneratedAt, [diagnostic("served-2")]),
+    );
+    getFeedDetail.mockResolvedValueOnce(detail("served-2", ["x"], newerGeneratedAt));
+
+    await store.refreshBaselineIfNew("your-feed");
+
+    expect(names(store)).toEqual(["served-2"]);
+  });
+
+  it("follows a block-check retry", async () => {
+    const { root, getFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const patch = { freshness: 2 };
+    const partial = detail("preview-1", ["first", "last"]);
+    partial.filteringCounts.blockCheckUnavailableCount = 1;
+    partial.generatorDiagnostics = [diagnostic("partial")];
+    const recovered = detail("preview-1", ["first", "recovered", "last"]);
+    recovered.generatorDiagnostics = [diagnostic("recovered")];
+    getFeedPreview.mockResolvedValueOnce(partial).mockResolvedValueOnce(recovered);
+
+    const generated = await store.preview(patch);
+    if (!generated) throw new Error("Expected a partial preview");
+    const displayable = await store.acceptGeneratedPreview(generated, patch);
+    if (!displayable) throw new Error("Expected verified cards");
+    store.acceptPreview(displayable);
+    expect(names(store)).toEqual(["partial"]);
+
+    await store.retryBlockCheck(patch, () => true);
+
+    expect(names(store)).toEqual(["recovered"]);
+  });
+
+  it("is left alone by a baseline that does not replace the displayed items", async () => {
+    const { root, listFeeds, getFeedPreview } = harness();
+    const pendingBaseline = deferred<Awaited<ReturnType<typeof listFeeds>>>();
+    listFeeds.mockReturnValueOnce(pendingBaseline.promise);
+    const next = detail("preview-1", ["b", "a", "new"]);
+    next.generatorDiagnostics = [diagnostic("preview")];
+    getFeedPreview.mockResolvedValue(next);
+    const store = new SettingsPreviewStore(root);
+
+    const activation = store.activateFeed("your-feed");
+    const preview = await store.preview({ freshness: 2 });
+    if (preview) store.acceptPreview(preview);
+    pendingBaseline.resolve(
+      listedFeed("baseline-1", new Date().toISOString(), [diagnostic("late-baseline")]),
+    );
+    await activation;
+
+    expect(store.displayedItems.map((item) => item.atUri)).toEqual(["b", "a", "new"]);
+    expect(names(store)).toEqual(["preview"]);
+  });
+
+  it("is cleared when the feed is switched and on reset", async () => {
+    const { root, listFeeds } = harness();
+    listFeeds.mockResolvedValue(
+      listedFeed("baseline-1", new Date().toISOString(), [diagnostic("listed")]),
+    );
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    expect(names(store)).toEqual(["listed"]);
+
+    const pending = deferred<Awaited<ReturnType<typeof listFeeds>>>();
+    listFeeds.mockReturnValueOnce(pending.promise);
+    const switching = store.activateFeed("random");
+    expect(names(store)).toEqual([]);
+    pending.resolve(
+      listedFeed("baseline-1", new Date().toISOString(), [diagnostic("random-listed")]),
+    );
+    await switching;
+
+    store.reset();
+    expect(names(store)).toEqual([]);
   });
 });
