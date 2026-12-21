@@ -3,17 +3,19 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // The api's id for a user's document: the DID without its leading
+    // did:plc:, or the full DID for any other kind (e.g. did:web:…).
     function userDocId(did) {
-      return did.startsWith('did:plc:') ? did.slice(8) : did;
+      return did.replace('^did:plc:', '');
     }
 
-    // Existing backend document paths — docId strips did:plc: prefix
+    // Backend documents. Only their signed-in owner reads them.
     match /users/{docId} {
-      allow read: if docId == userDocId(request.auth.uid);
+      allow read: if request.auth != null && docId == userDocId(request.auth.uid);
     }
 
     match /users/{docId}/feed_debug/{requestId} {
-      allow read: if docId == userDocId(request.auth.uid);
+      allow read: if request.auth != null && docId == userDocId(request.auth.uid);
     }
 
     // Feedback notes (#173): each one holds the note and the sender's
