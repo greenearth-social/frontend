@@ -1,6 +1,7 @@
 // @vitest-environment node
 /**
- * Security-rule tests for the feedback collection (#173).
+ * Security-rule tests for the feedback collection (#173) and the users
+ * documents (#182).
  *
  * They need the Firestore emulator, and are skipped without it (as in CI).
  * They load firestore.rules into a separate demo project, so they never read
@@ -96,12 +97,27 @@ async function loadRules(): Promise<void> {
   const body = (await response.json()) as {
     issues?: { severity?: string; description?: string }[];
   };
-  const errors = (body.issues ?? []).filter((issue) => issue.severity === "ERROR");
-  if (!response.ok || errors.length > 0) {
+  // Any issue fails, warnings included: a warning can mean a rule that never matches.
+  const issues = body.issues ?? [];
+  if (!response.ok || issues.length > 0) {
     throw new Error(
-      `The emulator refused firestore.rules: ${JSON.stringify(errors.length ? errors : body)}`,
+      `The emulator reported issues in firestore.rules: ${JSON.stringify(issues.length ? issues : body)}`,
     );
   }
+}
+
+/** Writes a document as the emulator's owner, which bypasses the rules. */
+async function seed(path: string): Promise<void> {
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  const response = await fetch(
+    `http://${EMULATOR_HOST}/v1/projects/${PROJECT_ID}/databases/(default)/documents/${encoded}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer owner" },
+      body: JSON.stringify({ fields: { seeded: { booleanValue: true } } }),
+    },
+  );
+  if (!response.ok) throw new Error(`Could not seed ${path}: ${String(response.status)}`);
 }
 
 async function clearDemoProject(): Promise<void> {
@@ -367,5 +383,85 @@ describe.skipIf(!EMULATOR_HOST)("feedback rules (Firestore emulator)", () => {
       await create(alice, validNote(), id);
       await expectDenied(create(alice, validNote(), id));
     });
+  });
+});
+
+describe.skipIf(!EMULATOR_HOST)("user document rules (Firestore emulator)", () => {
+  // The api stores a did:plc: user under the DID without that prefix, and any
+  // other kind of DID under the full DID.
+  const ALICE_ID = ALICE.slice("did:plc:".length);
+  const WEB = "did:web:example.com";
+  const REQUEST_ID = "req-1";
+
+  let alice: Firestore;
+  let bob: Firestore;
+  let signedOut: Firestore;
+  let web: Firestore;
+  let firstApp = 0;
+
+  async function seedUser(docId: string): Promise<void> {
+    await seed(`users/${docId}`);
+    await seed(`users/${docId}/feed_debug/${REQUEST_ID}`);
+  }
+
+  async function expectReadable(db: Firestore, docId: string): Promise<void> {
+    const user = await getDoc(doc(db, "users", docId));
+    expect(user.exists()).toBe(true);
+    const debug = await getDoc(doc(db, "users", docId, "feed_debug", REQUEST_ID));
+    expect(debug.exists()).toBe(true);
+  }
+
+  async function expectUnreadable(db: Firestore, docId: string): Promise<void> {
+    await expectDenied(getDoc(doc(db, "users", docId)));
+    await expectDenied(getDoc(doc(db, "users", docId, "feed_debug", REQUEST_ID)));
+  }
+
+  beforeAll(async () => {
+    setLogLevel("silent");
+    await loadRules();
+    firstApp = apps.length;
+    alice = client(ALICE);
+    bob = client(BOB);
+    signedOut = client(null);
+    web = client(WEB);
+  });
+
+  beforeEach(async () => {
+    await clearDemoProject();
+    await seedUser(ALICE_ID);
+    await seedUser(ALICE);
+    await seedUser(WEB);
+    await seedUser("example.com");
+  });
+
+  afterAll(async () => {
+    // Only this block's clients: the feedback block deletes its own.
+    await Promise.all(apps.slice(firstApp).map((app) => deleteApp(app)));
+  });
+
+  it("let a signed-in did:plc: user read their own user and feed_debug docs", async () => {
+    await expectReadable(alice, ALICE_ID);
+  });
+
+  it("refuse another user", async () => {
+    await expectUnreadable(bob, ALICE_ID);
+  });
+
+  it("refuse a signed-out client", async () => {
+    await expectUnreadable(signedOut, ALICE_ID);
+    await expectUnreadable(signedOut, WEB);
+  });
+
+  it("refuse a did:plc: user the doc under their full DID", async () => {
+    await expectUnreadable(alice, ALICE);
+  });
+
+  it("let a non-plc DID read its own docs under the full DID", async () => {
+    await expectReadable(web, WEB);
+  });
+
+  it("refuse a non-plc DID a doc under a shortened id", async () => {
+    await expectUnreadable(web, "example.com");
+    await expectUnreadable(web, ALICE_ID);
   });
 });
