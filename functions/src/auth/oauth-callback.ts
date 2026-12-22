@@ -15,6 +15,7 @@ import {
   fetchAuthServerMetadata,
 } from "./auth-discovery.js";
 import { publicHttpsRequest, responseHeader } from "./safe-http.js";
+import { deletionPending, persistLoginGrant } from "./oauth-grants.js";
 
 const OAUTH_REQUEST_TIMEOUT_MS = 10_000;
 const OAUTH_RESPONSE_LIMIT_BYTES = 64 * 1024;
@@ -98,6 +99,11 @@ export async function oauthCallbackHandler(req: Request, res: Response): Promise
     // 2. Validate the callback issuer against the issuer bound at OAuth start.
     if (session.authServerIssuer !== iss) {
       redirectOAuthFailure(res, "callback_failed", "Issuer mismatch");
+      return;
+    }
+
+    if (session.expectedDid && await deletionPending(session.expectedDid)) {
+      redirectOAuthFailure(res, "callback_failed", "Account deletion in progress");
       return;
     }
 
@@ -195,11 +201,13 @@ export async function oauthCallbackHandler(req: Request, res: Response): Promise
       return;
     }
 
-    let tokenData: { access_token?: string; sub?: string };
+    let tokenData: { access_token?: string; sub?: string; refresh_token?: string; scope?: string };
     try {
       tokenData = JSON.parse(tokenRes.body.toString("utf8")) as {
         access_token?: string;
         sub?: string;
+        refresh_token?: string;
+        scope?: string;
       };
     } catch {
       redirectOAuthFailure(res, "callback_failed", "Token response invalid");
@@ -239,6 +247,28 @@ export async function oauthCallbackHandler(req: Request, res: Response): Promise
         redirectOAuthFailure(res, "callback_failed", message);
         return;
       }
+    }
+
+    // 4b. Persist the grant so an admin (or the user) can revoke it later. A grant we cannot
+    // store is a grant we cannot revoke, so fail the login closed. Providers that issue no
+    // refresh token leave no long-lived grant to store.
+    if (tokenData.refresh_token) {
+      const stored = await persistLoginGrant({
+        did,
+        issuer: session.authServerIssuer,
+        scope: tokenData.scope ?? "",
+        refreshToken: tokenData.refresh_token,
+        dpopPrivateJwk,
+      });
+      if (!stored) {
+        redirectOAuthFailure(res, "callback_failed", "Failed to store OAuth grant");
+        return;
+      }
+    }
+
+    if (await deletionPending(did)) {
+      redirectOAuthFailure(res, "callback_failed", "Account deletion in progress");
+      return;
     }
 
     // 5. Mint Firebase custom token
@@ -302,11 +332,23 @@ export async function oauthCallbackHandler(req: Request, res: Response): Promise
 }
 
 export const oauthCallback = onRequest(
-  { secrets: ["BLUESKY_OAUTH_CLIENT_PRIVATE_KEY", "OAUTH_STATE_ENCRYPTION_KEY"] },
+  {
+    secrets: [
+      "BLUESKY_OAUTH_CLIENT_PRIVATE_KEY",
+      "OAUTH_STATE_ENCRYPTION_KEY",
+      "OAUTH_SESSION_ENCRYPTION_KEY",
+    ],
+  },
   oauthCallbackHandler,
 );
 
 export const oauthCallbackStage = onRequest(
-  { secrets: ["BLUESKY_OAUTH_CLIENT_PRIVATE_KEY_STAGE", "OAUTH_STATE_ENCRYPTION_KEY"] },
+  {
+    secrets: [
+      "BLUESKY_OAUTH_CLIENT_PRIVATE_KEY_STAGE",
+      "OAUTH_STATE_ENCRYPTION_KEY",
+      "OAUTH_SESSION_ENCRYPTION_KEY_STAGE",
+    ],
+  },
   oauthCallbackHandler,
 );
