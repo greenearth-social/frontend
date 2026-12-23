@@ -247,9 +247,9 @@ The same rules and indexes are configured independently for both named databases
 Stage deployments target only `greenearth-stage`; production deployments target
 only `greenearth-prod`. The shared deployment helper also idempotently enables
 `expires_at` TTL on `feed_cache`, `seen_posts`, `discarded_posts`, `feed_debug`,
-`feed_snapshots`, `followed_users_cache`, and `user_history_cache`. Firebase
-checks function source and configuration hashes and skips unchanged functions
-rather than creating unnecessary revisions.
+`feed_snapshots`, `followed_users_cache`, `user_history_cache`, `preview_piles`,
+and `preview_block_statuses`. Firebase checks function source and configuration
+hashes and skips unchanged functions rather than creating unnecessary revisions.
 
 This repository is the sole source of truth for Firebase rules, indexes, TTL
 policies, emulators, Functions, and Hosting. API deployments do not mutate this
@@ -262,7 +262,10 @@ ordering applies to the user-history cache: API cache writes require the
 `user_history_cache.*` exemption described below. Deploying the API first does
 not break feed generation because cache writes fail open, but it prevents the
 cache from populating and sends every request back through the uncached
-Elasticsearch path.
+Elasticsearch path. The ordering also applies to `preview_piles` and
+`preview_block_statuses`. API writes to them fail softly: if they are rejected,
+settings previews still work, but every ranking-only change runs the full
+pipeline.
 
 ### Single-field index exemptions
 
@@ -277,6 +280,10 @@ The current exemptions are:
   potentially large arrays maintained by the followed-users cache.
 - `user_history_cache.*` — all fields in each user-history cache document,
   including the array of base64-encoded post embeddings.
+- `preview_piles.*` — the scored candidates, with embeddings, of a settings
+  preview's last full run, kept for re-ranking (#143).
+- `preview_block_statuses.*` — the block status of each author in that pile,
+  keyed by DID (#143).
 
 These cache collections are read by document ID and do not need field indexes.
 

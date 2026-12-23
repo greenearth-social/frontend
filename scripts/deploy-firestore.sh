@@ -47,6 +47,8 @@ readonly TTL_COLLECTIONS=(
   feed_snapshots
   followed_users_cache
   user_history_cache
+  preview_piles
+  preview_block_statuses
 )
 
 for collection in "${TTL_COLLECTIONS[@]}"; do

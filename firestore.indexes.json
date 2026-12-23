@@ -31,6 +31,16 @@
       "indexes": []
     },
     {
+      "collectionGroup": "preview_piles",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "preview_block_statuses",
+      "fieldPath": "*",
+      "indexes": []
+    },
+    {
       "collectionGroup": "feed_cache",
       "fieldPath": "items",
       "indexes": []
