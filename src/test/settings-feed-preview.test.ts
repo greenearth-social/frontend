@@ -168,9 +168,10 @@ describe("settings feed chips against the opening feed", () => {
     vi.useFakeTimers();
     const matchMedia = mockReducedMotion(false);
     const originalAnimate = HTMLElement.prototype.animate;
+    const moves: Array<() => void> = [];
     Object.defineProperty(HTMLElement.prototype, "animate", {
       configurable: true,
-      value: vi.fn(() => ({ finished: Promise.resolve() })),
+      value: vi.fn(() => ({ finished: new Promise<void>((resolve) => moves.push(resolve)) })),
     });
     const opening = ["a", "b", "c"].map(item);
     const element = document.createElement("settings-feed-preview");
@@ -181,7 +182,15 @@ describe("settings feed chips against the opening feed", () => {
 
     try {
       const finished = element.animateTo(["c", "a", "b"].map(item));
-      await vi.advanceTimersByTimeAsync(PREVIEW_ANIMATION_TIMINGS.fadeOut);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(element.shadowRoot?.querySelector(".feed")?.classList).toContain("move");
+      expect(moves.length).toBeGreaterThan(0);
+      expect(element.shadowRoot?.querySelector(".movement")).toBeNull();
+      moves.splice(0).forEach((resolve) => {
+        resolve();
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(element.shadowRoot?.querySelector(".feed")?.classList).toContain("fade-in");
       expect(element.shadowRoot?.querySelector(".movement")).toBeNull();
       await vi.runAllTimersAsync();
       await finished;
@@ -557,6 +566,84 @@ describe("settings feed movement presentation", () => {
       await finished;
       await element.updateComplete;
       expect(element.shadowRoot?.querySelector(".feed")?.classList).toContain("idle");
+    } finally {
+      element.remove();
+      Object.defineProperty(HTMLElement.prototype, "animate", {
+        configurable: true,
+        value: originalAnimate,
+      });
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["given the list on screen", true],
+    ["without it", false],
+  ])("starts a pure reorder moving without any delay, %s", async (_name, passesShownList) => {
+    vi.useFakeTimers();
+    const originalAnimate = HTMLElement.prototype.animate;
+    const animate = vi.fn(() => ({ finished: Promise.resolve() }));
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      value: animate,
+    });
+    const shown = ["a", "b", "c"].map(item);
+    const element = document.createElement("settings-feed-preview");
+    element.items = shown;
+    document.body.appendChild(element);
+    await element.updateComplete;
+
+    try {
+      const finished = element.animateTo(
+        ["c", "a", "b"].map(item),
+        passesShownList ? shown : undefined,
+      );
+      // No time passes: only pending renders and promises run.
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(animate).toHaveBeenCalledTimes(3);
+      expect(element.shadowRoot?.querySelector(".card.removed")).toBeNull();
+
+      await vi.advanceTimersByTimeAsync(PREVIEW_ANIMATION_TIMINGS.fadeIn);
+      await finished;
+      expect(element.shadowRoot?.querySelector(".feed")?.classList).toContain("idle");
+    } finally {
+      element.remove();
+      Object.defineProperty(HTMLElement.prototype, "animate", {
+        configurable: true,
+        value: originalAnimate,
+      });
+      vi.useRealTimers();
+    }
+  });
+
+  it("fades departures out for the full time before anything moves", async () => {
+    vi.useFakeTimers();
+    const originalAnimate = HTMLElement.prototype.animate;
+    const animate = vi.fn(() => ({ finished: Promise.resolve() }));
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      value: animate,
+    });
+    const element = document.createElement("settings-feed-preview");
+    element.items = ["a", "b", "c", "d"].map(item);
+    document.body.appendChild(element);
+    await element.updateComplete;
+    const fullFade = PREVIEW_ANIMATION_TIMINGS.fadeOut + deletionCascadeDelay(1, 2);
+
+    try {
+      const finished = element.animateTo(["d", "c"].map(item));
+      await vi.advanceTimersByTimeAsync(fullFade - 1);
+
+      expect(element.shadowRoot?.querySelector(".feed")?.classList).toContain("fade-out");
+      expect(element.shadowRoot?.querySelectorAll(".card.removed")).toHaveLength(2);
+      expect(animate).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(animate).toHaveBeenCalledTimes(2);
+
+      await vi.runAllTimersAsync();
+      await finished;
     } finally {
       element.remove();
       Object.defineProperty(HTMLElement.prototype, "animate", {
