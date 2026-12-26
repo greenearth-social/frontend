@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ApiFeedItem,
   FeedDetailResponse,
@@ -6,7 +6,10 @@ import type {
 } from "../models/feed-debug-snapshot";
 import { FeedApiError, type FeedPreferences } from "../services/types";
 import type { RootStore } from "../stores/root-store";
-import { SettingsPreviewStore } from "../stores/settings-preview-store";
+import {
+  SettingsPreviewStore,
+  type GeneratedSettingsPreview,
+} from "../stores/settings-preview-store";
 
 function apiItem(atUri: string): ApiFeedItem {
   return {
@@ -105,6 +108,23 @@ function deferred<T>(): {
     resolve = finish;
   });
   return { promise, resolve };
+}
+
+/** A detail whose posts named in `limited` came back without their details. */
+function partialDetail(uris: string[], limited: string[] = []): FeedDetailResponse {
+  const response = detail("preview-1", uris);
+  response.items = uris.map((uri) => ({ ...apiItem(uri), isPartial: limited.includes(uri) }));
+  response.filteringCounts.partialItemCount = limited.length;
+  return response;
+}
+
+/** What the page does before it asks for details: preview, accept, display. */
+async function showPreview(store: SettingsPreviewStore, patch: FeedPreferences): Promise<void> {
+  const generated = await store.preview(patch);
+  if (!generated) throw new Error("Expected a preview");
+  const accepted = await store.acceptGeneratedPreview(generated, patch);
+  if (!accepted) throw new Error("Expected an accepted preview");
+  store.acceptPreview(accepted);
 }
 
 describe("SettingsPreviewStore", () => {
@@ -475,21 +495,20 @@ describe("SettingsPreviewStore", () => {
       const { root, getFeedPreview } = harness();
       const store = new SettingsPreviewStore(root);
       await store.activateFeed("your-feed");
-      const partial = detail("preview-1", ["ranked"]);
-      partial.items = [{ ...apiItem("ranked"), isPartial: true }];
-      partial.filteringCounts.partialItemCount = 1;
-      partial.filteringCounts.unavailableCount = 1;
-      const hydrated = detail("preview-1", ["ranked"]);
-      getFeedPreview.mockReset().mockResolvedValueOnce(partial).mockResolvedValueOnce(hydrated);
+      getFeedPreview
+        .mockReset()
+        .mockResolvedValueOnce(partialDetail(["ranked"], ["ranked"]))
+        .mockResolvedValueOnce(partialDetail(["ranked"]));
 
-      const pending = store.preview({ freshness: 2 });
+      await showPreview(store, { freshness: 2 });
+      const filling = store.fillInDetails();
       await vi.advanceTimersByTimeAsync(300);
-      const preview = await pending;
+      await filling;
 
-      expect(getFeedPreview).toHaveBeenNthCalledWith(1, "preview-1");
-      expect(getFeedPreview).toHaveBeenNthCalledWith(2, "preview-1");
-      expect(preview?.items[0]?.isPartial).toBe(false);
-      expect(preview?.filteringCounts.partialItemCount).toBe(0);
+      expect(getFeedPreview.mock.calls).toEqual([["preview-1"], ["preview-1"]]);
+      expect(store.displayedItems[0]?.isPartial).toBe(false);
+      expect(store.displayedFilteringCounts.partialItemCount).toBe(0);
+      expect(store.warning).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -501,45 +520,28 @@ describe("SettingsPreviewStore", () => {
       const { root, acceptFeedPreview, getFeedPreview } = harness();
       const store = new SettingsPreviewStore(root);
       await store.activateFeed("your-feed");
-      const initial = detail("preview-1", ["one"]);
-      initial.items = [{ ...apiItem("one"), isPartial: true }];
-      initial.filteringCounts = {
-        ...initial.filteringCounts,
-        storedItemCount: 2,
-        unavailableCount: 1,
-        partialItemCount: 1,
-      };
-      const improving = detail("preview-1", ["one", "two"]);
-      if (!improving.items) throw new Error("Expected improving Preview items");
-      improving.items[1] = { ...apiItem("two"), isPartial: true };
-      improving.filteringCounts = {
-        ...improving.filteringCounts,
-        storedItemCount: 2,
-        unavailableCount: 1,
-        partialItemCount: 1,
-      };
-      const hydrated = detail("preview-1", ["one", "two"]);
       getFeedPreview
         .mockReset()
-        .mockResolvedValueOnce(initial)
-        .mockResolvedValueOnce(improving)
-        .mockResolvedValueOnce(hydrated);
-
-      const pending = store.preview({ freshness: 2 });
-      await vi.advanceTimersByTimeAsync(1_000);
-      const preview = await pending;
+        .mockResolvedValueOnce(partialDetail(["one", "two"], ["one", "two"]))
+        .mockResolvedValueOnce(partialDetail(["one", "two"], ["two"]))
+        .mockResolvedValueOnce(partialDetail(["one", "two"]));
       const patch = { freshness: 2 };
-      const accepted = preview ? await store.acceptGeneratedPreview(preview, patch) : null;
+
+      await showPreview(store, patch);
+      const filling = store.fillInDetails();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(store.displayedItems.map((item) => item.isPartial)).toEqual([false, true]);
+      expect(store.warning).toContain("1 ranked post is shown");
+      await vi.advanceTimersByTimeAsync(700);
+      await filling;
 
       expect(getFeedPreview).toHaveBeenCalledTimes(3);
-      expect(preview?.items.map((item) => item.atUri)).toEqual(["one", "two"]);
-      expect(preview?.items.every((item) => !item.isPartial)).toBe(true);
-      expect(preview?.filteringCounts.partialItemCount).toBe(0);
-      expect(acceptFeedPreview).toHaveBeenCalledWith("your-feed", "preview-1", patch, [
+      expect(store.displayedItems.map((item) => item.atUri)).toEqual(["one", "two"]);
+      expect(store.displayedItems.every((item) => !item.isPartial)).toBe(true);
+      expect(acceptFeedPreview).toHaveBeenCalledExactlyOnceWith("your-feed", "preview-1", patch, [
         "one",
         "two",
       ]);
-      expect(accepted?.items.map((item) => item.atUri)).toEqual(["one", "two"]);
     } finally {
       vi.useRealTimers();
     }
@@ -551,18 +553,14 @@ describe("SettingsPreviewStore", () => {
       const { root, getFeedPreview } = harness();
       const store = new SettingsPreviewStore(root);
       await store.activateFeed("your-feed");
-      const partial = detail("preview-1", ["ranked"]);
-      partial.items = [{ ...apiItem("ranked"), isPartial: true }];
-      partial.filteringCounts.partialItemCount = 1;
-      partial.filteringCounts.unavailableCount = 1;
-      getFeedPreview.mockReset().mockResolvedValue(partial);
+      getFeedPreview.mockReset().mockResolvedValue(partialDetail(["ranked"], ["ranked"]));
 
-      const pending = store.preview({ freshness: 2 });
+      await showPreview(store, { freshness: 2 });
+      const filling = store.fillInDetails();
       await vi.advanceTimersByTimeAsync(2_500);
-      const preview = await pending;
-      expect(preview).not.toBeNull();
-      if (preview) store.acceptPreview(preview);
+      await filling;
 
+      expect(getFeedPreview).toHaveBeenCalledTimes(4);
       expect(store.displayedItems[0]?.isPartial).toBe(true);
       expect(store.warning).toContain("1 ranked post is shown with limited details");
     } finally {
@@ -834,6 +832,199 @@ describe("SettingsPreviewStore", () => {
     expect(acceptFeedPreview).not.toHaveBeenCalled();
     expect(store.activeFeed).toBe("random");
     expect(store.displayedItems.map((item) => item.atUri)).toEqual(randomItems);
+  });
+});
+
+describe("SettingsPreviewStore fill-in of limited posts", () => {
+  const patch: FeedPreferences = { freshness: 2 };
+  type Store = SettingsPreviewStore;
+  const uris = (store: Store): string[] => store.displayedItems.map((item) => item.atUri);
+  const limited = (store: Store): boolean[] =>
+    store.displayedItems.map((item) => Boolean(item.isPartial));
+  const cachedItems = (store: Store) =>
+    [...(store as unknown as { previewCache: Map<string, GeneratedSettingsPreview> }).previewCache]
+      .map(([, preview]) => preview)
+      .find((preview) => preview.requestId === "preview-1");
+
+  async function shown(first: FeedDetailResponse) {
+    const mocks = harness();
+    const store = new SettingsPreviewStore(mocks.root);
+    store.activateAccount("account-a");
+    await store.activateFeed("your-feed");
+    mocks.getFeedPreview.mockReset().mockResolvedValue(first);
+    await showPreview(store, patch);
+    mocks.getFeedPreview.mockClear();
+    return { ...mocks, store };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("returns a preview after one GET, limited posts and all", async () => {
+    const { root, getFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    getFeedPreview.mockReset().mockResolvedValue(partialDetail(["one"], ["one"]));
+
+    const preview = await store.preview(patch);
+
+    expect(preview?.items[0]?.isPartial).toBe(true);
+    expect(getFeedPreview).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ["has an extra post", ["a", "extra", "b", "c"]],
+    ["has the posts in another order", ["c", "b", "a"]],
+    ["is missing a post", ["c", "a"]],
+  ])("keeps the same posts in the same order when an answer %s", async (_name, answer) => {
+    const { store, getFeedPreview, acceptFeedPreview } = await shown(
+      partialDetail(["a", "b", "c"], ["a", "b"]),
+    );
+    getFeedPreview.mockResolvedValue(partialDetail(answer));
+    acceptFeedPreview.mockClear();
+
+    const filling = store.fillInDetails();
+    await vi.advanceTimersByTimeAsync(2_500);
+    await filling;
+
+    expect(uris(store)).toEqual(["a", "b", "c"]);
+    // A limited post the answer lacks keeps its card.
+    expect(limited(store)).toEqual([false, !answer.includes("b"), false]);
+    expect(acceptFeedPreview).not.toHaveBeenCalled();
+  });
+
+  it("never replaces a post that is already full", async () => {
+    const { store, getFeedPreview } = await shown(partialDetail(["a", "b"], ["b"]));
+    const full = store.displayedItems[0];
+    const answer = partialDetail(["a", "b"]);
+    answer.items = [{ ...apiItem("a"), content: "changed" }, apiItem("b")];
+    getFeedPreview.mockResolvedValue(answer);
+
+    const filling = store.fillInDetails();
+    await vi.advanceTimersByTimeAsync(300);
+    await filling;
+
+    expect(store.displayedItems[0]).toEqual(full);
+    expect(limited(store)).toEqual([false, false]);
+  });
+
+  it("updates the warning count and the cached preview", async () => {
+    const { store, getFeedPreview } = await shown(partialDetail(["a", "b"], ["a", "b"]));
+    expect(store.warning).toContain("2 ranked posts are shown");
+    getFeedPreview.mockResolvedValue(partialDetail(["b", "a"], ["b"]));
+
+    const filling = store.fillInDetails();
+    await vi.advanceTimersByTimeAsync(300);
+
+    expect(store.warning).toContain("1 ranked post is shown");
+    expect(store.displayedFilteringCounts.partialItemCount).toBe(1);
+    expect(cachedItems(store)?.items.map((item) => item.atUri)).toEqual(["a", "b"]);
+    expect(cachedItems(store)?.items.map((item) => item.isPartial)).toEqual([false, true]);
+    expect(cachedItems(store)?.filteringCounts.partialItemCount).toBe(1);
+    await vi.advanceTimersByTimeAsync(2_200);
+    await filling;
+  });
+
+  const changes: [string, (store: Store) => Promise<unknown>][] = [
+    ["the feed", (store) => store.activateFeed("random")],
+    [
+      "the account",
+      async (store) => {
+        store.activateAccount("account-b");
+        await store.activateFeed("your-feed");
+      },
+    ],
+    [
+      "the displayed list",
+      (store) => {
+        const current = cachedItems(store);
+        if (current) store.acceptPreview(current);
+        return Promise.resolve();
+      },
+    ],
+    ["the preview run", (store) => store.preview({ freshness: 3 })],
+  ];
+
+  it.each(changes)("stops before the next GET when %s changes", async (_name, change) => {
+    const { store, getFeedPreview } = await shown(partialDetail(["a"], ["a"]));
+
+    const filling = store.fillInDetails();
+    await vi.advanceTimersByTimeAsync(100);
+    await change(store);
+    const calls = getFeedPreview.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(2_500);
+    await filling;
+
+    expect(getFeedPreview).toHaveBeenCalledTimes(calls);
+  });
+
+  it.each(changes)("drops an answer when %s changes during the GET", async (_name, change) => {
+    const { store, getFeedPreview } = await shown(partialDetail(["a"], ["a"]));
+    const inFlight = deferred<FeedDetailResponse>();
+    getFeedPreview.mockReturnValueOnce(inFlight.promise);
+
+    const filling = store.fillInDetails();
+    await vi.advanceTimersByTimeAsync(300);
+    await change(store);
+    const before = store.displayedItems;
+    const calls = getFeedPreview.mock.calls.length;
+    inFlight.resolve(partialDetail(["a"]));
+    await vi.advanceTimersByTimeAsync(2_500);
+    await filling;
+
+    expect(store.displayedItems).toEqual(before);
+    expect(getFeedPreview).toHaveBeenCalledTimes(calls);
+  });
+
+  it("stops silently after a failed GET", async () => {
+    const { store, getFeedPreview } = await shown(partialDetail(["a"], ["a"]));
+    getFeedPreview.mockRejectedValueOnce(new Error("offline"));
+
+    const filling = store.fillInDetails();
+    await vi.advanceTimersByTimeAsync(2_500);
+
+    await expect(filling).resolves.toBeUndefined();
+    expect(getFeedPreview).toHaveBeenCalledTimes(1);
+    expect(store.error).toBeNull();
+    expect(limited(store)).toEqual([true]);
+  });
+
+  it("reads nothing when no post is limited", async () => {
+    const { store, getFeedPreview } = await shown(partialDetail(["a"]));
+
+    await store.fillInDetails();
+
+    expect(getFeedPreview).not.toHaveBeenCalled();
+  });
+
+  it("does not accept or read again while the block check is unavailable", async () => {
+    const first = partialDetail(["a"], ["a"]);
+    first.filteringCounts.blockCheckUnavailableCount = 1;
+    const { store, getFeedPreview, acceptFeedPreview } = await shown(first);
+
+    await store.fillInDetails();
+
+    expect(getFeedPreview).not.toHaveBeenCalled();
+    expect(acceptFeedPreview).not.toHaveBeenCalled();
+  });
+
+  it("applies nothing from an answer whose block check is unavailable", async () => {
+    const { store, getFeedPreview } = await shown(partialDetail(["a"], ["a"]));
+    const answer = partialDetail(["a"]);
+    answer.filteringCounts.blockCheckUnavailableCount = 1;
+    getFeedPreview.mockResolvedValue(answer);
+
+    const filling = store.fillInDetails();
+    await vi.advanceTimersByTimeAsync(2_500);
+    await filling;
+
+    expect(limited(store)).toEqual([true]);
+    expect(getFeedPreview).toHaveBeenCalledTimes(1);
   });
 });
 

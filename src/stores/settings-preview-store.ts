@@ -79,6 +79,22 @@ function sameSlate(a: FeedItemView[], b: FeedItemView[]): boolean {
   return a.length === b.length && a.every((item, index) => item.atUri === b[index]?.atUri);
 }
 
+/** Swaps limited posts for their full copies; same posts, same order. */
+function withFullCopies(
+  items: FeedItemView[],
+  copies: Map<string, FeedItemView>,
+): FeedItemView[] {
+  return items.map((item) => (item.isPartial ? (copies.get(item.atUri) ?? item) : item));
+}
+
+function partialCountOf(items: FeedItemView[]): number {
+  return items.filter((item) => item.isPartial).length;
+}
+
+function partialWarning(count: number): string {
+  return `${String(count)} ranked ${count === 1 ? "post is" : "posts are"} shown with limited details because Bluesky could not load the full post data.`;
+}
+
 export interface GeneratedSettingsPreview {
   feedName: AlgorithmId;
   generation: number;
@@ -623,7 +639,7 @@ export class SettingsPreviewStore {
     this.error = null;
     const partialCount = preview.filteringCounts.partialItemCount ?? 0;
     if (partialCount > 0) {
-      this.warning = `${String(partialCount)} ranked ${partialCount === 1 ? "post is" : "posts are"} shown with limited details because Bluesky could not load the full post data.`;
+      this.warning = partialWarning(partialCount);
     } else if (preview.items.length === 0) {
       this.warning = emptySnapshotExplanation(
         preview.filteringCounts,
@@ -635,6 +651,68 @@ export class SettingsPreviewStore {
     this.lastPreviewSignature = preview.signature;
     this.lastPreviewRequestId = preview.requestId;
     this.lastPreviewGeneratedAt = preview.generatedAt;
+  }
+
+  /**
+   * Re-reads the preview on screen to fill in posts shown with limited details.
+   * Never adds, removes or reorders posts, and never accepts anything. Stops as
+   * soon as the feed, account, list or preview run changes. Never rejects.
+   */
+  async fillInDetails(): Promise<void> {
+    const request = this.displayedRequest;
+    const feed = this.activeFeed;
+    if (request?.kind !== "preview" || !feed) return;
+    if (this.displayedFilteringCounts.blockCheckUnavailableCount) return;
+    const generation = this.feedGeneration;
+    const accountId = this.accountId;
+    const revision = this.displayRevision;
+    const previewOperation = this.previewOperation;
+    const isCurrent = (): boolean =>
+      this.isCurrentFeed(feed, generation) &&
+      this.accountId === accountId &&
+      this.displayRevision === revision &&
+      this.previewOperation === previewOperation;
+
+    for (const retryDelay of HYDRATION_RETRY_DELAYS_MS) {
+      if (partialCountOf(this.displayedItems) === 0) return;
+      await delay(retryDelay);
+      if (!isCurrent()) return;
+      try {
+        const detail = await this.root.services.feedApiService.getFeedPreview(request.requestId);
+        if (!isCurrent() || detail.filteringCounts.blockCheckUnavailableCount) return;
+        this.applyDetails(request.requestId, transformFeedItems(detail.items));
+      } catch {
+        // The posts on screen stay truthful and usable without the details.
+        return;
+      }
+    }
+  }
+
+  private applyDetails(requestId: string, fetched: FeedItemView[]): void {
+    const copies = new Map(
+      fetched.filter((item) => !item.isPartial).map((item) => [item.atUri, item]),
+    );
+    const items = withFullCopies(this.displayedItems, copies);
+    const partialCount = partialCountOf(items);
+    if (partialCount === partialCountOf(this.displayedItems)) return;
+    this.displayedItems = items;
+    this.displayedFilteringCounts = {
+      ...this.displayedFilteringCounts,
+      partialItemCount: partialCount,
+    };
+    this.warning = partialCount > 0 ? partialWarning(partialCount) : null;
+    for (const [key, cached] of this.previewCache) {
+      if (cached.requestId !== requestId) continue;
+      const cachedItems = withFullCopies(cached.items, copies);
+      this.previewCache.set(key, {
+        ...cached,
+        items: cachedItems,
+        filteringCounts: {
+          ...cached.filteringCounts,
+          partialItemCount: partialCountOf(cachedItems),
+        },
+      });
+    }
   }
 
   get isDisplayingBaseline(): boolean {
@@ -742,24 +820,8 @@ export class SettingsPreviewStore {
     generation: number,
   ): Promise<GeneratedSettingsPreview> {
     const session = await this.root.services.feedApiService.createFeedPreview(feedName, patch);
-    let detail = await this.root.services.feedApiService.getFeedPreview(session.requestId);
-    for (const retryDelay of HYDRATION_RETRY_DELAYS_MS) {
-      if (
-        !detail.filteringCounts.partialItemCount ||
-        detail.filteringCounts.blockCheckUnavailableCount
-      )
-        break;
-      await delay(retryDelay);
-      if (!this.isCurrentFeed(feedName, generation)) break;
-      try {
-        detail = await this.root.services.feedApiService.getFeedPreview(session.requestId);
-      } catch {
-        // The initial hydrated response remains truthful and usable. A failed
-        // follow-up should not discard it or turn a transient cache read into
-        // a failed Preview.
-        break;
-      }
-    }
+    // Limited posts are filled in by fillInDetails once the preview is on screen.
+    const detail = await this.root.services.feedApiService.getFeedPreview(session.requestId);
     const diagnostics = detail.generatorDiagnostics ?? [];
     const failedDiagnostics = diagnostics.filter(
       (diagnostic) =>

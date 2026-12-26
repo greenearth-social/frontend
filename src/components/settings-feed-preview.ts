@@ -590,14 +590,17 @@ export class SettingsFeedPreview extends LitElement {
       this.removedUris = new Set(
         currentVisible.filter((item) => !nextVisibleUris.has(item.atUri)).map((item) => item.atUri),
       );
-      this.phase = "fade-out";
-      await this.updateComplete;
-      if (!this.isCurrentAnimation(animationOperation)) return;
-      await delay(
-        PREVIEW_ANIMATION_TIMINGS.fadeOut +
-          deletionCascadeDelay(this.removedUris.size - 1, this.removedUris.size),
-      );
-      if (!this.isCurrentAnimation(animationOperation)) return;
+      // With nothing leaving, a fade-out would only hold back the move.
+      if (this.removedUris.size > 0) {
+        this.phase = "fade-out";
+        await this.updateComplete;
+        if (!this.isCurrentAnimation(animationOperation)) return;
+        await delay(
+          PREVIEW_ANIMATION_TIMINGS.fadeOut +
+            deletionCascadeDelay(this.removedUris.size - 1, this.removedUris.size),
+        );
+        if (!this.isCurrentAnimation(animationOperation)) return;
+      }
 
       const oldElements = [...this.renderRoot.querySelectorAll<HTMLElement>(".feed > [data-uri]")];
       const oldRects = new Map(
