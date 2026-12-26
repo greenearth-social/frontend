@@ -576,7 +576,7 @@ export class SettingsPreviewStore {
           this.setBlockRetryError(
             stageFailure.error,
             request.kind,
-            "Preview could not be synchronized with MySky. Select Update preview to try again.",
+            "Preview could not be synchronized with MySky. Select Retry to try again.",
           );
         }
       } else {
@@ -617,8 +617,8 @@ export class SettingsPreviewStore {
     this.blockCheckExpired = error instanceof FeedApiError && error.status === 404;
     this.blockRetryError = this.blockCheckExpired
       ? kind === "preview"
-        ? "This preview expired. Select Preview or Update preview to generate it again."
-        : "This feed snapshot has expired. Select Preview or Update preview to load posts."
+        ? "This preview expired. Select Retry to generate it again."
+        : "This feed snapshot has expired. Select Retry to load posts."
       : message;
   }
 

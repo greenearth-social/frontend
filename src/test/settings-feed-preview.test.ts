@@ -310,6 +310,47 @@ async function render(
   return element;
 }
 
+describe("settings feed with no posts", () => {
+  const text = (element: HTMLElementTagNameMap["settings-feed-preview"]): string =>
+    element.shadowRoot?.textContent.trim() ?? "";
+
+  it("says there are no posts when there is no error", async () => {
+    const element = await render();
+
+    expect(text(element)).toBe("No posts are available for this feed yet.");
+    element.remove();
+  });
+
+  it("shows no text and announces nothing while there is an error", async () => {
+    const element = await render();
+    element.error = "preview unavailable";
+    await element.updateComplete;
+
+    expect(text(element)).toBe("");
+    expect(element.shadowRoot?.querySelector('[role="alert"]')).toBeNull();
+    element.remove();
+  });
+
+  it("still shows the loading text during a load, error or not", async () => {
+    const element = await render();
+    element.error = "preview unavailable";
+    element.loading = true;
+    await element.updateComplete;
+
+    expect(text(element)).toBe("Loading your current feed…");
+    element.remove();
+  });
+
+  it("keeps the posts it has while there is an error", async () => {
+    const element = await render(item("post"));
+    element.error = "preview unavailable";
+    await element.updateComplete;
+
+    expect(element.shadowRoot?.querySelectorAll(".card")).toHaveLength(1);
+    element.remove();
+  });
+});
+
 describe("settings feed post card", () => {
   it("shows the avatar, name, handle and post age", async () => {
     vi.useFakeTimers();

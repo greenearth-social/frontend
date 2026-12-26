@@ -719,9 +719,8 @@ export class SettingsFeedPreview extends LitElement {
     if (this.loading && this.renderedItems.length === 0) {
       return html`<div class="status" role="status">Loading your current feed…</div>`;
     }
-    if (this.error && this.renderedItems.length === 0) {
-      return html`<div class="status" role="alert">${this.error}</div>`;
-    }
+    // The page shows the error with its Retry; with no posts, that is all there is to say.
+    if (this.error && this.renderedItems.length === 0) return nothing;
     if (this.renderedItems.length === 0) {
       return html`<div class="status">No posts are available for this feed yet.</div>`;
     }

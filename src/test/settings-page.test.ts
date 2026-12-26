@@ -62,7 +62,12 @@ const testState = vi.hoisted(() => {
         baselineItems: [] as { atUri: string }[],
         displayedItems: [] as { atUri: string }[],
         displayedGeneratorDiagnostics: [] as unknown[],
-        displayedFilteringCounts: null,
+        displayedFilteringCounts: null as { blockCheckUnavailableCount?: number } | null,
+        retryBlockCheck: vi.fn().mockResolvedValue(undefined),
+        blockRetryError: null as string | null,
+        blockCheckExpired: false,
+        // Null when the opening feed never loaded.
+        baselineGeneratedAt: null as string | null,
         isLoadingBaseline: false,
         isRefreshingBaseline: false,
         isGenerating: false,
@@ -313,6 +318,12 @@ describe("SettingsPage", () => {
     testState.rootStore.settingsPreviewStore.baselineItems = [];
     testState.rootStore.settingsPreviewStore.displayedItems = [];
     testState.rootStore.settingsPreviewStore.displayedGeneratorDiagnostics = [];
+    testState.rootStore.settingsPreviewStore.displayedFilteringCounts = null;
+    testState.rootStore.settingsPreviewStore.retryBlockCheck.mockReset();
+    testState.rootStore.settingsPreviewStore.retryBlockCheck.mockResolvedValue(undefined);
+    testState.rootStore.settingsPreviewStore.blockRetryError = null;
+    testState.rootStore.settingsPreviewStore.blockCheckExpired = false;
+    testState.rootStore.settingsPreviewStore.baselineGeneratedAt = "2026-09-29T10:00:00Z";
   });
 
   afterEach(() => {
@@ -1995,7 +2006,7 @@ describe("SettingsPage", () => {
       element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn");
     updatePreview?.click();
     await vi.waitFor(() => {
-      expect(element.shadowRoot?.querySelector(".settings-error")?.textContent).toContain(
+      expect(element.shadowRoot?.querySelector(".preview-error")?.textContent).toContain(
         "Preview could not be generated",
       );
     });
@@ -4387,6 +4398,330 @@ describe("SettingsPage", () => {
 
       expect(whyOf(element)?.item?.isPartial).toBe(true);
       expect(whyOf(element)?.shadowRoot?.querySelector(".back-btn")).not.toBeNull();
+    });
+  });
+
+  describe("Retry after a failed preview", () => {
+    const store = testState.rootStore.settingsPreviewStore;
+    const preferences = testState.rootStore.preferencesStore;
+    const generated = { items: [{ atUri: "at://did:plc:author/app.bsky.feed.post/new" }] };
+    const BLOCK_WARNING = "Some posts may be missing";
+
+    beforeEach(() => {
+      preferences.waitForPendingSaves.mockResolvedValue(true);
+      store.preview.mockImplementation(() => {
+        store.error = null;
+        return Promise.resolve(generated);
+      });
+    });
+
+    const bars = (element: SettingsElement): HTMLElement[] => [
+      ...(element.shadowRoot?.querySelectorAll<HTMLElement>(".preview-error") ?? []),
+    ];
+    const barText = (element: SettingsElement): string[] =>
+      bars(element).map((bar) => bar.querySelector("span")?.textContent ?? "");
+    const retry = (element: SettingsElement): void => {
+      bars(element)[0]?.querySelector("button")?.click();
+    };
+    const feedOf = (element: SettingsElement) => {
+      const feed = element.shadowRoot?.querySelector("settings-feed-preview");
+      if (!feed) throw new Error("Settings feed preview was not rendered");
+      return feed;
+    };
+
+    // Mounts, changes a setting and presses Preview.
+    async function runOnce(animate = () => Promise.resolve()): Promise<SettingsElement> {
+      const element = await mountSettings();
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
+      await Promise.resolve();
+      await element.updateComplete;
+      vi.spyOn(feedOf(element), "animateTo").mockImplementation(animate);
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn")?.click();
+      return element;
+    }
+
+    async function expectFailureThenRecovery(
+      element: SettingsElement,
+      message: string,
+    ): Promise<void> {
+      await vi.waitFor(() => {
+        expect(barText(element)).toEqual([message]);
+        expect(bars(element)[0]?.querySelector("button")?.disabled).toBe(false);
+      });
+      // The list is empty: the message is shown and announced by the bar only.
+      await feedOf(element).updateComplete;
+      expect(feedOf(element).shadowRoot?.querySelector('[role="alert"]')).toBeNull();
+      expect(element.shadowRoot?.querySelector(".settings-error")).toBeNull();
+
+      retry(element);
+
+      await vi.waitFor(() => {
+        expect(store.acceptPreview).toHaveBeenCalledWith(generated);
+      });
+      await element.updateComplete;
+      expect(bars(element)).toHaveLength(0);
+    }
+
+    it("retries a preview the store could not generate", async () => {
+      store.preview.mockImplementationOnce(() => {
+        store.error = "preview unavailable";
+        return Promise.resolve(null);
+      });
+
+      await expectFailureThenRecovery(await runOnce(), "preview unavailable");
+    });
+
+    it("retries a preview whose generation threw", async () => {
+      store.preview.mockRejectedValueOnce(new Error("network failed"));
+
+      await expectFailureThenRecovery(
+        await runOnce(),
+        "Preview could not be generated. Please try again.",
+      );
+    });
+
+    it("retries a preview that could not be accepted", async () => {
+      store.acceptGeneratedPreview.mockImplementationOnce(() => {
+        store.error = "accept failed";
+        return Promise.resolve(null);
+      });
+
+      await expectFailureThenRecovery(await runOnce(), "accept failed");
+    });
+
+    it("retries a preview whose acceptance threw", async () => {
+      store.acceptGeneratedPreview.mockRejectedValueOnce(new Error("accept threw"));
+
+      await expectFailureThenRecovery(
+        await runOnce(),
+        "Preview could not be synchronized with MySky. Please try again.",
+      );
+    });
+
+    it("retries after the settings could not be synchronized", async () => {
+      store.acceptGeneratedPreview.mockImplementationOnce(() => {
+        store.acceptanceConflict = true;
+        return Promise.resolve(null);
+      });
+      preferences.syncSnapshot.mockResolvedValue(false);
+      store.markPreviewSyncFailure.mockImplementation(() => {
+        store.acceptanceConflict = false;
+        store.error = "not synchronized";
+      });
+
+      await expectFailureThenRecovery(await runOnce(), "not synchronized");
+    });
+
+    it("retries a preview that could not be reordered", async () => {
+      const animate = vi
+        .fn<() => Promise<void>>()
+        .mockResolvedValue(undefined)
+        .mockRejectedValueOnce(new Error("animation failed"));
+
+      await expectFailureThenRecovery(
+        await runOnce(animate),
+        "Preview could not be reordered. Please try again.",
+      );
+    });
+
+    it("forces a run when no change is waiting", async () => {
+      // A failure the store kept from an earlier visit.
+      store.error = "earlier failure";
+      const element = await mountSettings();
+      vi.spyOn(feedOf(element), "animateTo").mockResolvedValue(undefined);
+
+      await expectFailureThenRecovery(element, "earlier failure");
+    });
+
+    it("loads the opening feed again, without sending a preview", async () => {
+      store.baselineGeneratedAt = null;
+      store.error = "Could not load the current feed";
+      const element = await mountSettings();
+      expect(barText(element)).toEqual(["Could not load the current feed"]);
+      store.activateFeed.mockClear();
+
+      retry(element);
+
+      await vi.waitFor(() => {
+        expect(store.activateFeed).toHaveBeenCalledExactlyOnceWith("your-feed");
+      });
+      expect(store.preview).not.toHaveBeenCalled();
+      expect(store.acceptGeneratedPreview).not.toHaveBeenCalled();
+    });
+
+    const SAVE_FAILED = "Settings could not be saved, so Preview was not updated.";
+
+    it.each([
+      ["desktop", false],
+      ["phone", true],
+    ])("retries after a save failed, at %s width", async (_name, phone) => {
+      const originalMatchMedia = window.matchMedia;
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes("max-width") ? phone : query.includes("min-width") && !phone,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+      try {
+        preferences.waitForPendingSaves.mockResolvedValueOnce(false);
+
+        const element = await runOnce();
+
+        await vi.waitFor(() => {
+          expect(barText(element)).toEqual([SAVE_FAILED]);
+        });
+        expect(element.shadowRoot?.querySelector(".settings-error")).toBeNull();
+        expect(
+          element.shadowRoot
+            ?.querySelector(".settings-layout")
+            ?.classList.contains("mobile-preview-open"),
+        ).toBe(phone);
+        expect(store.preview).not.toHaveBeenCalled();
+        // The values in effect by the time of the Retry, not those of the failed run.
+        testState.values.freshness = 4;
+
+        retry(element);
+
+        // Not "once": an earlier test's run can still land on the shared mock.
+        await vi.waitFor(() => {
+          expect(store.acceptPreview).toHaveBeenCalledWith(generated);
+        });
+        expect(store.preview).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ freshness: 4 }),
+        );
+        await element.updateComplete;
+        expect(bars(element)).toHaveLength(0);
+      } finally {
+        window.matchMedia = originalMatchMedia;
+      }
+    });
+
+    it("clears the old message when Retry loads the opening feed again", async () => {
+      store.baselineGeneratedAt = null;
+      let finishSave: ((succeeded: boolean) => void) | undefined;
+      preferences.savePatch.mockReturnValue(
+        new Promise<boolean>((resolve) => {
+          finishSave = resolve;
+        }),
+      );
+      preferences.waitForPendingSaves.mockResolvedValueOnce(false);
+      const element = await runOnce();
+      await vi.waitFor(() => {
+        expect(barText(element)).toEqual([SAVE_FAILED]);
+      });
+      // The rejected change is rolled back, so nothing is waiting any more.
+      finishSave?.(false);
+      await Promise.resolve();
+      await element.updateComplete;
+      store.activateFeed.mockClear();
+
+      retry(element);
+
+      await vi.waitFor(() => {
+        expect(bars(element)).toHaveLength(0);
+      });
+      expect(store.activateFeed).toHaveBeenCalledExactlyOnceWith("your-feed");
+      expect(store.preview).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["failed run", null],
+      ["block check", { blockCheckUnavailableCount: 1 }],
+    ])("disables Retry for a %s while the prompt is busy", async (_name, counts) => {
+      store.displayedFilteringCounts = counts;
+      store.error = counts ? null : "preview unavailable";
+      preferences.isRemovingLlmPrompt = true;
+      try {
+        const element = await mountSettings();
+
+        expect(bars(element)).toHaveLength(1);
+        expect(bars(element)[0]?.querySelector("button")?.disabled).toBe(true);
+      } finally {
+        preferences.isRemovingLlmPrompt = false;
+      }
+    });
+
+    it("says nothing about an empty list while the error shows", async () => {
+      store.error = "preview unavailable";
+
+      const element = await mountSettings();
+      await feedOf(element).updateComplete;
+
+      expect(barText(element)).toEqual(["preview unavailable"]);
+      expect(feedOf(element).shadowRoot?.textContent.trim()).toBe("");
+      expect(feedOf(element).shadowRoot?.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it("generates a new preview when the block check has expired", async () => {
+      store.displayedFilteringCounts = { blockCheckUnavailableCount: 1 };
+      store.blockCheckExpired = true;
+      store.blockRetryError = "expired";
+      const element = await mountSettings();
+      vi.spyOn(feedOf(element), "animateTo").mockResolvedValue(undefined);
+      expect(barText(element)).toEqual(["expired"]);
+
+      retry(element);
+
+      await vi.waitFor(() => {
+        expect(store.preview).toHaveBeenCalledOnce();
+      });
+      expect(store.retryBlockCheck).not.toHaveBeenCalled();
+    });
+
+    it("re-reads the same preview while the block check has not expired", async () => {
+      store.displayedFilteringCounts = { blockCheckUnavailableCount: 1 };
+      const element = await mountSettings();
+
+      retry(element);
+
+      await vi.waitFor(() => {
+        expect(store.retryBlockCheck).toHaveBeenCalledOnce();
+      });
+      expect(store.preview).not.toHaveBeenCalled();
+    });
+
+    it("starts a new run when a re-read preview did not reach MySky", async () => {
+      store.blockRetryError = "did not reach MySky";
+      const element = await mountSettings();
+      vi.spyOn(feedOf(element), "animateTo").mockResolvedValue(undefined);
+      expect(barText(element)).toEqual(["did not reach MySky"]);
+
+      retry(element);
+
+      await vi.waitFor(() => {
+        expect(store.preview).toHaveBeenCalledOnce();
+      });
+      expect(store.retryBlockCheck).not.toHaveBeenCalled();
+    });
+
+    it("shows one bar when the new run for an expired block check fails", async () => {
+      store.displayedFilteringCounts = { blockCheckUnavailableCount: 1 };
+      store.blockCheckExpired = true;
+      store.blockRetryError = "expired";
+      store.preview.mockImplementationOnce(() => {
+        store.error = "still unavailable";
+        return Promise.resolve(null);
+      });
+      const element = await mountSettings();
+
+      retry(element);
+
+      await vi.waitFor(() => {
+        expect(barText(element)).toEqual(["still unavailable"]);
+      });
+    });
+
+    it("keeps the block check warning beside a different failure", async () => {
+      store.displayedFilteringCounts = { blockCheckUnavailableCount: 1 };
+      store.error = "preview unavailable";
+
+      const element = await mountSettings();
+
+      expect(barText(element)).toEqual([
+        expect.stringContaining(BLOCK_WARNING),
+        "preview unavailable",
+      ]);
     });
   });
 });

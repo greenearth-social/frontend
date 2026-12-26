@@ -421,9 +421,53 @@ describe("SettingsPreviewStore", () => {
     await store.retryBlockCheck(patch, () => true);
 
     expect(store.blockCheckExpired).toBe(true);
-    expect(store.blockRetryError).toContain("Update preview");
+    expect(store.blockRetryError).toBe("This preview expired. Select Retry to generate it again.");
     expect(createFeedPreview).toHaveBeenCalledTimes(1);
     expect(acceptFeedPreview).not.toHaveBeenCalled();
+  });
+
+  it("asks for Retry when the opening feed snapshot expires", async () => {
+    const { root, listFeeds, getFeedDetail } = harness();
+    listFeeds.mockResolvedValue({
+      feeds: [
+        { feedName: "your-feed", requestId: "served-1", generatedAt: new Date().toISOString() },
+      ],
+    });
+    const partial = detail("served-1", []);
+    partial.filteringCounts.blockCheckUnavailableCount = 1;
+    getFeedDetail
+      .mockResolvedValueOnce(partial)
+      .mockRejectedValueOnce(new FeedApiError(404, "Feed not found"));
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+
+    await store.retryBlockCheck({ freshness: 2 }, () => true);
+
+    expect(store.blockRetryError).toBe(
+      "This feed snapshot has expired. Select Retry to load posts.",
+    );
+  });
+
+  it("asks for Retry when a re-read preview can't reach MySky", async () => {
+    const { root, getFeedPreview, acceptFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const patch = { freshness: 2 };
+    const partial = detail("preview-1", []);
+    partial.filteringCounts.blockCheckUnavailableCount = 1;
+    getFeedPreview
+      .mockResolvedValueOnce(partial)
+      .mockResolvedValueOnce(detail("preview-1", ["recovered"]));
+    acceptFeedPreview.mockRejectedValueOnce(new Error("offline"));
+    const generated = await store.preview(patch);
+    if (!generated) throw new Error("Expected a partial preview");
+    store.acceptPreview(generated);
+
+    await store.retryBlockCheck(patch, () => true);
+
+    expect(store.blockRetryError).toBe(
+      "Preview could not be synchronized with MySky. Select Retry to try again.",
+    );
   });
 
   it("regenerates on an explicit Preview when blocks change the cached slate", async () => {

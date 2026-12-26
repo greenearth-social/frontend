@@ -211,6 +211,8 @@ export class SettingsPage extends MobxLitElement {
   @state() private arrivalActive = false;
   @state() private historyEntry: SettingsHistoryEntry | null = null;
   @state() private settingsError = "";
+  /** A preview run that failed outside the store; the store keeps the rest. */
+  @state() private previewRunError = "";
   @state() private promptDraft = "";
   @state() private activePromptExpanded = false;
   @state() private activePromptOverflows = false;
@@ -413,6 +415,7 @@ export class SettingsPage extends MobxLitElement {
       this.previewNeeded = false;
       this.historyEntry = null;
       this.settingsError = "";
+      this.previewRunError = "";
       this.presetStatus = "";
       this.isApplyingHistory = false;
       this.settingsRevision++;
@@ -474,6 +477,10 @@ export class SettingsPage extends MobxLitElement {
       previewGenerating || previewReordering || Boolean(previewStore?.isRetryingBlockCheck);
     const previewFilteringCounts = previewStore?.displayedFilteringCounts ?? null;
     const incompleteBlockCheck = Boolean(previewFilteringCounts?.blockCheckUnavailableCount);
+    const runError = this.previewRunError || (previewStore?.error ?? "");
+    // Reading the same list again can't help an expired one, or one that was
+    // read but never reached MySky: those need a new run.
+    const blockRetryNeedsRun = Boolean(previewStore?.blockCheckExpired) || !incompleteBlockCheck;
     const previewIsStatus =
       previewBusy || (this.previewPhase === "complete" && !this.previewNeeded);
     const hasGeneratedPreview = (previewStore?.lastPreviewRequestId ?? null) !== null;
@@ -647,7 +654,7 @@ export class SettingsPage extends MobxLitElement {
                     (previewStore?.isGenerating ?? false) ||
                     previewGenerating
                   }
-                  .error=${previewStore?.error ?? ""}
+                  .error=${runError}
                   .filteringCounts=${previewFilteringCounts}
                   @open-why=${(e: CustomEvent<{ uri: string }>) => {
                     void this.#openWhy(e.detail.uri);
@@ -695,37 +702,39 @@ export class SettingsPage extends MobxLitElement {
             }
           </div>
           ${
-            previewStore && (incompleteBlockCheck || previewStore.blockRetryError)
+            previewStore &&
+            (incompleteBlockCheck || previewStore.blockRetryError) &&
+            // A newer failed run has its own Retry, which does the same.
+            !(runError && blockRetryNeedsRun)
               ? html`
                   <div class="preview-error" role="status" ?inert=${whyCoversAll}>
                     <span>${previewStore.blockRetryError ?? BLOCK_CHECK_WARNING}</span>
-                    ${
-                      incompleteBlockCheck && !previewStore.blockCheckExpired
-                        ? html`
-                            <button
-                              type="button"
-                              ?disabled=${previewBusy || previewStore.isRefreshingBaseline}
-                              @click=${() => {
-                                void this.#retryBlockCheck();
-                              }}
-                            >
-                              Retry
-                            </button>
-                          `
-                        : ""
-                    }
+                    <button
+                      type="button"
+                      ?disabled=${
+                        this.#settingsBusy() || previewBusy || previewStore.isRefreshingBaseline
+                      }
+                      @click=${() => {
+                        void (blockRetryNeedsRun
+                          ? this.#previewChanges(true)
+                          : this.#retryBlockCheck());
+                      }}
+                    >
+                      Retry
+                    </button>
                   </div>
                 `
               : ""
           }
           ${
-            previewStore?.error && previewStore.displayedItems.length > 0
+            runError
               ? html` <div class="preview-error" role="alert" ?inert=${whyCoversAll}>
-                  <span>${previewStore.error}</span>
+                  <span>${runError}</span>
                   <button
                     type="button"
+                    ?disabled=${this.#settingsBusy() || previewBusy}
                     @click=${() => {
-                      void this.#previewChanges();
+                      void this.#retryPreview();
                     }}
                   >
                     Retry
@@ -1980,19 +1989,34 @@ export class SettingsPage extends MobxLitElement {
     }
   }
 
-  async #previewChanges(): Promise<void> {
+  async #retryPreview(): Promise<void> {
+    const store = getSettingsPreviewStore();
+    if (!store) return;
+    // The opening feed never loaded and nothing has changed: load it again
+    // rather than send a new preview to MySky.
+    if (store.baselineGeneratedAt === null && !this.previewNeeded) {
+      this.previewRunError = "";
+      await this.#activateSelectedFeed(this.selectedAlgorithm);
+      return;
+    }
+    await this.#previewChanges(true);
+  }
+
+  /** `force` runs even with no change waiting, for Retry. */
+  async #previewChanges(force = false): Promise<void> {
     const store = getSettingsPreviewStore();
     const root = getRootStore();
     if (
       !store ||
       !root ||
       this.#settingsBusy() ||
-      !this.previewNeeded ||
+      !(force || this.previewNeeded) ||
       this.#isPreviewBusy(store)
     ) {
       return;
     }
     const previousPhase: PreviewPhase = this.previewPhase === "complete" ? "complete" : "idle";
+    this.previewRunError = "";
     // The post list is about to change: the Why screen closes first.
     this.whyUri = null;
     if (store.isRefreshingBaseline) this.baselineSyncPending = true;
@@ -2012,7 +2036,7 @@ export class SettingsPage extends MobxLitElement {
       animationOperation !== this.previewAnimationOperation
     ) {
       if (!persistenceSucceeded && feedName === this.selectedAlgorithm) {
-        this.settingsError = "Settings could not be saved, so Preview was not updated.";
+        this.previewRunError = "Settings could not be saved, so Preview was not updated.";
       }
       if (animationOperation === this.previewAnimationOperation) {
         this.previewPhase = previousPhase;
@@ -2021,10 +2045,15 @@ export class SettingsPage extends MobxLitElement {
       return;
     }
     const patch = this.#settingsPatch(root.preferencesStore.valuesFor(this.selectedAlgorithm));
-    const generated = await store.preview(patch).catch(() => {
-      this.settingsError = "Preview could not be generated. Please try again.";
+    // A failure that arrives after a feed switch belongs to the other feed.
+    const fail = (message: string): null => {
+      if (feedName === this.selectedAlgorithm) this.previewRunError = message;
       return null;
-    });
+    };
+    const generateFailed = (): null => fail("Preview could not be generated. Please try again.");
+    const syncFailed = (): null =>
+      fail("Preview could not be synchronized with MySky. Please try again.");
+    const generated = await store.preview(patch).catch(generateFailed);
     if (
       !generated ||
       revision !== this.settingsRevision ||
@@ -2037,10 +2066,7 @@ export class SettingsPage extends MobxLitElement {
       this.#drainBaselineSyncQueue();
       return;
     }
-    let accepted = await store.acceptGeneratedPreview(generated, patch).catch(() => {
-      this.settingsError = "Preview could not be synchronized with MySky. Please try again.";
-      return null;
-    });
+    let accepted = await store.acceptGeneratedPreview(generated, patch).catch(syncFailed);
     const shouldRecoverAcceptanceConflict = store.acceptanceConflict;
     if (
       !accepted &&
@@ -2058,20 +2084,14 @@ export class SettingsPage extends MobxLitElement {
         feedName === this.selectedAlgorithm &&
         animationOperation === this.previewAnimationOperation
       ) {
-        const regenerated = await store.preview(patch).catch(() => {
-          this.settingsError = "Preview could not be generated. Please try again.";
-          return null;
-        });
+        const regenerated = await store.preview(patch).catch(generateFailed);
         if (
           regenerated &&
           revision === this.settingsRevision &&
           feedName === this.selectedAlgorithm &&
           animationOperation === this.previewAnimationOperation
         ) {
-          accepted = await store.acceptGeneratedPreview(regenerated, patch).catch(() => {
-            this.settingsError = "Preview could not be synchronized with MySky. Please try again.";
-            return null;
-          });
+          accepted = await store.acceptGeneratedPreview(regenerated, patch).catch(syncFailed);
           if (!accepted && store.acceptanceConflict) store.markPreviewSyncFailure();
         }
       } else if (
@@ -2130,7 +2150,7 @@ export class SettingsPage extends MobxLitElement {
       this.previewPhase = "complete";
     } catch {
       if (animationOperation === this.previewAnimationOperation) {
-        this.settingsError = "Preview could not be reordered. Please try again.";
+        this.previewRunError = "Preview could not be reordered. Please try again.";
       }
     } finally {
       if (
