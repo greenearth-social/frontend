@@ -2124,6 +2124,8 @@ export class SettingsPage extends MobxLitElement {
         return;
       }
       store.acceptPreview(accepted);
+      // Not awaited: the run is over once the posts are on screen.
+      void store.fillInDetails();
       this.previewNeeded = false;
       this.previewPhase = "complete";
     } catch {

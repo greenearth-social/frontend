@@ -58,6 +58,7 @@ const testState = vi.hoisted(() => {
         acceptGeneratedPreview: vi.fn().mockResolvedValue(null),
         markPreviewSyncFailure: vi.fn(),
         acceptPreview: vi.fn(),
+        fillInDetails: vi.fn().mockResolvedValue(undefined),
         baselineItems: [] as { atUri: string }[],
         displayedItems: [] as { atUri: string }[],
         displayedGeneratorDiagnostics: [] as unknown[],
@@ -299,6 +300,8 @@ describe("SettingsPage", () => {
           preview.requestId ?? "generated-preview";
       },
     );
+    testState.rootStore.settingsPreviewStore.fillInDetails.mockReset();
+    testState.rootStore.settingsPreviewStore.fillInDetails.mockResolvedValue(undefined);
     testState.rootStore.settingsPreviewStore.isLoadingBaseline = false;
     testState.rootStore.settingsPreviewStore.isRefreshingBaseline = false;
     testState.rootStore.settingsPreviewStore.isGenerating = false;
@@ -2092,6 +2095,37 @@ describe("SettingsPage", () => {
     // The mocked store has no baseline, so there is still nothing to count.
     expect(element.shadowRoot?.querySelector(".preview-moves")?.textContent).toBe("");
     expect(element.shadowRoot?.querySelector(".preview-moves-hint")).not.toBeNull();
+  });
+
+  it("fills in post details once, after acceptPreview, without holding up the run", async () => {
+    const store = testState.rootStore.settingsPreviewStore;
+    const generated = { items: [{ atUri: "at://did:plc:author/app.bsky.feed.post/new" }] };
+    store.preview.mockResolvedValue(generated);
+    store.acceptGeneratedPreview.mockResolvedValue(generated);
+    // Never settles: the run must finish anyway.
+    store.fillInDetails.mockReturnValue(new Promise(() => undefined));
+    const element = document.createElement("settings-page");
+    document.body.appendChild(element);
+    await element.updateComplete;
+    await openVarietyView(element);
+    changeSlider(slider(element, "Show posts from"), 2);
+    await Promise.resolve();
+    await element.updateComplete;
+    const feed = element.shadowRoot?.querySelector("settings-feed-preview");
+    if (!feed) throw new Error("Settings feed preview was not rendered");
+    vi.spyOn(feed, "animateTo").mockResolvedValue(undefined);
+
+    const updatePreview =
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn");
+    updatePreview?.click();
+
+    await vi.waitFor(() => {
+      expect(updatePreview?.textContent.trim()).toBe("New Feed");
+    });
+    expect(store.fillInDetails).toHaveBeenCalledOnce();
+    expect(store.acceptPreview.mock.invocationCallOrder[0]).toBeLessThan(
+      store.fillInDetails.mock.invocationCallOrder[0] ?? 0,
+    );
   });
 
   it("recovers a 409 by synchronizing the captured snapshot and regenerating once", async () => {
