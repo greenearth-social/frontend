@@ -363,11 +363,13 @@ test.describe("feed-scoped navigation", () => {
         random: { freshness: 5 },
       });
 
-      const preview = settings.locator("#update-preview");
-      await expect(preview).toBeEnabled();
-      await preview.click();
-      await expect(preview).toHaveText("New Feed", { timeout: 12_000 });
-      await expect(preview).toBeDisabled();
+      // Desktop updates by itself; the hidden phone status says when it is done.
+      await expect
+        .poll(() => page.evaluate(() => Reflect.get(window, "__politicsAccepted") as unknown))
+        .toMatchObject({ patch: { politics: 1.5 } });
+      await expect(settings.locator(".mobile-preview-status")).toHaveText("New Feed", {
+        timeout: 12_000,
+      });
       const payloads = await page.evaluate(() => ({
         preview: Reflect.get(window, "__politicsPreview") as unknown,
         accepted: Reflect.get(window, "__politicsAccepted") as unknown,

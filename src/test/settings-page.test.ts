@@ -31,6 +31,9 @@ const testState = vi.hoisted(() => {
         isFittingLlmPrompt: false,
         isRemovingLlmPrompt: false,
         llmPromptFresh: false,
+        llmPromptResetFresh: false,
+        isRefreshingLlmPrompt: false,
+        markLlmPromptResetApplied: vi.fn(),
         fitLlmPrompt: vi.fn(),
         markLlmPromptApplied: vi.fn(),
         valuesFor: vi.fn((_feedName: string) => values),
@@ -88,7 +91,11 @@ vi.mock("../main", () => ({
 
 import "../pages/settings-page";
 import type { IconRangeSlider } from "../components/icon-range-slider";
-import { MOBILE_PREVIEW_SETTLE_DELAY_MS } from "../pages/settings-page";
+import {
+  MOBILE_PREVIEW_SETTLE_DELAY_MS,
+  RANKING_PAUSE_MS,
+  SOURCING_PAUSE_MS,
+} from "../pages/settings-page";
 import { settingsPageStyles } from "../pages/settings-page.styles";
 
 const POLITICS_FEEDS = ["your-feed", "best-of-friends"] as const;
@@ -229,6 +236,23 @@ function lastSavedWeights(): Record<string, number> {
   return weights;
 }
 
+// Lets the pause before an automatic run pass. Needs fake timers.
+async function passPause(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(SOURCING_PAUSE_MS);
+}
+
+const realMatchMedia = window.matchMedia;
+
+// Below 1024 px, until the test ends.
+function usePhoneWidth(): void {
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: query.includes("max-width"),
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+}
+
 describe("SettingsPage", () => {
   beforeEach(() => {
     document.body.replaceChildren();
@@ -329,6 +353,8 @@ describe("SettingsPage", () => {
 
   afterEach(() => {
     document.body.replaceChildren();
+    window.matchMedia = realMatchMedia;
+    vi.useRealTimers();
   });
 
   it("renders the full MySky pipeline and enabled Politics control", async () => {
@@ -843,9 +869,9 @@ describe("SettingsPage", () => {
     await element.updateComplete;
 
     expect(store.savePatch).not.toHaveBeenCalled();
-    expect(element.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.disabled).toBe(
-      true,
-    );
+    expect(
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
+    ).toBe(true);
 
     element.selectedAlgorithm = "your-feed";
     await element.updateComplete;
@@ -859,9 +885,9 @@ describe("SettingsPage", () => {
       }),
       { source_weights: "llm" },
     );
-    expect(element.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.disabled).toBe(
-      false,
-    );
+    expect(
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
+    ).toBe(false);
   });
 
   it("carries a running fit over to a reopened settings page", async () => {
@@ -915,9 +941,9 @@ describe("SettingsPage", () => {
       }),
       { source_weights: "llm" },
     );
-    expect(reopened.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.disabled).toBe(
-      false,
-    );
+    expect(
+      reopened.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
+    ).toBe(false);
     expect(reopened.shadowRoot?.querySelector(".prompt-send-btn")?.textContent).toContain("Send");
   });
 
@@ -1023,7 +1049,7 @@ describe("SettingsPage", () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
-    const preview = element.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview");
+    const preview = element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn");
     expect(preview?.disabled).toBe(true);
 
     const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
@@ -1726,6 +1752,7 @@ describe("SettingsPage", () => {
   it.each(POLITICS_FEEDS)(
     "includes Politics in the generated and accepted %s preview snapshot",
     async (feedName) => {
+      vi.useFakeTimers();
       const generated = { items: [] };
       testState.rootStore.settingsPreviewStore.preview.mockResolvedValue(generated);
       const element = document.createElement("settings-page");
@@ -1739,7 +1766,7 @@ describe("SettingsPage", () => {
       const feed = element.shadowRoot?.querySelector("settings-feed-preview");
       if (!feed) throw new Error("Settings feed preview was not rendered");
       vi.spyOn(feed, "animateTo").mockResolvedValue(undefined);
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn")?.click();
+      await passPause();
       await vi.waitFor(() => {
         expect(testState.rootStore.settingsPreviewStore.acceptPreview).toHaveBeenCalledWith(
           generated,
@@ -1773,6 +1800,7 @@ describe("SettingsPage", () => {
         return control === "freshness";
       });
       testState.values.politics = 2;
+      vi.useFakeTimers();
       const generated = { items: [] };
       testState.rootStore.settingsPreviewStore.preview.mockResolvedValue(generated);
       const element = document.createElement("settings-page");
@@ -1796,7 +1824,7 @@ describe("SettingsPage", () => {
       const feed = element.shadowRoot?.querySelector("settings-feed-preview");
       if (!feed) throw new Error("Settings feed preview was not rendered");
       vi.spyOn(feed, "animateTo").mockResolvedValue(undefined);
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn")?.click();
+      await passPause();
       await vi.waitFor(() => {
         expect(testState.rootStore.settingsPreviewStore.acceptPreview).toHaveBeenCalledWith(
           generated,
@@ -1872,12 +1900,6 @@ describe("SettingsPage", () => {
     );
     expect(settingsPageStyles.cssText).toMatch(
       /\.mobile-preview-btn\s*\{[^}]*background:\s*var\(--color-background-action\)/s,
-    );
-    expect(settingsPageStyles.cssText).toMatch(
-      /\.update-preview-btn\s*\{[^}]*background:\s*var\(--color-background-action\)/s,
-    );
-    expect(settingsPageStyles.cssText).toMatch(
-      /@media \(min-width: 1024px\)[\s\S]*\.update-preview-btn\s*\{[^}]*left:\s*50%/s,
     );
     expect(
       Array.from(element.shadowRoot?.querySelector(".header-row")?.children ?? [])
@@ -1957,24 +1979,25 @@ describe("SettingsPage", () => {
 
   it("breathes the butterfly icon while generating a Preview", async () => {
     testState.rootStore.settingsPreviewStore.isGenerating = true;
+    usePhoneWidth();
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
 
-    const updatePreview =
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn");
-    const butterfly = updatePreview?.querySelector<HTMLImageElement>(".preview-butterfly");
+    const status = element.shadowRoot?.querySelector<HTMLElement>(".mobile-preview-status");
+    const butterfly = status?.querySelector<HTMLImageElement>(".preview-butterfly");
 
-    expect(updatePreview?.getAttribute("aria-busy")).toBe("true");
-    expect(updatePreview?.textContent.trim()).toBe("Generating preview");
-    expect(updatePreview?.classList).toContain("is-status");
+    expect(element.shadowRoot?.querySelector(".preview-viewport")?.getAttribute("aria-busy")).toBe(
+      "true",
+    );
+    expect(status?.textContent.trim()).toBe("Generating preview");
     expect(butterfly?.getAttribute("src")).toBe("/assets/slider/butterfly-slider.png");
     expect(butterfly?.getAttribute("aria-hidden")).toBe("true");
     expect(butterfly?.width).toBe(16);
     expect(butterfly?.height).toBe(16);
     expect(settingsPageStyles.cssText).toContain("@keyframes preview-butterfly-breathe");
     expect(settingsPageStyles.cssText).toMatch(
-      /\.update-preview-btn\s*\{[^}]*white-space:\s*nowrap/s,
+      /\.mobile-preview-status\s*\{[^}]*white-space:\s*nowrap/s,
     );
     expect(settingsPageStyles.cssText).toMatch(
       /\.preview-butterfly\s*\{[^}]*position:\s*absolute/s,
@@ -1993,6 +2016,7 @@ describe("SettingsPage", () => {
     testState.rootStore.settingsPreviewStore.preview.mockRejectedValueOnce(
       new Error("network failed"),
     );
+    usePhoneWidth();
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
@@ -2003,9 +2027,7 @@ describe("SettingsPage", () => {
     await Promise.resolve();
     await element.updateComplete;
 
-    const updatePreview =
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn");
-    updatePreview?.click();
+    element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.click();
     await vi.waitFor(() => {
       expect(element.shadowRoot?.querySelector(".preview-error")?.textContent).toContain(
         "Preview could not be generated",
@@ -2013,7 +2035,9 @@ describe("SettingsPage", () => {
     });
     await element.updateComplete;
 
-    expect(updatePreview?.textContent.trim()).toBe("Preview");
+    expect(element.shadowRoot?.querySelector(".mobile-preview-status")?.textContent.trim()).toBe(
+      "Preview",
+    );
     expect(element.shadowRoot?.querySelector(".preview-generation-overlay")).toBeNull();
     expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
       false,
@@ -2033,6 +2057,7 @@ describe("SettingsPage", () => {
           };
         }),
     );
+    usePhoneWidth();
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
@@ -2056,7 +2081,9 @@ describe("SettingsPage", () => {
           finishAnimation = resolve;
         }),
     );
-    element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn")?.click();
+    const previewButton =
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn");
+    previewButton?.click();
     await vi.waitFor(() => {
       expect(testState.rootStore.settingsPreviewStore.acceptGeneratedPreview).toHaveBeenCalledTimes(
         1,
@@ -2065,10 +2092,7 @@ describe("SettingsPage", () => {
     await element.updateComplete;
     await feed.updateComplete;
 
-    const updatePreview =
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn");
-    expect(updatePreview?.textContent.trim()).toBe("Generating preview");
-    expect(updatePreview?.disabled).toBe(true);
+    expect(previewButton?.disabled).toBe(true);
     expect(element.shadowRoot?.querySelector(".mobile-preview-status")?.textContent.trim()).toBe(
       "Generating preview",
     );
@@ -2085,9 +2109,7 @@ describe("SettingsPage", () => {
     });
     expect(feed.animateTo).toHaveBeenCalledWith(generated.items, []);
     await element.updateComplete;
-    expect(updatePreview?.textContent.trim()).toBe("Reordering feed");
-    expect(updatePreview?.disabled).toBe(true);
-    expect(updatePreview?.classList).toContain("is-status");
+    expect(previewButton?.disabled).toBe(true);
     expect(element.shadowRoot?.querySelector(".mobile-preview-status")?.textContent.trim()).toBe(
       "Reordering feed",
     );
@@ -2099,8 +2121,9 @@ describe("SettingsPage", () => {
       expect(testState.rootStore.settingsPreviewStore.acceptPreview).toHaveBeenCalledTimes(1);
     });
     await element.updateComplete;
-    expect(updatePreview?.textContent.trim()).toBe("New Feed");
-    expect(updatePreview?.classList).toContain("is-status");
+    expect(element.shadowRoot?.querySelector(".mobile-preview-status")?.textContent.trim()).toBe(
+      "New Feed",
+    );
     expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
       false,
     );
@@ -2116,6 +2139,7 @@ describe("SettingsPage", () => {
     store.acceptGeneratedPreview.mockResolvedValue(generated);
     // Never settles: the run must finish anyway.
     store.fillInDetails.mockReturnValue(new Promise(() => undefined));
+    vi.useFakeTimers();
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
@@ -2127,12 +2151,12 @@ describe("SettingsPage", () => {
     if (!feed) throw new Error("Settings feed preview was not rendered");
     vi.spyOn(feed, "animateTo").mockResolvedValue(undefined);
 
-    const updatePreview =
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn");
-    updatePreview?.click();
+    await passPause();
 
     await vi.waitFor(() => {
-      expect(updatePreview?.textContent.trim()).toBe("New Feed");
+      expect(element.shadowRoot?.querySelector(".mobile-preview-status")?.textContent.trim()).toBe(
+        "New Feed",
+      );
     });
     expect(store.fillInDetails).toHaveBeenCalledOnce();
     expect(store.acceptPreview.mock.invocationCallOrder[0]).toBeLessThan(
@@ -2155,6 +2179,7 @@ describe("SettingsPage", () => {
         testState.rootStore.settingsPreviewStore.acceptanceConflict = false;
         return Promise.resolve(second);
       });
+    vi.useFakeTimers();
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
@@ -2168,7 +2193,7 @@ describe("SettingsPage", () => {
     const feed = element.shadowRoot?.querySelector("settings-feed-preview");
     if (!feed) throw new Error("Settings feed preview was not rendered");
     vi.spyOn(feed, "animateTo").mockResolvedValue(undefined);
-    element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn")?.click();
+    await passPause();
 
     await vi.waitFor(() => {
       expect(testState.rootStore.settingsPreviewStore.acceptPreview).toHaveBeenCalledWith(second);
@@ -2199,6 +2224,7 @@ describe("SettingsPage", () => {
       testState.rootStore.settingsPreviewStore.acceptanceConflict = true;
       return Promise.resolve(null);
     });
+    vi.useFakeTimers();
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
@@ -2211,7 +2237,7 @@ describe("SettingsPage", () => {
     changeFreshness(2);
     await Promise.resolve();
     await element.updateComplete;
-    element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn")?.click();
+    await passPause();
 
     await vi.waitFor(() => {
       expect(testState.rootStore.preferencesStore.syncSnapshot).toHaveBeenCalledOnce();
@@ -2221,6 +2247,7 @@ describe("SettingsPage", () => {
     vi.spyOn(feed, "animateTo").mockResolvedValue(undefined);
     changeFreshness(3);
     finishSynchronization?.();
+    await passPause();
     await vi.waitFor(() => {
       expect(testState.rootStore.settingsPreviewStore.acceptPreview).toHaveBeenCalledTimes(1);
     });
@@ -3041,9 +3068,9 @@ describe("SettingsPage", () => {
       changeSlider(slider(element, "Same person again"), 0.2);
       await Promise.resolve();
       await element.updateComplete;
-      for (const selector of [".mobile-preview-btn", "#update-preview"]) {
-        expect(element.shadowRoot?.querySelector<HTMLButtonElement>(selector)?.disabled).toBe(false);
-      }
+      expect(
+        element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
+      ).toBe(false);
 
       await closeVarietyView(element);
       expect(
@@ -3778,13 +3805,13 @@ describe("SettingsPage", () => {
       await element.updateComplete;
     };
 
-    // One preview run: change a setting, press Preview, and let the page accept it.
-    // `animation` lets a test hold the run before it finishes.
-    function runPreview(
+    // One preview run: change a setting, let the pause pass, and let the page
+    // accept it. `animation` lets a test hold the run before it finishes.
+    async function runPreview(
       element: SettingsElement,
       items: { atUri: string }[],
       animation: Promise<void> = Promise.resolve(),
-    ): void {
+    ): Promise<void> {
       store.preview.mockResolvedValue({ items });
       store.acceptPreview.mockImplementation((preview: { items: { atUri: string }[] }) => {
         store.lastPreviewRequestId = "generated-preview";
@@ -3793,7 +3820,7 @@ describe("SettingsPage", () => {
       const feed = element.shadowRoot?.querySelector("settings-feed-preview");
       if (!feed) throw new Error("Settings feed preview was not rendered");
       vi.spyOn(feed, "animateTo").mockReturnValue(animation);
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn")?.click();
+      await passPause();
     }
 
     // Each call moves the slider to a value it did not have, so a change is made every time.
@@ -3891,6 +3918,7 @@ describe("SettingsPage", () => {
     });
 
     it("gives the live region text only after the first finished preview", async () => {
+      vi.useFakeTimers();
       store.baselineItems = posts("a", "b", "c");
       store.displayedItems = posts("a", "b", "c");
       const element = await mountSettings();
@@ -3898,7 +3926,7 @@ describe("SettingsPage", () => {
       expect(liveText(element)).toBe("");
       expect(hint(element)).toBe(CHANGE);
 
-      runPreview(element, posts("c", "a", "b"));
+      await runPreview(element, posts("c", "a", "b"));
       await vi.waitFor(() => {
         expect(store.acceptPreview).toHaveBeenCalledTimes(1);
       });
@@ -3910,6 +3938,7 @@ describe("SettingsPage", () => {
     });
 
     it("changes nothing while a run is in progress, and replaces the text when it finishes", async () => {
+      vi.useFakeTimers();
       store.baselineItems = posts("a", "b", "c");
       store.displayedItems = posts("a", "b", "c");
       const element = await mountSettings();
@@ -3917,7 +3946,7 @@ describe("SettingsPage", () => {
 
       // First run: held before it finishes.
       let finishFirst: (() => void) | undefined;
-      runPreview(
+      await runPreview(
         element,
         posts("c", "a", "b"),
         new Promise<void>((resolve) => {
@@ -3940,7 +3969,7 @@ describe("SettingsPage", () => {
       // Second run: the text stays while it is held, then follows the new feed.
       await changeASetting(element);
       let finishSecond: (() => void) | undefined;
-      runPreview(
+      await runPreview(
         element,
         posts("a", "b", "c"),
         new Promise<void>((resolve) => {
@@ -4336,7 +4365,8 @@ describe("SettingsPage", () => {
       expect(focused()).toEqual(["Tone"]);
     });
 
-    it("closes when Preview is pressed, before the run starts", async () => {
+    it("closes when an update starts", async () => {
+      vi.useFakeTimers();
       const element = await mountWithPosts(true);
       await openVarietyView(element);
       changeSlider(slider(element, "Show posts from"), 2);
@@ -4349,7 +4379,7 @@ describe("SettingsPage", () => {
       });
       vi.spyOn(feedOf(element), "animateTo").mockResolvedValue(undefined);
 
-      element.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.click();
+      await passPause();
       await settle(element);
 
       expect(store.preview).toHaveBeenCalled();
@@ -4420,9 +4450,12 @@ describe("SettingsPage", () => {
     }
 
     // Lets every step the run can take without outside help happen.
-    const drain = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+    const drain = async (): Promise<void> => {
+      await vi.advanceTimersByTimeAsync(0);
+    };
 
     beforeEach(() => {
+      vi.useFakeTimers();
       preferences.waitForPendingSaves.mockResolvedValue(true);
     });
 
@@ -4437,8 +4470,7 @@ describe("SettingsPage", () => {
       const feed = element.shadowRoot?.querySelector("settings-feed-preview");
       if (!feed) throw new Error("Settings feed preview was not rendered");
       vi.spyOn(feed, "animateTo").mockImplementation(animate);
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn")?.click();
-      await drain();
+      await passPause();
       return element;
     }
 
@@ -4506,7 +4538,7 @@ describe("SettingsPage", () => {
     };
     async function change(element: SettingsElement, value = 3): Promise<void> {
       changeSlider(slider(element, "Show posts from"), value);
-      await drain();
+      await passPause();
     }
     async function atPhoneWidth(run: () => Promise<void>): Promise<void> {
       const originalMatchMedia = window.matchMedia;
@@ -4584,7 +4616,7 @@ describe("SettingsPage", () => {
       expectOnlyNewestShown(element);
     });
 
-    it("fetches at once after a change during the movement, and commits first", async () => {
+    it("fetches without waiting for a movement a change interrupts, and commits first", async () => {
       store.preview.mockResolvedValueOnce(older).mockResolvedValueOnce(generated);
       const firstMovement = deferred<undefined>();
       const animate = vi
@@ -4751,7 +4783,6 @@ describe("SettingsPage", () => {
         vi.spyOn(feedOf(element), "animateTo").mockResolvedValue(undefined);
         if (trigger === "a change") {
           await change(element);
-          click(element, ".update-preview-btn");
         } else {
           click(element, ".preview-error button");
         }
@@ -4776,8 +4807,6 @@ describe("SettingsPage", () => {
       await openVarietyView(element);
       vi.spyOn(feedOf(element), "animateTo").mockResolvedValue(undefined);
       await change(element);
-      click(element, ".update-preview-btn");
-      await drain();
       expect(store.acceptGeneratedPreview).toHaveBeenCalledOnce();
 
       acceptance.resolve(older);
@@ -4805,6 +4834,7 @@ describe("SettingsPage", () => {
     const BLOCK_WARNING = "Some posts may be missing";
 
     beforeEach(() => {
+      vi.useFakeTimers();
       preferences.waitForPendingSaves.mockResolvedValue(true);
       store.preview.mockImplementation(() => {
         store.error = null;
@@ -4826,7 +4856,8 @@ describe("SettingsPage", () => {
       return feed;
     };
 
-    // Mounts, changes a setting and presses Preview.
+    // Mounts, changes a setting, and starts the run: by the pause at desktop
+    // width, by the Preview button on a phone.
     async function runOnce(animate = () => Promise.resolve()): Promise<SettingsElement> {
       const element = await mountSettings();
       await openVarietyView(element);
@@ -4834,7 +4865,11 @@ describe("SettingsPage", () => {
       await Promise.resolve();
       await element.updateComplete;
       vi.spyOn(feedOf(element), "animateTo").mockImplementation(animate);
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn")?.click();
+      if (window.matchMedia("(max-width: 1023px)").matches) {
+        element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.click();
+      } else {
+        await passPause();
+      }
       return element;
     }
 
@@ -5118,6 +5153,623 @@ describe("SettingsPage", () => {
         expect.stringContaining(BLOCK_WARNING),
         "preview unavailable",
       ]);
+    });
+  });
+
+  describe("automatic updates", () => {
+    const store = testState.rootStore.settingsPreviewStore;
+    const preferences = testState.rootStore.preferencesStore;
+    const generated = { items: [{ atUri: "at://did:plc:author/app.bsky.feed.post/new" }] };
+    const UPDATE_FAILED = "Settings could not be updated. Please try again.";
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      preferences.waitForPendingSaves.mockReset();
+      preferences.waitForPendingSaves.mockResolvedValue(true);
+      preferences.presetsFor.mockImplementation(() => [{ key: "calmer" }]);
+      preferences.presetDefinition.mockReturnValue({
+        key: "calmer",
+        preferences: { purpose: 0.8 },
+      });
+      preferences.markLlmPromptResetApplied.mockImplementation(() => {
+        preferences.llmPromptResetFresh = false;
+      });
+      store.preview.mockResolvedValue(generated);
+    });
+
+    afterEach(() => {
+      preferences.presetsFor.mockImplementation(() => []);
+      preferences.isRemovingLlmPrompt = false;
+      preferences.llmPromptResetFresh = false;
+    });
+
+    const after = async (milliseconds: number): Promise<void> => {
+      await vi.advanceTimersByTimeAsync(milliseconds);
+    };
+    const runs = (): number => store.preview.mock.calls.length;
+    const find = (element: SettingsElement, selector: string): HTMLButtonElement => {
+      const found = element.shadowRoot?.querySelector<HTMLButtonElement>(selector);
+      if (!found) throw new Error(`${selector} was not rendered`);
+      return found;
+    };
+    const undo = (element: SettingsElement): void => {
+      find(element, '[aria-label="Undo last settings change"]').click();
+    };
+    const redo = (element: SettingsElement): void => {
+      find(element, '[aria-label="Redo last settings change"]').click();
+    };
+    const settingsError = (element: SettingsElement): string | undefined =>
+      element.shadowRoot?.querySelector(".settings-error")?.textContent;
+    const previewErrors = (element: SettingsElement): number =>
+      element.shadowRoot?.querySelectorAll(".preview-error").length ?? 0;
+
+    async function rerender(element: SettingsElement): Promise<void> {
+      element.requestUpdate();
+      await after(0);
+    }
+    async function mount(): Promise<SettingsElement> {
+      const element = await mountSettings();
+      await openVarietyView(element);
+      const feed = element.shadowRoot?.querySelector("settings-feed-preview");
+      if (!feed) throw new Error("Settings feed preview was not rendered");
+      vi.spyOn(feed, "animateTo").mockResolvedValue(undefined);
+      return element;
+    }
+    async function changeWindow(element: SettingsElement, value: number): Promise<void> {
+      changeSlider(slider(element, "Show posts from"), value);
+      await after(0);
+    }
+    // Tone is on the main page, so the Variety screen closes for it.
+    async function changeTone(element: SettingsElement, value: number): Promise<void> {
+      if (element.shadowRoot?.querySelector(".variety-view")) {
+        find(element, ".variety-back-btn").click();
+        await after(0);
+      }
+      changeSlider(purposeSlider(element), value);
+      await after(0);
+    }
+
+    // Saves the test finishes itself. A failed one puts its values back, and
+    // waiting for them gives false when any failed, as the real store does.
+    function controlSaves(): { finish: (index: number, succeeded: boolean) => Promise<void> } {
+      const pending = new Set<Promise<boolean>>();
+      const finishers: ((succeeded: boolean) => void)[] = [];
+      preferences.savePatch.mockImplementation(
+        (_feedName: string, patch: Partial<typeof testState.values>) => {
+          const before = Object.fromEntries(
+            Object.keys(patch).map((key) => [
+              key,
+              testState.values[key as keyof typeof testState.values],
+            ]),
+          );
+          Object.assign(testState.values, patch);
+          const save = new Promise<boolean>((resolve) => {
+            finishers.push((succeeded) => {
+              if (!succeeded) Object.assign(testState.values, before);
+              resolve(succeeded);
+            });
+          });
+          pending.add(save);
+          void save.then(() => pending.delete(save));
+          return save;
+        },
+      );
+      preferences.waitForPendingSaves.mockImplementation(async () => {
+        let succeeded = true;
+        while (pending.size > 0) {
+          const results = await Promise.all([...pending]);
+          succeeded = succeeded && results.every(Boolean);
+        }
+        return succeeded;
+      });
+      return {
+        finish: async (index, succeeded) => {
+          finishers[index]?.(succeeded);
+          await after(0);
+        },
+      };
+    }
+
+    const ENTRY_POINTS: [string, (element: SettingsElement) => Promise<void>][] = [
+      ["a slider", (element) => changeWindow(element, 2)],
+      [
+        "Undo",
+        async (element) => {
+          await changeWindow(element, 2);
+          await after(SOURCING_PAUSE_MS);
+          store.preview.mockClear();
+          undo(element);
+          await after(0);
+        },
+      ],
+      [
+        "Redo",
+        async (element) => {
+          await changeWindow(element, 2);
+          undo(element);
+          await after(SOURCING_PAUSE_MS);
+          store.preview.mockClear();
+          redo(element);
+          await after(0);
+        },
+      ],
+      [
+        "Reset",
+        async (element) => {
+          testState.values.freshness = 2;
+          await rerender(element);
+          resetLink(element).click();
+          await after(0);
+        },
+      ],
+      [
+        "a preset",
+        async (element) => {
+          find(element, ".variety-back-btn").click();
+          await after(0);
+          find(element, '.preset-tile[data-preset="calmer"]').click();
+          await after(0);
+        },
+      ],
+      [
+        "a fitted prompt",
+        async (element) => {
+          testState.values.sourceWeights = mix(0.24, 0.16, 0.2, 0.2, 0.2);
+          preferences.llmPromptFitted = true;
+          preferences.llmPromptFresh = true;
+          await rerender(element);
+        },
+      ],
+      [
+        "a removed prompt",
+        async (element) => {
+          preferences.llmPromptResetFresh = true;
+          await rerender(element);
+        },
+      ],
+    ];
+
+    it.each(ENTRY_POINTS)("updates once after %s at desktop width", async (_name, change) => {
+      const element = await mount();
+
+      await change(element);
+      await after(5000);
+
+      expect(runs()).toBe(1);
+      expect(find(element, ".mobile-preview-btn").disabled).toBe(true);
+    });
+
+    it.each([
+      ["a slider", ENTRY_POINTS[0]?.[1]],
+      ["Reset", ENTRY_POINTS[3]?.[1]],
+      ["a preset", ENTRY_POINTS[4]?.[1]],
+      ["a fitted prompt", ENTRY_POINTS[5]?.[1]],
+      ["a removed prompt", ENTRY_POINTS[6]?.[1]],
+    ])("starts nothing after %s below 1024 px", async (_name, change) => {
+      usePhoneWidth();
+      const element = await mount();
+
+      await change?.(element);
+      await after(5000);
+
+      expect(runs()).toBe(0);
+      expect(find(element, ".mobile-preview-btn").disabled).toBe(false);
+    });
+
+    // Undo and Redo start from a previewed list, so the button they enable was off.
+    it.each(["Undo", "Redo"])("starts nothing after %s below 1024 px", async (action) => {
+      usePhoneWidth();
+      const element = await mount();
+      await changeWindow(element, 2);
+      if (action === "Redo") {
+        undo(element);
+        await after(0);
+      }
+      find(element, ".mobile-preview-btn").click();
+      await after(5000);
+      expect(runs()).toBe(1);
+      expect(find(element, ".mobile-preview-btn").disabled).toBe(true);
+      store.preview.mockClear();
+
+      if (action === "Undo") undo(element);
+      else redo(element);
+      await after(5000);
+
+      expect(runs()).toBe(0);
+      expect(find(element, ".mobile-preview-btn").disabled).toBe(false);
+    });
+
+    it("counts the short pause from the last of several ranking changes", async () => {
+      const element = await mount();
+
+      await changeTone(element, 0.6);
+      await after(RANKING_PAUSE_MS - 1);
+      await changeTone(element, 0.7);
+      await after(RANKING_PAUSE_MS - 1);
+      expect(runs()).toBe(0);
+
+      await after(1);
+      expect(runs()).toBe(1);
+      expect(store.preview).toHaveBeenLastCalledWith(expect.objectContaining({ purpose: 0.7 }));
+    });
+
+    it("keeps the long pause while a time window change waits, then drops it", async () => {
+      const element = await mount();
+
+      await changeWindow(element, 2);
+      await after(100);
+      await changeTone(element, 0.7);
+      await after(SOURCING_PAUSE_MS - 1);
+      expect(runs()).toBe(0);
+      await after(1);
+      expect(runs()).toBe(1);
+
+      await changeTone(element, 0.9);
+      await after(RANKING_PAUSE_MS);
+      expect(runs()).toBe(2);
+    });
+
+    it("pauses an Undo by the settings it changes", async () => {
+      const element = await mount();
+      await changeTone(element, 0.7);
+      await after(RANKING_PAUSE_MS);
+
+      undo(element);
+      await after(RANKING_PAUSE_MS);
+      expect(runs()).toBe(2);
+
+      await openVarietyView(element);
+      await changeWindow(element, 2);
+      await after(SOURCING_PAUSE_MS);
+      undo(element);
+      await after(SOURCING_PAUSE_MS - 1);
+      expect(runs()).toBe(3);
+      await after(1);
+      expect(runs()).toBe(4);
+    });
+
+    it("leaves the next run to a pending pause when a stale run ends", async () => {
+      let finishRun: ((value: typeof generated) => void) | undefined;
+      store.preview.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishRun = resolve;
+        }),
+      );
+      const element = await mount();
+      await changeTone(element, 0.6);
+      await after(RANKING_PAUSE_MS);
+
+      await changeTone(element, 0.7);
+      finishRun?.(generated);
+      await after(0);
+      expect(runs()).toBe(1);
+
+      await after(RANKING_PAUSE_MS);
+      expect(runs()).toBe(2);
+      expect(store.acceptGeneratedPreview).toHaveBeenCalledOnce();
+    });
+
+    it("runs once when Retry is pressed during the pause", async () => {
+      store.error = "earlier failure";
+      store.preview.mockImplementation(() => {
+        store.error = null;
+        return Promise.resolve(generated);
+      });
+      const element = await mount();
+
+      await changeTone(element, 0.7);
+      find(element, ".preview-error button").click();
+      await after(5000);
+
+      expect(runs()).toBe(1);
+    });
+
+    // A layout whose width the test changes.
+    function resizable(desktop: boolean): (next: boolean) => Promise<void> {
+      let isDesktop = desktop;
+      const listeners: (() => void)[] = [];
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        get matches() {
+          return query.includes("min-width") ? isDesktop : !isDesktop;
+        },
+        media: query,
+        addEventListener: (_type: string, listener: () => void) => listeners.push(listener),
+        removeEventListener: vi.fn(),
+      }));
+      return async (next) => {
+        isDesktop = next;
+        for (const listener of listeners) listener();
+        await after(0);
+      };
+    }
+
+    it("schedules a waiting change when widened, and nothing without one", async () => {
+      const setDesktop = resizable(false);
+      const element = await mount();
+      await setDesktop(true);
+      await after(5000);
+      expect(runs()).toBe(0);
+
+      await setDesktop(false);
+      await changeWindow(element, 2);
+      await after(5000);
+      expect(runs()).toBe(0);
+
+      await setDesktop(true);
+      await after(SOURCING_PAUSE_MS);
+      expect(runs()).toBe(1);
+    });
+
+    it("cancels the pause when narrowed", async () => {
+      const setDesktop = resizable(true);
+      const element = await mount();
+
+      await changeWindow(element, 2);
+      await setDesktop(false);
+      await after(5000);
+
+      expect(runs()).toBe(0);
+    });
+
+    it.each([
+      [
+        "a feed switch",
+        (element: SettingsElement) => {
+          element.selectedAlgorithm = "best-of-friends";
+        },
+      ],
+      [
+        "leaving Settings",
+        (element: SettingsElement) => {
+          element.remove();
+        },
+      ],
+    ])("cancels the pause on %s", async (_name, leave) => {
+      const element = await mount();
+
+      await changeWindow(element, 2);
+      leave(element);
+      await after(5000);
+
+      expect(runs()).toBe(0);
+    });
+
+    it.each([
+      ["succeeds", false],
+      ["fails", true],
+    ])("runs a follow-up held by a prompt removal that %s", async (_name, fails) => {
+      let finishRun: ((value: typeof generated) => void) | undefined;
+      store.preview.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishRun = resolve;
+        }),
+      );
+      const element = await mount();
+      await changeTone(element, 0.6);
+      await after(RANKING_PAUSE_MS);
+      await changeTone(element, 0.7);
+
+      preferences.isRemovingLlmPrompt = true;
+      await rerender(element);
+      await after(RANKING_PAUSE_MS);
+      finishRun?.(generated);
+      await after(5000);
+      expect(runs()).toBe(1);
+
+      // A removal that worked resets the settings while still marked busy.
+      preferences.llmPromptResetFresh = !fails;
+      await rerender(element);
+      preferences.isRemovingLlmPrompt = false;
+      await rerender(element);
+      await after(5000);
+
+      expect(runs()).toBe(2);
+      expect(store.acceptPreview).toHaveBeenCalledExactlyOnceWith(generated);
+    });
+
+    it.each([
+      ["during the pause", 100],
+      ["while its run waits for it", SOURCING_PAUSE_MS],
+    ])("requests nothing when the only save fails %s", async (_name, wait) => {
+      const saves = controlSaves();
+      const element = await mount();
+
+      await changeWindow(element, 2);
+      await after(wait);
+      await saves.finish(0, false);
+      await after(5000);
+
+      expect(runs()).toBe(0);
+      expect(settingsError(element)).toBe(UPDATE_FAILED);
+      expect(previewErrors(element)).toBe(0);
+      expect(find(element, ".mobile-preview-btn").disabled).toBe(true);
+      expect(find(element, ".preview-viewport").getAttribute("aria-busy")).toBe("false");
+    });
+
+    it("runs for an earlier waiting change once saves finish", async () => {
+      const saves = controlSaves();
+      const element = await mount();
+      await changeWindow(element, 2);
+      await changeTone(element, 0.7);
+
+      await saves.finish(1, false);
+      expect(runs()).toBe(0);
+      await saves.finish(0, true);
+
+      expect(runs()).toBe(1);
+      expect(store.preview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ freshness: 2, purpose: 0.5 }),
+      );
+      expect(previewErrors(element)).toBe(0);
+    });
+
+    it("shows the error of an overtaken save and runs with the values in effect", async () => {
+      const saves = controlSaves();
+      const element = await mount();
+      await changeWindow(element, 2);
+      await changeTone(element, 0.7);
+
+      await saves.finish(0, false);
+      expect(settingsError(element)).toBe(UPDATE_FAILED);
+      await saves.finish(1, true);
+      await after(5000);
+
+      expect(runs()).toBe(1);
+      expect(store.preview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ freshness: 5, purpose: 0.7 }),
+      );
+      expect(previewErrors(element)).toBe(0);
+    });
+
+    it("runs nothing when an older and then a newer save both fail", async () => {
+      const saves = controlSaves();
+      const element = await mount();
+      await changeWindow(element, 2);
+      await changeTone(element, 0.7);
+
+      await saves.finish(0, false);
+      await saves.finish(1, false);
+      await after(5000);
+
+      expect(runs()).toBe(0);
+      expect(find(element, ".mobile-preview-btn").disabled).toBe(true);
+    });
+
+    it("replaces a run dropped by a change that then fails to save", async () => {
+      const saves = controlSaves();
+      let finishRun: ((value: typeof generated) => void) | undefined;
+      store.preview.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishRun = resolve;
+        }),
+      );
+      const element = await mount();
+      await changeWindow(element, 2);
+      await saves.finish(0, true);
+      await after(SOURCING_PAUSE_MS);
+      await changeTone(element, 0.7);
+
+      await saves.finish(1, false);
+      finishRun?.(generated);
+      await after(0);
+
+      expect(runs()).toBe(2);
+      expect(store.acceptGeneratedPreview).toHaveBeenCalledOnce();
+      expect(store.preview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ freshness: 2, purpose: 0.5 }),
+      );
+    });
+
+    it("replaces a Retry run dropped by a change that then fails to save", async () => {
+      const saves = controlSaves();
+      let finishRun: ((value: typeof generated) => void) | undefined;
+      store.error = "earlier failure";
+      store.preview.mockImplementationOnce(() => {
+        store.error = null;
+        return new Promise((resolve) => {
+          finishRun = resolve;
+        });
+      });
+      const element = await mount();
+      find(element, ".preview-error button").click();
+      await after(0);
+      expect(runs()).toBe(1);
+
+      await changeTone(element, 0.7);
+      await saves.finish(0, false);
+      finishRun?.(generated);
+      await after(5000);
+
+      expect(runs()).toBe(2);
+      expect(store.acceptGeneratedPreview).toHaveBeenCalledOnce();
+      expect(store.preview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ freshness: 5, purpose: 0.5 }),
+      );
+    });
+
+    it.each([
+      ["Undo", "Undo could not be applied. Please try again."],
+      ["Redo", "Redo could not be applied. Please try again."],
+    ])("requests nothing when %s cannot be saved", async (action, message) => {
+      const saves = controlSaves();
+      const element = await mount();
+      await changeWindow(element, 2);
+      await saves.finish(0, true);
+      await after(SOURCING_PAUSE_MS);
+      if (action === "Redo") {
+        undo(element);
+        await saves.finish(1, true);
+        await after(SOURCING_PAUSE_MS);
+      }
+      store.preview.mockClear();
+
+      if (action === "Undo") undo(element);
+      else redo(element);
+      await saves.finish(action === "Undo" ? 1 : 2, false);
+      await after(5000);
+
+      expect(runs()).toBe(0);
+      expect(settingsError(element)).toBe(message);
+      expect(previewErrors(element)).toBe(0);
+    });
+
+    it("says nothing about a save that fails after the feed is switched", async () => {
+      const saves = controlSaves();
+      const element = await mount();
+      await changeWindow(element, 2);
+
+      element.selectedAlgorithm = "best-of-friends";
+      await after(0);
+      await saves.finish(0, false);
+
+      expect(settingsError(element)).toBeUndefined();
+    });
+
+    it("gives up on a preview request that never answers and runs the next", async () => {
+      const api = new FeedApiService("", () => Promise.resolve("token"));
+      let answers = false;
+      vi.stubGlobal("fetch", () =>
+        answers
+          ? Promise.resolve(
+              new Response(JSON.stringify({ request_id: "p", feed_name: "your-feed" })),
+            )
+          : new Promise(() => undefined),
+      );
+      store.preview.mockImplementation(async () => {
+        store.error = null;
+        try {
+          await api.createFeedPreview("your-feed", {});
+          return generated;
+        } catch (error) {
+          store.error = (error as Error).message;
+          return null;
+        }
+      });
+      try {
+        const element = await mount();
+        await changeTone(element, 0.6);
+        await after(RANKING_PAUSE_MS);
+
+        await after(60_000);
+        expect(find(element, ".preview-error").textContent).toContain(
+          "Something went wrong. Please try again.",
+        );
+        expect(find(element, ".preview-error button").disabled).toBe(false);
+
+        await changeTone(element, 0.7);
+        await after(RANKING_PAUSE_MS);
+        await changeTone(element, 0.8);
+        await after(RANKING_PAUSE_MS);
+        expect(runs()).toBe(2);
+        answers = true;
+        await after(60_000);
+
+        expect(runs()).toBe(3);
+        expect(store.acceptPreview).toHaveBeenCalledExactlyOnceWith(generated);
+        expect(previewErrors(element)).toBe(0);
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
   });
 });

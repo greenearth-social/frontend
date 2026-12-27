@@ -286,6 +286,27 @@ function mapFeedDetail(response: ApiFeedDetailResponse): FeedDetailResponse {
   };
 }
 
+// Preview requests hold back every later run, so they are given up on.
+const PREVIEW_TIME_LIMIT_MS = 60_000;
+
+// Gives up on `task` after the limit, aborting its request. The limit is raced
+// as well, because getting the auth token can't be aborted.
+async function withTimeLimit<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("Something went wrong. Please try again."));
+    }, PREVIEW_TIME_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([task(controller.signal), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class FeedApiService implements IFeedApiService {
   constructor(
     private baseUrl: string,
@@ -329,13 +350,13 @@ export class FeedApiService implements IFeedApiService {
     feedName: AlgorithmId,
     prefs: FeedPreferences,
   ): Promise<FeedPreviewSession> {
-    const response = await this._fetch<ApiFeedPreviewResponse>(
-      `/api/feeds/${encodeURIComponent(feedName)}/preview`,
-      {
+    const response = await withTimeLimit((signal) =>
+      this._fetch<ApiFeedPreviewResponse>(`/api/feeds/${encodeURIComponent(feedName)}/preview`, {
         method: "POST",
         body: JSON.stringify(serializePreferences(prefs)),
         headers: { "Content-Type": "application/json" },
-      },
+        signal,
+      }),
     );
     const mappedFeedName = canonicalAlgorithmId(response.feed_name);
     if (mappedFeedName === null) throw new Error("Preview returned an unknown feed");
@@ -348,8 +369,10 @@ export class FeedApiService implements IFeedApiService {
   }
 
   async getFeedPreview(requestId: string): Promise<FeedDetailResponse> {
-    const response = await this._fetch<ApiFeedDetailResponse>(
-      `/api/feeds/previews/${encodeURIComponent(requestId)}`,
+    const response = await withTimeLimit((signal) =>
+      this._fetch<ApiFeedDetailResponse>(`/api/feeds/previews/${encodeURIComponent(requestId)}`, {
+        signal,
+      }),
     );
     return mapFeedDetail(response);
   }
@@ -360,16 +383,19 @@ export class FeedApiService implements IFeedApiService {
     prefs: FeedPreferences,
     displayedItemUris: string[],
   ): Promise<AcceptedFeedPreview> {
-    const response = await this._fetch<ApiAcceptedFeedPreviewResponse>(
-      `/api/feeds/${encodeURIComponent(feedName)}/previews/${encodeURIComponent(requestId)}/accept`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          preferences: serializePreferences(prefs),
-          displayed_item_uris: displayedItemUris,
-        }),
-        headers: { "Content-Type": "application/json" },
-      },
+    const response = await withTimeLimit((signal) =>
+      this._fetch<ApiAcceptedFeedPreviewResponse>(
+        `/api/feeds/${encodeURIComponent(feedName)}/previews/${encodeURIComponent(requestId)}/accept`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            preferences: serializePreferences(prefs),
+            displayed_item_uris: displayedItemUris,
+          }),
+          headers: { "Content-Type": "application/json" },
+          signal,
+        },
+      ),
     );
     return {
       requestId: response.request_id,

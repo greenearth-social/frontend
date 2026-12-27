@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FeedApiService } from "../services/api/feed-api-service";
 import { FeedApiError } from "../services/types";
 import { API_PRESETS_RESPONSE } from "./fixtures/feed-presets";
@@ -848,6 +848,87 @@ describe("FeedApiService", () => {
     expect(JSON.parse(init.body as string)).toEqual({
       preferences: { freshness: 2, purpose: 0.65, politics: 0 },
       displayed_item_uris: ["at://post/2", "at://post/1"],
+    });
+  });
+
+  describe("preview time limit", () => {
+    const TOO_LONG = "Something went wrong. Please try again.";
+    const never = (): Promise<never> => new Promise(() => undefined);
+    const token = (): Promise<string> => Promise.resolve("token");
+    const CALLS: [string, (service: FeedApiService) => Promise<unknown>][] = [
+      ["create", (service) => service.createFeedPreview("your-feed", {})],
+      ["read", (service) => service.getFeedPreview("preview-1")],
+      ["accept", (service) => service.acceptFeedPreview("your-feed", "preview-1", {}, [])],
+    ];
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    // Holds once 60 s have passed, and not before.
+    async function expectGivenUp(call: Promise<unknown>): Promise<void> {
+      let settled = false;
+      const outcome = expect(call).rejects.toThrow(TOO_LONG);
+      void call.catch(() => undefined).finally(() => (settled = true));
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await outcome;
+      expect(vi.getTimerCount()).toBe(0);
+    }
+
+    it.each(CALLS)("gives up on a %s request that never answers", async (_name, call) => {
+      const fetchMock = vi.fn(never);
+      vi.stubGlobal("fetch", fetchMock);
+
+      await expectGivenUp(call(new FeedApiService("", token)));
+
+      const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+      expect(init.signal?.aborted).toBe(true);
+    });
+
+    it.each(CALLS)("counts the auth token in the limit for %s", async (_name, call) => {
+      const fetchMock = vi.fn(never);
+      vi.stubGlobal("fetch", fetchMock);
+
+      await expectGivenUp(call(new FeedApiService("", never)));
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each(CALLS)("counts reading the body in the limit for %s", async (_name, call) => {
+      vi.stubGlobal("fetch", () => Promise.resolve({ ok: true, status: 200, json: never }));
+
+      await expectGivenUp(call(new FeedApiService("", token)));
+    });
+
+    it.each([
+      ["success", 200],
+      ["failure", 500],
+    ])("leaves no timer running after a %s", async (_name, status) => {
+      vi.stubGlobal("fetch", () =>
+        Promise.resolve(new Response(JSON.stringify({ items: [] }), { status })),
+      );
+
+      await new FeedApiService("", token).getFeedPreview("preview-1").catch(() => undefined);
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("puts no limit on a settings save", async () => {
+      const fetchMock = vi.fn(never);
+      vi.stubGlobal("fetch", fetchMock);
+
+      void new FeedApiService("", token).patchPreferences("your-feed", { freshness: 2 });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(vi.getTimerCount()).toBe(0);
+      const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+      expect(init.signal).toBeUndefined();
     });
   });
 });

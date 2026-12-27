@@ -137,14 +137,17 @@ async function expectMoves(settings: Locator, expected: string): Promise<string>
 // post New, post4 up 1, post3 down 3, post5 unchanged, post2 left.
 const FRESHNESS_2_LINE = "Your top 10 posts: ✕ 1 left, ↑ 2 moved up, ↓ 2 moved down.";
 
-/** Opens Tune at `width`, sets freshness to 2, presses Preview and waits until it is done. */
+/**
+ * Opens Tune at `width`, sets freshness to 2 and waits until the preview is done:
+ * by itself at desktop width, after pressing Preview below it.
+ */
 async function runFreshness2Preview(page: Page, width: number, height = 800): Promise<Locator> {
   await page.setViewportSize({ width, height });
   await stubPostImages(page);
   await openSettings(page);
   const settings = page.locator("settings-page");
   await releaseFreshness(page, "2");
-  await settings.locator(width < 1024 ? ".mobile-preview-btn" : "#update-preview").click();
+  if (width < 1024) await settings.locator(".mobile-preview-btn").click();
   await expectMoves(settings, FRESHNESS_2_LINE);
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
@@ -188,20 +191,9 @@ test("desktop keeps posts visible at 1280px with the divider chevron", async ({ 
   await expect(settings.locator(".preview-moves-hint")).toHaveText(
     "Change a setting and watch it move.",
   );
-  const updatePreview = settings.getByRole("button", { name: "Preview", exact: true });
-  await expect(updatePreview).toBeDisabled();
+  // Desktop updates by itself: no Preview button.
+  await expect(settings.getByRole("button", { name: "Preview", exact: true })).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Show post color legend" })).toHaveCount(0);
-  const previewHeaderGeometry = await settings.locator(".feed-column").evaluate((column) => {
-    const columnBox = column.getBoundingClientRect();
-    const buttonBox = column.querySelector("#update-preview")?.getBoundingClientRect();
-    return {
-      columnCenter: columnBox.left + columnBox.width / 2,
-      buttonCenter: buttonBox ? buttonBox.left + buttonBox.width / 2 : Number.NaN,
-    };
-  });
-  expect(
-    Math.abs(previewHeaderGeometry.columnCenter - previewHeaderGeometry.buttonCenter),
-  ).toBeLessThanOrEqual(1);
   await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
   const previewCard = settings.locator("settings-feed-preview .card").first();
   const cardLink = previewCard.locator(".card-link");
@@ -268,13 +260,13 @@ for (const width of [1280, 320]) {
     await stubPostImages(page);
     await openSettings(page);
     const settings = page.locator("settings-page");
-    const preview = settings.locator(isMobile ? ".mobile-preview-btn" : "#update-preview");
+    const preview = settings.locator(".mobile-preview-btn");
     const status = settings.locator(".mobile-preview-status");
     const feed = settings.locator("settings-feed-preview .feed");
     const scroller = settings.locator(".feed-scroll");
 
     await releaseFreshness(page, "2");
-    await preview.click();
+    if (isMobile) await preview.click();
     await expect(status).toHaveText("New Feed", { timeout: 12_000 });
     await expect(feed).toHaveClass(/idle/, { timeout: 12_000 });
     await scroller.evaluate((element) => {
@@ -286,8 +278,10 @@ for (const width of [1280, 320]) {
     }
 
     await releaseFreshness(page, "5");
-    await expect(preview).toBeEnabled();
-    await preview.click();
+    if (isMobile) {
+      await expect(preview).toBeEnabled();
+      await preview.click();
+    }
     await expect(status).toHaveText("New Feed", { timeout: 12_000 });
     await expect(feed).toHaveClass(/idle/, { timeout: 12_000 });
     await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
@@ -373,9 +367,6 @@ test("100% Liked by them reaches Preview and preserves ranked fallback cards", a
   });
 
   await setSourcePercentage(page, "Liked by them", "100");
-  const preview = page.getByRole("button", { name: "Preview", exact: true });
-  await expect(preview).toBeEnabled();
-  await preview.click();
   await expect(page.locator("settings-page settings-feed-preview .card.partial")).toHaveCount(2, {
     timeout: 12_000,
   });
@@ -440,9 +431,6 @@ test("100% People you follow reaches persistence and Preview with every other so
   });
 
   await setSourcePercentage(page, "People you follow", "100");
-  const preview = page.getByRole("button", { name: "Preview", exact: true });
-  await expect(preview).toBeEnabled();
-  await preview.click();
   await expect
     .poll(() => page.evaluate(() => Boolean(Reflect.get(window, "__myskyFollowingPreviewPatch"))))
     .toBe(true);
@@ -466,7 +454,7 @@ test("1024px is desktop: the populated post pane remains beside settings without
   await expect(settings.locator(".controls-column")).toBeVisible();
   await expect(settings.locator(".feed-column")).toBeVisible();
   await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
-  await expect(settings.getByRole("button", { name: "Preview", exact: true })).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Preview", exact: true })).toHaveCount(0);
   const overflow = await page.evaluate(() => ({
     clientWidth: document.documentElement.clientWidth,
     scrollWidth: document.documentElement.scrollWidth,
@@ -519,44 +507,20 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   });
 
   const settings = page.locator("settings-page");
-  const preview = settings.locator("#update-preview");
-  await expect(preview).toHaveText("Preview");
+  // Hidden at desktop width, but its text follows the run.
+  const status = settings.locator(".mobile-preview-status");
+  await expect(status).toHaveText("Preview");
   const freshness = page.getByRole("slider", { name: "Show posts from" });
-  await expect(preview).toBeDisabled();
   await releaseFreshness(page, "2");
   await expect(freshness).toHaveValue("2");
-  await expect(preview).toBeEnabled();
   await expect(settings.getByRole("button", { name: "Undo last settings change" })).toBeEnabled();
   // Two icon buttons: only the one that applies is on, and neither has visible text.
   await expect(settings.getByRole("button", { name: "Redo last settings change" })).toBeDisabled();
   await expect(settings.getByRole("button", { name: "Undo last settings change" })).toHaveText("");
   await expect(settings.getByRole("button", { name: "Redo last settings change" })).toHaveText("");
 
-  await preview.click();
-  await expect(settings.locator("#update-preview")).toHaveText("Generating preview");
   await expect(settings.getByText(/shown of .* ranked/)).toHaveCount(0);
-  await expect(preview).toHaveText("New Feed", { timeout: 12_000 });
-  await expect(preview).toBeDisabled();
-  await expect(preview).toHaveClass(/is-status/);
-  await expect
-    .poll(() =>
-      preview.evaluate((element) => {
-        const styles = getComputedStyle(element);
-        return {
-          backgroundColor: styles.backgroundColor,
-          borderTopWidth: styles.borderTopWidth,
-          borderTopLeftRadius: styles.borderTopLeftRadius,
-          boxShadow: styles.boxShadow,
-        };
-      }),
-    )
-    .toEqual({
-      backgroundColor: "rgba(0, 0, 0, 0)",
-      borderTopWidth: "0px",
-      borderTopLeftRadius: "0px",
-      boxShadow: "none",
-    });
-  await expect(settings.locator(".mobile-preview-status")).toHaveText("New Feed");
+  await expect(status).toHaveText("New Feed", { timeout: 12_000 });
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
   });
@@ -569,11 +533,8 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   await expect(freshness).toHaveValue("5");
   await expect(settings.getByRole("button", { name: "Redo last settings change" })).toBeEnabled();
   await expect(settings.getByRole("button", { name: "Undo last settings change" })).toBeDisabled();
-  await expect(preview).toBeEnabled();
-  // Undo changes a setting but shows no new preview: the line stays as it was.
+  // Undo updates by itself; until that run lands, the line stays as it was.
   await expect(settings.locator(".preview-moves")).toHaveText(movesText);
-
-  await preview.click();
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/fade-out/);
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
@@ -581,14 +542,14 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   // Freshness 5 gives the opening order back.
   await expectMoves(settings, "Your top 10 posts are the same as before.");
   await expect(settings.locator("settings-feed-preview .movement")).toHaveCount(0);
-  await expect(preview).toHaveText("New Feed", { timeout: 12_000 });
-  await expect(preview).toBeDisabled();
+  await expect(status).toHaveText("New Feed", { timeout: 12_000 });
 
   await settings.getByRole("button", { name: "Redo last settings change" }).click();
   await expect(freshness).toHaveValue("2");
   await expect(settings.getByRole("button", { name: "Undo last settings change" })).toBeEnabled();
   await expect(settings.getByRole("button", { name: "Redo last settings change" })).toBeDisabled();
-  await expect(preview).toBeEnabled();
+  await expectMoves(settings, "Your top 10 posts: ✕ 1 left, ↑ 2 moved up, ↓ 2 moved down.");
+  await expect(status).toHaveText("New Feed", { timeout: 12_000 });
   const acceptanceCalls = await page.evaluate(
     () =>
       (
@@ -602,7 +563,8 @@ test("changes persist immediately and each displayed Preview is accepted exactly
         }
       ).acceptPreviewCalls ?? [],
   );
-  expect(acceptanceCalls).toHaveLength(2);
+  // One for each change: the slider, Undo and Redo.
+  expect(acceptanceCalls).toHaveLength(3);
   expect(acceptanceCalls[0]).toMatchObject({
     feedName: "your-feed",
     patch: { freshness: 2 },
@@ -610,6 +572,10 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   expect(acceptanceCalls[1]).toMatchObject({
     feedName: "your-feed",
     patch: { freshness: 5 },
+  });
+  expect(acceptanceCalls[2]).toMatchObject({
+    feedName: "your-feed",
+    patch: { freshness: 2 },
   });
   for (const call of acceptanceCalls) {
     expect(call.requestId).toMatch(/^preview-/);
@@ -662,7 +628,6 @@ test("Retry recovers a preview after every block check fails", async ({ page }) 
     );
   const settings = page.locator("settings-page");
   await releaseFreshness(page, "2");
-  await settings.getByRole("button", { name: "Preview", exact: true }).click();
   const warning = settings.getByText(
     "Some posts may be missing because Bluesky’s block check couldn’t finish.",
   );
@@ -710,14 +675,12 @@ test("preview pagination remains available and the baseline refreshes automatica
   const settings = page.locator("settings-page");
 
   await releaseFreshness(page, "2");
-  await settings.getByRole("button", { name: "Preview", exact: true }).click();
   await expect(settings.getByText("Page 1 of 3", { exact: true })).toBeVisible({ timeout: 6_000 });
   const nextPage = settings.getByRole("button", { name: "Next preview page" });
   await nextPage.click();
   await expect(settings.getByText("Page 2 of 3", { exact: true })).toBeVisible();
 
   await releaseFreshness(page, "4");
-  await settings.getByRole("button", { name: "Update preview", exact: true }).click();
   await expect(settings.getByText("Page 1 of 3", { exact: true })).toBeVisible({
     timeout: 12_000,
   });
@@ -874,25 +837,10 @@ test("mobile opens Preview on the first tap and keeps generation status in the S
   expect(mobileGeometry.butterflyLeft).toBeGreaterThan(mobileGeometry.backRight);
   expect(mobileGeometry.headerOverflow).toBeLessThanOrEqual(0);
 
+  // At desktop width the run still shows as generating, over the post list.
   await page.setViewportSize({ width: 1280, height: 720 });
-  const desktopButton = settings.locator("#update-preview");
-  await expect(desktopButton).toBeVisible();
-  const desktopGeometry = await desktopButton.evaluate((button) => {
-    const buttonRect = button.getBoundingClientRect();
-    const butterfly = button.querySelector(".preview-butterfly")?.getBoundingClientRect();
-    return {
-      height: buttonRect.height,
-      whiteSpace: getComputedStyle(button).whiteSpace,
-      butterflyLeft: butterfly?.left ?? 0,
-      butterflyRight: butterfly?.right ?? 0,
-      buttonLeft: buttonRect.left,
-      buttonRight: buttonRect.right,
-    };
-  });
-  expect(desktopGeometry.height).toBeLessThanOrEqual(44);
-  expect(desktopGeometry.whiteSpace).toBe("nowrap");
-  expect(desktopGeometry.butterflyLeft).toBeGreaterThan(desktopGeometry.buttonLeft);
-  expect(desktopGeometry.butterflyRight).toBeLessThanOrEqual(desktopGeometry.buttonRight);
+  await expect(settings.locator(".preview-generation-overlay wa-spinner")).toBeVisible();
+  await expect(settings.locator(".preview-viewport")).toHaveAttribute("aria-busy", "true");
 });
 
 test("320px keeps the full title and wraps header controls cleanly", async ({ page }) => {
@@ -1202,7 +1150,11 @@ for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 720 });
     await openSettings(page);
     const settings = page.locator("settings-page");
-    const preview = settings.locator(width < 1024 ? ".mobile-preview-btn" : "#update-preview");
+    // Below desktop width the Preview button shows a change is waiting. At
+    // desktop width the change updates by itself, which the status text shows.
+    const isMobile = width < 1024;
+    const preview = settings.locator(".mobile-preview-btn");
+    const status = settings.locator(".mobile-preview-status");
     const edit = settings.getByRole("button", { name: "Edit Variety & time window" });
     const back = settings.getByRole("button", {
       name: "Back to settings from Variety & time window",
@@ -1233,14 +1185,16 @@ for (const width of [1280, 320]) {
     await expect(
       settings.getByText("How far back to look, and how much variety.", { exact: true }),
     ).toBeVisible();
-    await expect(preview).toBeDisabled();
+    if (isMobile) await expect(preview).toBeDisabled();
+    else await expect(status).toHaveText("Preview");
 
     await samePerson.focus();
     // Right means "more often", so the slider runs opposite to the saved value.
     await samePerson.press("ArrowRight");
     await expect(samePerson).toHaveValue("0.4");
     await expect(samePerson).toHaveAttribute("aria-valuetext", "Sometimes");
-    await expect(preview).toBeEnabled();
+    if (isMobile) await expect(preview).toBeEnabled();
+    else await expect(status).toHaveText("New Feed", { timeout: 12_000 });
     expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
 
     await back.focus();
@@ -1548,7 +1502,6 @@ test("only the movement line is announced: empty before a preview, polite, no hi
   );
 
   await releaseFreshness(page, "2");
-  await settings.locator("#update-preview").click();
   // While the run is in progress nothing is announced yet.
   await expect(moves).toBeEmpty();
   await expectMoves(settings, FRESHNESS_2_LINE);
@@ -1662,7 +1615,7 @@ function focusedWhyKey(settings: Locator): Promise<string> {
   });
 }
 
-test("Why? opens inside Tune at 1280px: the header and line stay, Back and Your setting work, Preview closes it", async ({
+test("Why? opens inside Tune at 1280px: the header and line stay, Back and Your setting work, an update closes it", async ({
   page,
 }) => {
   const settings = await runFreshness2Preview(page, 1280, 720);
@@ -1673,9 +1626,8 @@ test("Why? opens inside Tune at 1280px: the header and line stay, Back and Your 
 
   await openPreviewWhy(settings, "post4");
   const scrollWithWhy = await scroller.evaluate((element) => element.scrollTop);
-  // It covers the post list only: the header, Preview button and line are still there.
+  // It covers the post list only: the header and line are still there.
   await expect(settings.locator(".preview-header")).toBeVisible();
-  await expect(settings.locator("#update-preview")).toBeVisible();
   await expect(settings.locator(".preview-moves")).toHaveText(FRESHNESS_2_LINE);
   await expect(settings.getByRole("button", { name: BACK_FROM_WHY })).toBeFocused();
   const boxes = await settings.evaluate((host) => {
@@ -1702,11 +1654,8 @@ test("Why? opens inside Tune at 1280px: the header and line stay, Back and Your 
   await expect(page.getByRole("slider", { name: "Source", exact: true })).toBeFocused();
   await expect(settings.locator("why-this-post")).toBeVisible();
 
-  // Pressing Preview closes it.
+  // The update after a change closes it.
   await releaseFreshness(page, "5");
-  const preview = settings.locator("#update-preview");
-  await expect(preview).toBeEnabled();
-  await preview.click();
   await expect(settings.locator("why-this-post")).toHaveCount(0);
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
@@ -1791,7 +1740,6 @@ test("reduced motion swaps the order in one render, with no animation phases", a
   });
 
   await releaseFreshness(page, "2");
-  await settings.locator("#update-preview").click();
   await expectMoves(settings, FRESHNESS_2_LINE);
   await expect(feed).toHaveClass(/idle/);
 

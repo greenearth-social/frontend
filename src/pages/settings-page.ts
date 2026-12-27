@@ -65,7 +65,6 @@ interface SettingsHistoryEntry {
   presetBefore: PresetKey | null;
   presetAfter: PresetKey | null;
   mode: "undo" | "redo";
-  previewNeededBefore: boolean;
 }
 
 // Tile copy and icons live here; the values come from the api.
@@ -127,6 +126,19 @@ function sourceWeightsEqual(a: SourceWeights, b: SourceWeights): boolean {
     a.authorsTopics === b.authorsTopics &&
     a.popular === b.popular &&
     a.llm === b.llm
+  );
+}
+
+// At desktop width a preview run starts by itself this long after the last
+// change. The longer pause is for changes that move which posts are picked.
+export const RANKING_PAUSE_MS = 250;
+export const SOURCING_PAUSE_MS = 600;
+
+// Whether two patches differ in the sources or the time window.
+function changesSourcing(before: FeedPreferences, after: FeedPreferences): boolean {
+  return (
+    before.freshness !== after.freshness ||
+    JSON.stringify(before.sourceWeights) !== JSON.stringify(after.sourceWeights)
   );
 }
 
@@ -251,6 +263,17 @@ export class SettingsPage extends MobxLitElement {
   private baselineSyncPending = false;
   private desktopLayoutQuery: MediaQueryList | null = null;
   private changeSequence = 0;
+  /** The last change made before the feed was switched. */
+  private switchSequence = 0;
+  /** The changes no accepted preview covers yet. A failed save drops its own. */
+  private readonly unshownChanges = new Set<number>();
+  private pauseTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A change that takes the longer pause is waiting for a run. */
+  private sourcingChangeWaiting = false;
+  /** A forced run was made stale, so its replacement runs with no change too. */
+  private runOwed = false;
+  /** A run fell due while the settings were busy. */
+  private runDue = false;
   private settingsRevision = 0;
   private previewAnimationOperation = 0;
   private runSequence = 0;
@@ -260,7 +283,6 @@ export class SettingsPage extends MobxLitElement {
   private movement: GeneratedSettingsPreview | null = null;
   /** The phase to go back to when nothing is running or moving. */
   private settledPhase: "idle" | "complete" = "idle";
-  private isBlockRetryActive = false;
   private arrivalStarted = false;
   private arrivalTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly handleFrontendLeft = (): void => {
@@ -283,6 +305,13 @@ export class SettingsPage extends MobxLitElement {
     // cannot reappear after resizing back down from desktop.
     this.mobilePreviewOpen = false;
     this.whyUri = null;
+    // Only desktop width updates by itself.
+    if (!this.desktopLayoutQuery?.matches) {
+      this.#clearPauseTimer();
+      this.runDue = false;
+    } else if (this.activeRun === null && this.#isPreviewDue()) {
+      this.#schedulePreview();
+    }
   };
 
   static styles = settingsPageStyles;
@@ -443,6 +472,9 @@ export class SettingsPage extends MobxLitElement {
       this.mobilePreviewOpen = false;
       this.whyUri = null;
       this.#dropPreviewRun();
+      this.#forgetPendingRun();
+      this.switchSequence = this.changeSequence;
+      this.unshownChanges.clear();
       this.movement = null;
       this.previewAnimationOperation++;
       this.settledPhase = "idle";
@@ -464,6 +496,7 @@ export class SettingsPage extends MobxLitElement {
     this.#applyPromptReset();
     this.#applyFreshPrompt();
     this.#applyPresetLink();
+    this.#startDuePreview();
     const key = getRootStore()?.preferencesStore.llmPrompt?.promptKey ?? null;
     if (key !== this.activePromptKey) {
       this.activePromptKey = key;
@@ -516,8 +549,6 @@ export class SettingsPage extends MobxLitElement {
     // Reading the same list again can't help an expired one, or one that was
     // read but never reached MySky: those need a new run.
     const blockRetryNeedsRun = Boolean(previewStore?.blockCheckExpired) || !incompleteBlockCheck;
-    const previewIsStatus =
-      previewBusy || (this.previewPhase === "complete" && !this.previewNeeded);
     const hasGeneratedPreview = (previewStore?.lastPreviewRequestId ?? null) !== null;
     const previewLabel = previewGenerating
       ? "Generating preview"
@@ -644,20 +675,6 @@ export class SettingsPage extends MobxLitElement {
 
         <aside class="feed-column" aria-label="Feed preview">
           <div class="preview-header" ?inert=${whyCoversAll}>
-            <button
-              id="update-preview"
-              class="update-preview-btn ${previewIsStatus ? "is-status" : ""} ${
-                previewGenerating ? "is-generating" : ""
-              }"
-              type="button"
-              aria-busy=${previewGenerating ? "true" : "false"}
-              ?disabled=${this.#settingsBusy() || !this.previewNeeded || previewBusy}
-              @click=${() => {
-                void this.#previewChanges();
-              }}
-            >
-              ${previewGenerating ? renderPreviewProgress(previewLabel) : previewLabel}
-            </button>
             <div class="preview-mobile-primary-actions">
               <button
                 class="preview-close"
@@ -1242,23 +1259,77 @@ export class SettingsPage extends MobxLitElement {
     this.previewAuthorPenalty = null;
     this.previewTopicPenalty = null;
     this.sourceStartWeights = null;
-    this.#markSettingsChanged();
+    this.#markSettingsChanged(true);
   }
 
   // The posts on screen no longer match the settings, and a run under way is
-  // stale. At desktop width, a change while posts move or a block check is
-  // being retried starts the next run by itself.
-  #markSettingsChanged(): void {
+  // stale. At desktop width the next run starts by itself after a pause, longer
+  // for a `sourcing` change. Gives the change's number.
+  #markSettingsChanged(sourcing: boolean): number {
+    const change = ++this.changeSequence;
+    this.unshownChanges.add(change);
     this.previewNeeded = true;
     this.settingsRevision++;
-    if (this.activeRun !== null) {
-      getSettingsPreviewStore()?.abandonRun();
-    } else if (
-      this.desktopLayoutQuery?.matches &&
-      (this.movement !== null || this.isBlockRetryActive)
-    ) {
-      void this.#previewChanges();
-    }
+    if (this.activeRun !== null) getSettingsPreviewStore()?.abandonRun();
+    this.sourcingChangeWaiting ||= sourcing;
+    this.#schedulePreview();
+    return change;
+  }
+
+  // The pause counts from the latest call. Nothing is scheduled below desktop.
+  #schedulePreview(): void {
+    this.#clearPauseTimer();
+    if (!this.desktopLayoutQuery?.matches) return;
+    this.pauseTimer = setTimeout(
+      () => {
+        this.pauseTimer = null;
+        void this.#previewChanges();
+      },
+      this.sourcingChangeWaiting ? SOURCING_PAUSE_MS : RANKING_PAUSE_MS,
+    );
+  }
+
+  #clearPauseTimer(): void {
+    if (this.pauseTimer) clearTimeout(this.pauseTimer);
+    this.pauseTimer = null;
+  }
+
+  #forgetPendingRun(): void {
+    this.#clearPauseTimer();
+    this.sourcingChangeWaiting = false;
+    this.runOwed = false;
+    this.runDue = false;
+  }
+
+  #isPreviewDue(): boolean {
+    return this.unshownChanges.size > 0 || this.runOwed;
+  }
+
+  // A run that fell due while a prompt was being removed or refreshed. If that
+  // change to the prompt scheduled a run of its own, that one covers it.
+  #startDuePreview(): void {
+    if (!this.runDue || this.pauseTimer !== null || this.#settingsBusy()) return;
+    this.runDue = false;
+    void this.#previewChanges();
+  }
+
+  // False once the feed is switched or the page is left.
+  #isOnScreen(change: number): boolean {
+    return this.isConnected && change > this.switchSequence;
+  }
+
+  // The rejected settings are rolled back and no longer wait for a preview. At
+  // desktop width one run starts, once saves finish, if one is still needed.
+  #dropFailedChange(change: number): void {
+    this.unshownChanges.delete(change);
+    this.previewNeeded = this.unshownChanges.size > 0;
+    if (!this.desktopLayoutQuery?.matches) return;
+    // The values went back, so a run under way no longer matches them.
+    this.settingsRevision++;
+    if (this.activeRun !== null) getSettingsPreviewStore()?.abandonRun();
+    this.#clearPauseTimer();
+    this.sourcingChangeWaiting = false;
+    void this.#previewChanges();
   }
 
   // Forgets the run under way: what it has sent still finishes, unused.
@@ -1273,6 +1344,7 @@ export class SettingsPage extends MobxLitElement {
   #stopPreviewRun(): void {
     const store = getSettingsPreviewStore();
     this.#dropPreviewRun();
+    this.#forgetPendingRun();
     if (store && this.movement && isOnMySky(this.movement)) store.acceptPreview(this.movement);
     this.movement = null;
     this.previewAnimationOperation++;
@@ -1342,7 +1414,7 @@ export class SettingsPage extends MobxLitElement {
       return;
     }
     store.markLlmPromptApplied();
-    this.#markSettingsChanged();
+    this.#markSettingsChanged(true);
     const weights = store.valuesFor(this.selectedAlgorithm).sourceWeights;
     if (weights.llm === 0) {
       this.#commitSourceWeights(
@@ -1958,26 +2030,30 @@ export class SettingsPage extends MobxLitElement {
     if (JSON.stringify(before) === JSON.stringify(after) && presetBefore === presetAfter)
       return false;
     const previousHistory = this.historyEntry;
+    this.settingsError = "";
+    this.presetStatus = "";
+    // A preset or a reset waits longer, like a source or time window change.
+    const change = this.#markSettingsChanged(
+      presetAfter !== null || after.sourceWeights !== undefined || after.freshness !== undefined,
+    );
     const entry: SettingsHistoryEntry = {
-      id: ++this.changeSequence,
+      id: change,
       before: clonePatch(before),
       after: clonePatch(after),
       presetBefore,
       presetAfter,
       mode: "undo",
-      previewNeededBefore: this.previewNeeded,
     };
     this.historyEntry = entry;
-    this.settingsError = "";
-    this.presetStatus = "";
-    this.#markSettingsChanged();
 
     const succeeded = await this.#savePatch(clonePatch(after), origins, presetAfter);
-    const currentHistory = this.#currentHistoryEntry();
-    if (!succeeded && currentHistory?.id === entry.id && currentHistory.mode === "undo") {
-      this.historyEntry = previousHistory;
-      this.previewNeeded = entry.previewNeededBefore;
+    if (!succeeded && this.#isOnScreen(change)) {
+      const currentHistory = this.#currentHistoryEntry();
+      if (currentHistory?.id === entry.id && currentHistory.mode === "undo") {
+        this.historyEntry = previousHistory;
+      }
       this.settingsError = "Settings could not be updated. Please try again.";
+      this.#dropFailedChange(change);
     }
     return succeeded;
   }
@@ -1989,11 +2065,10 @@ export class SettingsPage extends MobxLitElement {
     const previousMode = entry.mode;
     const nextMode = previousMode === "undo" ? "redo" : "undo";
     const patch = previousMode === "undo" ? entry.before : entry.after;
-    const previewNeededBefore = this.previewNeeded;
     this.historyEntry = { ...entry, mode: nextMode };
     this.settingsError = "";
     this.presetStatus = "";
-    this.#markSettingsChanged();
+    const change = this.#markSettingsChanged(changesSourcing(entry.before, entry.after));
     this.isApplyingHistory = true;
     const origins: Partial<Record<FeedControlName, SourceWeightChangeOrigin>> = patch.sourceWeights
       ? { source_weights: previousMode }
@@ -2003,11 +2078,13 @@ export class SettingsPage extends MobxLitElement {
       origins,
       previousMode === "undo" ? entry.presetBefore : entry.presetAfter,
     );
-    const currentHistory = this.#currentHistoryEntry();
-    if (!succeeded && currentHistory?.id === entry.id && currentHistory.mode === nextMode) {
-      this.historyEntry = entry;
-      this.previewNeeded = previewNeededBefore;
+    if (!succeeded && this.#isOnScreen(change)) {
+      const currentHistory = this.#currentHistoryEntry();
+      if (currentHistory?.id === entry.id && currentHistory.mode === nextMode) {
+        this.historyEntry = entry;
+      }
       this.settingsError = `${previousMode === "undo" ? "Undo" : "Redo"} could not be applied. Please try again.`;
+      this.#dropFailedChange(change);
     }
     this.isApplyingHistory = false;
   }
@@ -2037,22 +2114,18 @@ export class SettingsPage extends MobxLitElement {
     const revision = this.settingsRevision;
     const patch = this.#settingsPatch(root.preferencesStore.valuesFor(feed));
     const isCurrent = (): boolean => this.isConnected && this.selectedAlgorithm === feed;
-    this.isBlockRetryActive = true;
-    try {
-      await inTurn(store, () =>
-        store.retryBlockCheck(
-          patch,
-          () => isCurrent() && this.settingsRevision === revision && !this.#settingsBusy(),
-        ),
-      );
-    } finally {
-      this.isBlockRetryActive = false;
-    }
+    await inTurn(store, () =>
+      store.retryBlockCheck(
+        patch,
+        () => isCurrent() && this.settingsRevision === revision && !this.#settingsBusy(),
+      ),
+    );
     if (isCurrent()) {
       if (
         store.blockCheckExpired ||
         (store.blockRetryError && !store.displayedFilteringCounts.blockCheckUnavailableCount)
       ) {
+        this.unshownChanges.add(++this.changeSequence);
         this.previewNeeded = true;
       }
       this.#drainBaselineSyncQueue();
@@ -2083,15 +2156,20 @@ export class SettingsPage extends MobxLitElement {
     const root = getRootStore();
     // A run already under way on this page covers this one: if the settings
     // have changed since it began, it starts another when it ends.
-    if (
-      !store ||
-      !root ||
-      this.#settingsBusy() ||
-      !(force || this.previewNeeded) ||
-      this.activeRun !== null
-    ) {
+    if (!store || !root || !(force || this.#isPreviewDue()) || this.activeRun !== null) {
       return;
     }
+    if (this.#settingsBusy()) {
+      // At desktop width the run waits: `updated` starts it.
+      if (this.desktopLayoutQuery?.matches) {
+        this.runDue = true;
+        this.runOwed ||= force;
+      }
+      return;
+    }
+    // This run covers whatever was waiting for one.
+    const forced = force || this.runOwed;
+    this.#forgetPendingRun();
     const run = ++this.runSequence;
     this.activeRun = run;
     this.previewRunError = "";
@@ -2121,6 +2199,7 @@ export class SettingsPage extends MobxLitElement {
     this.activeRun = null;
     const stale = revision !== this.settingsRevision;
     if (!stale && accepted) {
+      this.unshownChanges.clear();
       this.previewNeeded = false;
       this.#commitMovement(store);
       await this.#moveTo(store, accepted, isMobilePreview);
@@ -2133,7 +2212,10 @@ export class SettingsPage extends MobxLitElement {
     }
     this.previewPhase = this.movement ? "reordering" : this.settledPhase;
     this.#drainBaselineSyncQueue();
-    if (stale && this.desktopLayoutQuery?.matches) void this.#previewChanges(force);
+    if (!stale) return;
+    this.runOwed ||= forced;
+    // With a pause pending, its timer starts the next run instead.
+    if (this.desktopLayoutQuery?.matches && this.pauseTimer === null) void this.#previewChanges();
   }
 
   // The requests of one run. Gives the accepted preview, or null.

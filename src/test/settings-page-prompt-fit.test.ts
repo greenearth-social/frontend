@@ -73,6 +73,12 @@ async function makeRoot(activePrompt: LlmPrompt | null = null) {
         };
       }),
   );
+  const createFeedPreview = vi.fn().mockResolvedValue({
+    requestId: "preview-1",
+    feedName: "your-feed",
+    generatedAt: "2026-09-30T10:00:00Z",
+    expiresAt: "2026-09-30T10:10:00Z",
+  });
   const root = {
     services: {
       feedApiService: {
@@ -83,12 +89,7 @@ async function makeRoot(activePrompt: LlmPrompt | null = null) {
         fitLlmPrompt,
         removeLlmPrompt,
         listFeeds: vi.fn().mockResolvedValue({ feeds: [] }),
-        createFeedPreview: vi.fn().mockResolvedValue({
-          requestId: "preview-1",
-          feedName: "your-feed",
-          generatedAt: "2026-09-30T10:00:00Z",
-          expiresAt: "2026-09-30T10:10:00Z",
-        }),
+        createFeedPreview,
         getFeedPreview: vi.fn().mockResolvedValue(emptyPreview),
       },
       analyticsService: { capture: vi.fn() },
@@ -101,6 +102,7 @@ async function makeRoot(activePrompt: LlmPrompt | null = null) {
   return {
     root,
     patchPreferences,
+    createFeedPreview,
     fitLlmPrompt,
     removeLlmPrompt,
     finishRemoval: () => {
@@ -172,7 +174,37 @@ describe("SettingsPage prompt fit with the real stores", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("shows only the settings error when a change cannot be saved at desktop width", async () => {
+    const { patchPreferences, createFeedPreview } = await makeRoot();
+    patchPreferences.mockRejectedValueOnce(new Error("save failed"));
+    expect(window.matchMedia("(min-width: 1024px)").matches).toBe(true);
+    const page = await openSettings();
+    await settle(page);
+    // With no feed to show, opening the page generates one.
+    expect(createFeedPreview).toHaveBeenCalledOnce();
+    createFeedPreview.mockClear();
+    vi.useFakeTimers();
+
+    page.shadowRoot?.querySelector(".tone-card icon-range-slider")?.dispatchEvent(
+      new CustomEvent("slider-change", {
+        bubbles: true,
+        composed: true,
+        detail: { value: 0.8 },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(5000);
+    await settle(page);
+
+    expect(patchPreferences).toHaveBeenCalledExactlyOnceWith("your-feed", { purpose: 0.8 }, null);
+    expect(page.shadowRoot?.querySelector(".settings-error")?.textContent).toBe(
+      "Settings could not be updated. Please try again.",
+    );
+    expect(page.shadowRoot?.querySelector(".preview-error")).toBeNull();
+    expect(createFeedPreview).not.toHaveBeenCalled();
   });
 
   it("gives the prompt its share on a page reopened while the fit was running", async () => {
@@ -192,9 +224,9 @@ describe("SettingsPage prompt fit with the real stores", () => {
     expect(patchPreferences).toHaveBeenCalledTimes(1);
     expect(patchPreferences).toHaveBeenCalledWith("your-feed", promptShare, null);
     expect(reopened.shadowRoot?.querySelector(".prompt-send-btn")?.textContent).toContain("Send");
-    expect(reopened.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.disabled).toBe(
-      false,
-    );
+    expect(
+      reopened.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
+    ).toBe(false);
   });
 
   it("gives the prompt its share only once the user is back on Your Feed", async () => {
@@ -213,7 +245,7 @@ describe("SettingsPage prompt fit with the real stores", () => {
 
     expect(patchPreferences).toHaveBeenCalledTimes(1);
     expect(patchPreferences).toHaveBeenCalledWith("your-feed", promptShare, null);
-    expect(page.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.disabled).toBe(
+    expect(page.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled).toBe(
       false,
     );
   });
@@ -400,7 +432,7 @@ describe("SettingsPage prompt fit with the real stores", () => {
         ?.disabled,
     ).toBe(true);
     expect(page.shadowRoot?.querySelector(".source-lock-btn")).toBeNull();
-    expect(page.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.disabled).toBe(
+    expect(page.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled).toBe(
       false,
     );
   });
@@ -452,9 +484,9 @@ describe("SettingsPage prompt fit with the real stores", () => {
     await settle(reopened);
     expect(reopened.shadowRoot?.querySelector(".active-prompt")).toBeNull();
     expect(root.preferencesStore.llmPromptResetFresh).toBe(false);
-    expect(reopened.shadowRoot?.querySelector<HTMLButtonElement>("#update-preview")?.disabled).toBe(
-      false,
-    );
+    expect(
+      reopened.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
+    ).toBe(false);
   });
 
   it("keeps automatic saving for short inputs without an interpretation or review step", async () => {
