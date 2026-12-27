@@ -2,7 +2,13 @@ import type { AlgorithmId } from "../../constants/algorithms";
 import type { PresetKey } from "../types";
 
 export type FeedControlName =
-  "source_weights" | "freshness" | "politics" | "purpose" | "author_penalty" | "topic_penalty";
+  | "source_weights"
+  | "freshness"
+  | "politics"
+  | "purpose"
+  | "author_penalty"
+  | "topic_penalty"
+  | "llm_filter";
 
 export type SignInFailureStage = "validation" | "initiation" | "callback";
 
@@ -38,7 +44,7 @@ export interface AnalyticsEventProperties {
   };
   settingsViewed: FeedAnalyticsProperties;
   howItWorksViewed: FeedAnalyticsProperties;
-  promptFitted: FeedAnalyticsProperties;
+  promptFitted: FeedAnalyticsProperties & { prompt_role?: "cg" | "filter" };
   howItWorksComponentClicked: FeedAnalyticsProperties & {
     component_id: string;
     component_label: string;

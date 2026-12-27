@@ -17,6 +17,7 @@ const testState = vi.hoisted(() => {
     purpose: 0.5,
     authorPenalty: 0.7,
     topicPenalty: 0.7,
+    llmFilter: true,
   };
   return {
     values,
@@ -47,6 +48,18 @@ const testState = vi.hoisted(() => {
         syncSnapshot: vi.fn().mockResolvedValue(true),
         waitForPendingSaves: vi.fn().mockResolvedValue(true),
         restoreDefaults: vi.fn().mockResolvedValue(true),
+      },
+      llmFilterStore: {
+        prompt: null as {
+          promptKey: string;
+          prompt: string;
+          createdAt: string;
+        } | null,
+        isFitting: false,
+        isRemoving: false,
+        failure: null as { category: string; message: string } | null,
+        fit: vi.fn(),
+        remove: vi.fn(),
       },
       services: {
         analyticsService: { capture: vi.fn() },
@@ -238,6 +251,11 @@ describe("SettingsPage", () => {
     testState.values.purpose = 0.5;
     testState.values.authorPenalty = 0.7;
     testState.values.topicPenalty = 0.7;
+    testState.values.llmFilter = true;
+    testState.rootStore.llmFilterStore.prompt = null;
+    testState.rootStore.llmFilterStore.failure = null;
+    testState.rootStore.llmFilterStore.fit.mockReset();
+    testState.rootStore.llmFilterStore.remove.mockReset();
     testState.rootStore.preferencesStore.llmCgEnabled = true;
     testState.rootStore.preferencesStore.llmPromptFitted = false;
     testState.rootStore.preferencesStore.llmPrompt = null;
@@ -723,7 +741,7 @@ describe("SettingsPage", () => {
     await element.updateComplete;
 
     const card = element.shadowRoot?.querySelector(".source-slider-card.inactive");
-    expect(card?.textContent).toContain("Prompt");
+    expect(card?.textContent).toContain("I want you to find some posts that:");
     const slider = Array.from(
       element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
     ).find((candidate) => candidate.ariaLabel === "Prompt amount");
@@ -3584,7 +3602,9 @@ describe("SettingsPage", () => {
     it("undoes and redoes a tap, controls and preset together", async () => {
       selected = "balanced";
       const element = await mountSettings();
-      const before = structuredClone(testState.values);
+      // The page leaves out controls this feed does not expose (the filter switch here).
+      const before: FeedPreferences = structuredClone(testState.values);
+      delete before.llmFilter;
       tile(element, "calmer").click();
       await settle(element);
 
@@ -4387,6 +4407,137 @@ describe("SettingsPage", () => {
 
       expect(whyOf(element)?.item?.isPartial).toBe(true);
       expect(whyOf(element)?.shadowRoot?.querySelector(".back-btn")).not.toBeNull();
+    });
+  });
+
+  describe("second prompt card (api#566)", () => {
+    const fittedPrompt = {
+      promptKey: "f1",
+      prompt: "be uplifting, no airplanes",
+      createdAt: "2026-11-02T10:00:00Z",
+    };
+
+    // The page with only the llm_filter control exposed, filter card rendered.
+    async function mountWithFilter(prompt: typeof fittedPrompt | null = null) {
+      testState.rootStore.preferencesStore.supportsControl.mockImplementation(
+        (_feedName: string, control: string) => control === "llm_filter",
+      );
+      testState.rootStore.llmFilterStore.prompt = prompt;
+      const element = document.createElement("settings-page");
+      document.body.appendChild(element);
+      await element.updateComplete;
+      await element.shadowRoot?.querySelector("llm-filter-card")?.updateComplete;
+      return element;
+    }
+
+    function filterToggle(element: HTMLElement): HTMLInputElement {
+      const toggle = element.shadowRoot?.querySelector<HTMLInputElement>(
+        ".filter-card .filter-toggle-input",
+      );
+      if (!toggle) throw new Error("Filter toggle was not rendered");
+      return toggle;
+    }
+
+    async function flipToggle(element: Awaited<ReturnType<typeof mountWithFilter>>): Promise<void> {
+      const toggle = filterToggle(element);
+      toggle.checked = false;
+      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+      await Promise.resolve();
+      await element.updateComplete;
+    }
+
+    it("renders as a sentence to complete, inert until a prompt is fitted", async () => {
+      const element = await mountWithFilter();
+
+      const card = element.shadowRoot?.querySelector(".section-features .filter-card");
+      expect(card?.classList.contains("inactive")).toBe(true);
+      expect(card?.querySelector(".component-title-text")?.textContent).toBe(
+        "Most posts I see should:",
+      );
+      expect(card?.querySelector(".question-icon")).toBeNull();
+      expect(card?.querySelector<HTMLTextAreaElement>(".filter-prompt-input")?.placeholder).toBe(
+        "(e.g.) be generally uplifting and funny. And not discuss airplanes or cars.",
+      );
+      const toggle = filterToggle(element);
+      expect(toggle.getAttribute("role")).toBe("switch");
+      expect(toggle.disabled).toBe(true);
+      expect(toggle.checked).toBe(true);
+      expect(card?.querySelector(".ge-switch-text")?.textContent).toBe("Filter is active");
+    });
+
+    it("sends the prompt to the filter store, not the Prompt source, and switches the filter on", async () => {
+      testState.values.llmFilter = false;
+      testState.rootStore.llmFilterStore.fit.mockResolvedValue(null);
+      const element = await mountWithFilter();
+      expect(element.shadowRoot?.querySelector(".filter-card .ge-switch-text")?.textContent).toBe(
+        "Filter is inactive",
+      );
+
+      const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".filter-prompt-input");
+      if (!input) throw new Error("Filter prompt input missing");
+      input.value = "airplanes";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await element.shadowRoot?.querySelector("llm-filter-card")?.updateComplete;
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".filter-prompt-send-btn")?.click();
+
+      expect(testState.rootStore.llmFilterStore.fit).toHaveBeenCalledWith("airplanes");
+      expect(testState.rootStore.preferencesStore.fitLlmPrompt).not.toHaveBeenCalled();
+      await vi.waitFor(() => {
+        expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
+          "your-feed",
+          { llmFilter: true },
+          {},
+        );
+      });
+    });
+
+    it("sends the switch with the preview request so turning it off regenerates the preview", async () => {
+      const generated = { items: [] };
+      testState.rootStore.settingsPreviewStore.preview.mockResolvedValue(generated);
+      testState.rootStore.preferencesStore.waitForPendingSaves.mockResolvedValue(true);
+      const element = await mountWithFilter(fittedPrompt);
+
+      await flipToggle(element);
+      const feed = element.shadowRoot?.querySelector("settings-feed-preview");
+      if (!feed) throw new Error("Settings feed preview was not rendered");
+      vi.spyOn(feed, "animateTo").mockResolvedValue(undefined);
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn")?.click();
+      await vi.waitFor(() => {
+        expect(testState.rootStore.settingsPreviewStore.acceptPreview).toHaveBeenCalledWith(
+          generated,
+        );
+      });
+
+      expect(testState.rootStore.settingsPreviewStore.preview).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ llmFilter: false }),
+      );
+    });
+
+    it("saves the switch as one undoable change and shows the prompt as typed", async () => {
+      const element = await mountWithFilter(fittedPrompt);
+
+      const card = element.shadowRoot?.querySelector(".filter-card");
+      expect(card?.classList.contains("inactive")).toBe(false);
+      expect(card?.querySelector(".active-prompt-text")?.textContent).toBe(
+        "be uplifting, no airplanes",
+      );
+      const remove = card?.querySelector<HTMLButtonElement>(".prompt-remove-btn");
+      expect(remove?.getAttribute("aria-label")).toBe("Remove active filter prompt");
+      expect(remove?.textContent.trim()).toBe("×");
+      expect(filterToggle(element).disabled).toBe(false);
+
+      await flipToggle(element);
+
+      expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledExactlyOnceWith(
+        "your-feed",
+        { llmFilter: false },
+        {},
+      );
+      expect(
+        element.shadowRoot?.querySelector<HTMLButtonElement>(
+          '[aria-label="Undo last settings change"]',
+        )?.disabled,
+      ).toBe(false);
     });
   });
 });

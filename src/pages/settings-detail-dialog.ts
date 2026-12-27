@@ -14,6 +14,7 @@ interface SettingsDetailDialogOptions {
   weights: SourceWeights;
   purpose: number;
   politics: number;
+  llmFilter: boolean;
   freshness: number;
   selectedAlgorithm: AlgorithmId;
   onClose: () => void;
@@ -35,7 +36,7 @@ function metrics(values: Array<[string, string]>): TemplateResult {
 }
 
 function popupValues(options: SettingsDetailDialogOptions): TemplateResult {
-  const { nodeId, weights, purpose, politics, freshness, selectedAlgorithm } = options;
+  const { nodeId, weights, purpose, politics, llmFilter, freshness, selectedAlgorithm } = options;
   if (nodeId === "time_window") {
     return metrics([["Current", formatFreshness(freshness)]]);
   }
@@ -54,6 +55,7 @@ function popupValues(options: SettingsDetailDialogOptions): TemplateResult {
   if (nodeId === "popular") return metrics([["Weight", formatWeight(weights.popular)]]);
   if (nodeId === "tone") return metrics([["Current", formatTone(purpose)]]);
   if (nodeId === "politics") return metrics([["Current", formatPolitics(politics)]]);
+  if (nodeId === "llm_filter") return metrics([["Current", llmFilter ? "On" : "Off"]]);
   return html``;
 }
 

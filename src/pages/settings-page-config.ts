@@ -85,6 +85,12 @@ export const SETTINGS_NODES: Record<string, SettingsNode> = {
     description:
       "Experiments we are trying out with a small group before deciding whether they belong in everyone's feed. They may change or disappear.",
   },
+  llm_filter: {
+    label: "Filter",
+    type: "config",
+    description:
+      "Describe what most of your feed should be like and the ranking moves the posts that fit up, whichever source found them. It is simply on or off. Unlike the Prompt source, it cannot bring in posts the other sources did not already find.",
+  },
   politics: {
     label: "Politics",
     type: "config",

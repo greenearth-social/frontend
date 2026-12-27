@@ -30,6 +30,7 @@ import {
 import "../components/icon-range-slider";
 import "../components/settings-feed-preview";
 import "../components/why-this-post";
+import "../components/llm-filter-card";
 import type { SettingsFeedPreview } from "../components/settings-feed-preview";
 import { renderSettingsDetailDialog } from "./settings-detail-dialog";
 import { BLOCK_CHECK_WARNING } from "../models/feed-empty-state";
@@ -47,6 +48,10 @@ import {
   formatSourceShare,
   formatTone,
 } from "./settings-page-config";
+
+// The Prompt source card reads as one sentence the person completes (2026-11-03).
+const PROMPT_CARD_TITLE = "I want you to find some posts that:";
+const PROMPT_CARD_PLACEHOLDER = "(e.g.) are about music a nerdy person might like.";
 
 function getSettingsPreviewStore(): SettingsPreviewStore | undefined {
   const root = getRootStore() as
@@ -451,10 +456,12 @@ export class SettingsPage extends MobxLitElement {
       politics: 0.5,
       authorPenalty: 0.7,
       topicPenalty: 0.7,
+      llmFilter: true,
     };
     const weights = this.previewSourceWeights ?? preferences.sourceWeights;
     const purpose = this.previewPurpose ?? preferences.purpose;
     const politics = this.previewPolitics ?? preferences.politics;
+    const llmFilter = preferences.llmFilter;
     const freshness = this.previewFreshness ?? preferences.freshness;
     const authorPenalty = this.previewAuthorPenalty ?? preferences.authorPenalty;
     const topicPenalty = this.previewTopicPenalty ?? preferences.topicPenalty;
@@ -589,7 +596,7 @@ export class SettingsPage extends MobxLitElement {
                                 ${this.#renderVarietyRow()}
                                 ${
                                   this.#showFeaturesInProgress()
-                                    ? this.#renderFeaturesInProgressSection(weights)
+                                    ? this.#renderFeaturesInProgressSection(weights, llmFilter)
                                     : ""
                                 }
                               `
@@ -745,6 +752,7 @@ export class SettingsPage extends MobxLitElement {
               weights,
               purpose,
               politics,
+              llmFilter,
               freshness,
               selectedAlgorithm: this.selectedAlgorithm,
               onClose: () => {
@@ -1012,7 +1020,7 @@ export class SettingsPage extends MobxLitElement {
     );
   }
 
-  #renderFeaturesInProgressSection(weights: SourceWeights): TemplateResult {
+  #renderFeaturesInProgressSection(weights: SourceWeights, llmFilter: boolean): TemplateResult {
     return html`
       <section class="section section-features">
         <div class="section-heading">
@@ -1028,7 +1036,28 @@ export class SettingsPage extends MobxLitElement {
             <span class="info-icon" aria-hidden="true">i</span>
           </button>
         </div>
-        <div class="source-list">${this.#renderSourceControl("llm", "llm", "Prompt", weights)}</div>
+        <div class="source-list">
+          ${this.#renderSourceControl("llm", "llm", "Prompt", weights)}
+          ${
+            this.#supportsControl("llm_filter")
+              ? html`
+                  <llm-filter-card
+                    .enabled=${llmFilter}
+                    .disabled=${this.#settingsBusy()}
+                    @filter-change=${(event: CustomEvent<{ enabled: boolean }>) => {
+                      this.#commitLlmFilter(event.detail.enabled);
+                    }}
+                    @filter-prompt-changed=${(event: CustomEvent<{ fitted: boolean }>) => {
+                      this.previewNeeded = true;
+                      this.settingsRevision++;
+                      // A fresh filter prompt is meant to be felt: switch it on.
+                      if (event.detail.fitted) this.#commitLlmFilter(true);
+                    }}
+                  ></llm-filter-card>
+                `
+              : ""
+          }
+        </div>
       </section>
     `;
   }
@@ -1051,14 +1080,13 @@ export class SettingsPage extends MobxLitElement {
                       class="prompt-remove-btn"
                       type="button"
                       aria-label="Remove active prompt"
+                      title="Remove"
                       ?disabled=${isRemoving || isFitting || this.isLoading}
                       @click=${() => {
                         void store.removeLlmPrompt(fitted.promptKey);
                       }}
                     >
-                      <span class="prompt-remove-label"
-                        >${isRemoving ? "Removing…" : "Remove"}</span
-                      >
+                      <span aria-hidden="true">${isRemoving ? "…" : "×"}</span>
                     </button>
                     <span class="active-prompt-label">Active prompt</span>
                     <p
@@ -1092,7 +1120,7 @@ export class SettingsPage extends MobxLitElement {
           <textarea
             class="prompt-input"
             rows="1"
-            placeholder="What would you like to see?"
+            placeholder=${PROMPT_CARD_PLACEHOLDER}
             aria-label="Prompt"
             maxlength=${MAX_PROMPT_CHARS}
             .value=${draft}
@@ -1305,7 +1333,12 @@ export class SettingsPage extends MobxLitElement {
         class="control-card source-card source-slider-card ${key === "llm" ? "prompt-card" : ""} ${inactive ? "inactive" : ""} ${thinking ? "thinking" : ""}"
         aria-busy=${thinking ? "true" : "false"}
       >
-        ${this.#labelRow(nodeId, label, `${String(Math.round(weights[key] * 100))}%`)}
+        ${this.#labelRow(
+          nodeId,
+          label,
+          `${String(Math.round(weights[key] * 100))}%`,
+          key === "llm" ? PROMPT_CARD_TITLE : label,
+        )}
         ${key === "llm" ? this.#renderPromptEditor() : ""}
         <div class="source-slider-main">
           <icon-range-slider
@@ -1563,16 +1596,18 @@ export class SettingsPage extends MobxLitElement {
 
   // The slider announces its value itself, so the visible copy is hidden from
   // screen readers.
-  #labelRow(nodeId: string, label: string, valueText: string): TemplateResult {
+  #labelRow(nodeId: string, label: string, valueText: string, text = label): TemplateResult {
     return html`
       <div class="control-label-row">
-        ${this.#titleButton(nodeId, label)}
+        ${this.#titleButton(nodeId, label, text)}
         <span class="control-value" aria-hidden="true">${valueText}</span>
       </div>
     `;
   }
 
-  #titleButton(nodeId: string, label: string): TemplateResult {
+  // text is what the title shows when it differs from the control's name (the
+  // Prompt card's sentence to complete).
+  #titleButton(nodeId: string, label: string, text = label): TemplateResult {
     return html`
       <button
         class="component-title"
@@ -1582,7 +1617,7 @@ export class SettingsPage extends MobxLitElement {
           this.#openNode(nodeId, event.currentTarget as HTMLElement);
         }}
       >
-        <span class="component-title-text">${label}</span>
+        <span class="component-title-text">${text}</span>
         <span class="info-icon" aria-hidden="true">i</span>
       </button>
     `;
@@ -1735,6 +1770,12 @@ export class SettingsPage extends MobxLitElement {
       return false;
     }
     if (
+      this.#supportsControl("llm_filter") &&
+      preferences.llmFilter !== DEFAULT_PREFERENCES.llmFilter
+    ) {
+      return false;
+    }
+    if (
       this.selectedAlgorithm !== "random" &&
       preferences.purpose !== DEFAULT_PREFERENCES.purpose
     ) {
@@ -1834,6 +1875,13 @@ export class SettingsPage extends MobxLitElement {
     void this.#applyImmediateChange({ purpose: current }, { purpose: value });
   }
 
+  #commitLlmFilter(enabled: boolean): void {
+    if (!this.#supportsControl("llm_filter")) return;
+    const current = getRootStore()?.preferencesStore.valuesFor(this.selectedAlgorithm).llmFilter;
+    if (current === undefined || current === enabled) return;
+    void this.#applyImmediateChange({ llmFilter: current }, { llmFilter: enabled });
+  }
+
   #commitPolitics(value: number): void {
     this.previewPolitics = null;
     if (!this.#supportsPolitics()) return;
@@ -1864,6 +1912,7 @@ export class SettingsPage extends MobxLitElement {
     const patch: FeedPreferences = { freshness: values.freshness };
     if (this.#supportsControl("author_penalty")) patch.authorPenalty = values.authorPenalty;
     if (this.#supportsControl("topic_penalty")) patch.topicPenalty = values.topicPenalty;
+    if (this.#supportsControl("llm_filter")) patch.llmFilter = values.llmFilter;
     if (this.#supportsPolitics()) patch.politics = values.politics;
     if (this.selectedAlgorithm !== "random") patch.purpose = values.purpose;
     if (this.selectedAlgorithm === "your-feed") {

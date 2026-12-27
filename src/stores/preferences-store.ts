@@ -44,6 +44,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   purpose: 0.5,
   authorPenalty: 0.7,
   topicPenalty: 0.7,
+  llmFilter: true,
 };
 
 // The prompt source only exists on Your Feed.
@@ -56,6 +57,7 @@ const CONTROL_PROPERTIES: Record<FeedControlName, keyof Preferences> = {
   purpose: "purpose",
   author_penalty: "authorPenalty",
   topic_penalty: "topicPenalty",
+  llm_filter: "llmFilter",
 };
 
 export const PROPERTY_CONTROLS: Partial<Record<keyof Preferences, FeedControlName>> = {
@@ -65,6 +67,7 @@ export const PROPERTY_CONTROLS: Partial<Record<keyof Preferences, FeedControlNam
   purpose: "purpose",
   authorPenalty: "author_penalty",
   topicPenalty: "topic_penalty",
+  llmFilter: "llm_filter",
 };
 
 const RESETTABLE_CONTROLS_BY_FEED: Record<AlgorithmId, FeedControlName[]> = {
@@ -162,6 +165,22 @@ function controlChanged(
   return previous[CONTROL_PROPERTIES[control]] !== next[CONTROL_PROPERTIES[control]];
 }
 
+function booleanEventProperties(
+  control: "llm_filter",
+  previousValues: Preferences,
+  newValues: Preferences,
+): FeedControlEventProperties {
+  const previousValue = previousValues[CONTROL_PROPERTIES[control] as "llmFilter"];
+  const newValue = newValues[CONTROL_PROPERTIES[control] as "llmFilter"];
+  return {
+    control_name: control,
+    previous_enabled: previousValue,
+    new_enabled: newValue,
+    previous_label: previousValue ? "on" : "off",
+    new_label: newValue ? "on" : "off",
+  };
+}
+
 // The preset before and after a save, for the control events it sends.
 export interface PresetChange {
   previous: PresetKey | null;
@@ -169,7 +188,7 @@ export interface PresetChange {
 }
 
 function numericEventProperties(
-  control: Exclude<FeedControlName, "source_weights">,
+  control: Exclude<FeedControlName, "source_weights" | "llm_filter">,
   previousValues: Preferences,
   newValues: Preferences,
   origin?: SourceWeightChangeOrigin,
@@ -221,6 +240,9 @@ function controlEventProperties(
   presets: PresetChange,
 ): FeedControlEventProperties {
   const presetProperties = { previous_preset: presets.previous, preset: presets.next };
+  if (control === "llm_filter") {
+    return { ...booleanEventProperties(control, previousValues, newValues), ...presetProperties };
+  }
   if (control !== "source_weights") {
     return {
       ...numericEventProperties(control, previousValues, newValues, origin),
@@ -525,6 +547,8 @@ export class PreferencesStore {
     if (generation !== this.accountGeneration || request !== this.llmStatusRequest) return;
     this.llmCgEnabled = llmStatus.enabled;
     this.llmPrompt = llmStatus.enabled ? llmStatus.prompt : null;
+    // Same gate, second prompt (api#566).
+    if (llmStatus.enabled) void this.root.llmFilterStore.load(this.accountId);
   }
 
   private async loadPresets(generation: number): Promise<void> {

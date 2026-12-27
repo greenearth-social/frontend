@@ -25,6 +25,8 @@ export interface Preferences {
   purpose: number; // 0-1
   authorPenalty: number; // 0-1; default 0.7
   topicPenalty: number; // 0-1; default 0.7
+  // Whether the second prompt ("Most posts I see should: ...", api#566) ranks the feed; default on.
+  llmFilter: boolean;
 }
 
 export type FeedPreferences = Partial<Preferences>;
@@ -53,6 +55,10 @@ export type FeedPresetsByFeed = Partial<
  * and null both mean none.
  */
 export type SavedFeedPreferences = FeedPreferences & { preset?: PresetKey | null };
+
+// The two fitted prompts (api#566): the candidate generator's ("cg", the Prompt
+// source) and the ranking filter's. Each is fitted, read and removed on its own.
+export type LlmPromptRole = "cg" | "filter";
 
 export interface LlmPrompt {
   promptKey: string;
@@ -132,7 +138,7 @@ export interface IFeedApiService {
     prefs: FeedPreferences,
     preset?: PresetKey | null,
   ): Promise<SavedFeedPreferences>;
-  getLlmPrompt(): Promise<LlmPromptStatus>;
-  fitLlmPrompt(prompt: string): Promise<LlmPrompt>;
-  removeLlmPrompt(promptKey: string): Promise<SavedFeedPreferences>;
+  getLlmPrompt(role?: LlmPromptRole): Promise<LlmPromptStatus>;
+  fitLlmPrompt(prompt: string, role?: LlmPromptRole): Promise<LlmPrompt>;
+  removeLlmPrompt(promptKey: string, role?: LlmPromptRole): Promise<SavedFeedPreferences>;
 }
