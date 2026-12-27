@@ -17,6 +17,7 @@ import {
 import type { SourceWeightChangeOrigin } from "../stores/preferences-store";
 import type {
   BaselineRefreshOutcome,
+  GeneratedSettingsPreview,
   SettingsPreviewStore,
 } from "../stores/settings-preview-store";
 import type { RootStore } from "../stores/root-store";
@@ -74,6 +75,28 @@ const PRESET_TILES: Record<PresetKey, { name: string; line: string; icon: string
   ideas: { name: "New ideas", line: "Fresh voices, thoughtful", icon: "preset-ideas" },
   balanced: { name: "Balanced", line: "MySky's default", icon: "preset-balanced" },
 };
+
+const REORDER_FAILED = "Preview could not be reordered. Please try again.";
+
+// Preview requests go out one run at a time. Kept per store, not per page, so
+// a run waits for one that an earlier visit to Settings left behind.
+const runQueues = new WeakMap<SettingsPreviewStore, Promise<unknown>>();
+
+function inTurn<T>(store: SettingsPreviewStore, task: () => Promise<T>): Promise<T> {
+  const turn = (runQueues.get(store) ?? Promise.resolve()).then(task);
+  runQueues.set(
+    store,
+    turn.catch(() => undefined),
+  );
+  return turn;
+}
+
+// False for a preview whose block check was unavailable: it is shown, but
+// MySky was never asked to accept it.
+function isOnMySky(preview: GeneratedSettingsPreview): boolean {
+  const { filteringCounts } = preview as Partial<GeneratedSettingsPreview>;
+  return !filteringCounts?.blockCheckUnavailableCount;
+}
 
 const PROMPT_DROPPED_STATUS = "Your prompt's share is now 0%. Undo brings it back.";
 
@@ -230,6 +253,14 @@ export class SettingsPage extends MobxLitElement {
   private changeSequence = 0;
   private settingsRevision = 0;
   private previewAnimationOperation = 0;
+  private runSequence = 0;
+  /** The run that is fetching or waiting its turn on this page. */
+  private activeRun: number | null = null;
+  /** The accepted list the posts are moving to, until the store takes it. */
+  private movement: GeneratedSettingsPreview | null = null;
+  /** The phase to go back to when nothing is running or moving. */
+  private settledPhase: "idle" | "complete" = "idle";
+  private isBlockRetryActive = false;
   private arrivalStarted = false;
   private arrivalTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly handleFrontendLeft = (): void => {
@@ -270,6 +301,7 @@ export class SettingsPage extends MobxLitElement {
   }
 
   disconnectedCallback(): void {
+    this.#stopPreviewRun();
     this.promptResizeObserver?.disconnect();
     this.promptResizeObserver = null;
     this.observedPromptText = null;
@@ -410,7 +442,10 @@ export class SettingsPage extends MobxLitElement {
       this.sourcesViewOpen = false;
       this.mobilePreviewOpen = false;
       this.whyUri = null;
+      this.#dropPreviewRun();
+      this.movement = null;
       this.previewAnimationOperation++;
+      this.settledPhase = "idle";
       this.previewPhase = "idle";
       this.previewNeeded = false;
       this.historyEntry = null;
@@ -1207,10 +1242,41 @@ export class SettingsPage extends MobxLitElement {
     this.previewAuthorPenalty = null;
     this.previewTopicPenalty = null;
     this.sourceStartWeights = null;
+    this.#markSettingsChanged();
+  }
+
+  // The posts on screen no longer match the settings, and a run under way is
+  // stale. At desktop width, a change while posts move or a block check is
+  // being retried starts the next run by itself.
+  #markSettingsChanged(): void {
     this.previewNeeded = true;
     this.settingsRevision++;
+    if (this.activeRun !== null) {
+      getSettingsPreviewStore()?.abandonRun();
+    } else if (
+      this.desktopLayoutQuery?.matches &&
+      (this.movement !== null || this.isBlockRetryActive)
+    ) {
+      void this.#previewChanges();
+    }
+  }
+
+  // Forgets the run under way: what it has sent still finishes, unused.
+  #dropPreviewRun(): void {
+    if (this.activeRun === null) return;
+    this.activeRun = null;
+    getSettingsPreviewStore()?.abandonRun();
+  }
+
+  // Leaving Settings. MySky has already accepted a list that is still moving,
+  // so the store takes it now.
+  #stopPreviewRun(): void {
+    const store = getSettingsPreviewStore();
+    this.#dropPreviewRun();
+    if (store && this.movement && isOnMySky(this.movement)) store.acceptPreview(this.movement);
+    this.movement = null;
     this.previewAnimationOperation++;
-    this.previewPhase = "idle";
+    this.previewPhase = this.settledPhase;
   }
 
   // Fit the prompt on the server. What the page does with a fitted prompt is
@@ -1276,8 +1342,7 @@ export class SettingsPage extends MobxLitElement {
       return;
     }
     store.markLlmPromptApplied();
-    this.previewNeeded = true;
-    this.settingsRevision++;
+    this.#markSettingsChanged();
     const weights = store.valuesFor(this.selectedAlgorithm).sourceWeights;
     if (weights.llm === 0) {
       this.#commitSourceWeights(
@@ -1903,10 +1968,9 @@ export class SettingsPage extends MobxLitElement {
       previewNeededBefore: this.previewNeeded,
     };
     this.historyEntry = entry;
-    this.previewNeeded = true;
     this.settingsError = "";
     this.presetStatus = "";
-    this.settingsRevision++;
+    this.#markSettingsChanged();
 
     const succeeded = await this.#savePatch(clonePatch(after), origins, presetAfter);
     const currentHistory = this.#currentHistoryEntry();
@@ -1927,10 +1991,9 @@ export class SettingsPage extends MobxLitElement {
     const patch = previousMode === "undo" ? entry.before : entry.after;
     const previewNeededBefore = this.previewNeeded;
     this.historyEntry = { ...entry, mode: nextMode };
-    this.previewNeeded = true;
     this.settingsError = "";
     this.presetStatus = "";
-    this.settingsRevision++;
+    this.#markSettingsChanged();
     this.isApplyingHistory = true;
     const origins: Partial<Record<FeedControlName, SourceWeightChangeOrigin>> = patch.sourceWeights
       ? { source_weights: previousMode }
@@ -1974,10 +2037,17 @@ export class SettingsPage extends MobxLitElement {
     const revision = this.settingsRevision;
     const patch = this.#settingsPatch(root.preferencesStore.valuesFor(feed));
     const isCurrent = (): boolean => this.isConnected && this.selectedAlgorithm === feed;
-    await store.retryBlockCheck(
-      patch,
-      () => isCurrent() && this.settingsRevision === revision && !this.#settingsBusy(),
-    );
+    this.isBlockRetryActive = true;
+    try {
+      await inTurn(store, () =>
+        store.retryBlockCheck(
+          patch,
+          () => isCurrent() && this.settingsRevision === revision && !this.#settingsBusy(),
+        ),
+      );
+    } finally {
+      this.isBlockRetryActive = false;
+    }
     if (isCurrent()) {
       if (
         store.blockCheckExpired ||
@@ -1994,7 +2064,12 @@ export class SettingsPage extends MobxLitElement {
     if (!store) return;
     // The opening feed never loaded and nothing has changed: load it again
     // rather than send a new preview to MySky.
-    if (store.baselineGeneratedAt === null && !this.previewNeeded) {
+    // A failed reorder has nothing waiting either, but needs a new run.
+    if (
+      store.baselineGeneratedAt === null &&
+      !this.previewNeeded &&
+      this.previewRunError !== REORDER_FAILED
+    ) {
       this.previewRunError = "";
       await this.#activateSelectedFeed(this.selectedAlgorithm);
       return;
@@ -2006,119 +2081,133 @@ export class SettingsPage extends MobxLitElement {
   async #previewChanges(force = false): Promise<void> {
     const store = getSettingsPreviewStore();
     const root = getRootStore();
+    // A run already under way on this page covers this one: if the settings
+    // have changed since it began, it starts another when it ends.
     if (
       !store ||
       !root ||
       this.#settingsBusy() ||
       !(force || this.previewNeeded) ||
-      this.#isPreviewBusy(store)
+      this.activeRun !== null
     ) {
       return;
     }
-    const previousPhase: PreviewPhase = this.previewPhase === "complete" ? "complete" : "idle";
+    const run = ++this.runSequence;
+    this.activeRun = run;
     this.previewRunError = "";
     // The post list is about to change: the Why screen closes first.
     this.whyUri = null;
     if (store.isRefreshingBaseline) this.baselineSyncPending = true;
     const feedName = this.selectedAlgorithm;
     const revision = this.settingsRevision;
-    const animationOperation = ++this.previewAnimationOperation;
+    // Stale once the settings change, the feed is switched or the page is left.
+    const isStale = (): boolean => this.activeRun !== run || this.settingsRevision !== revision;
     const isMobilePreview = window.matchMedia("(max-width: 1023px)").matches;
     if (isMobilePreview) this.mobilePreviewOpen = true;
     this.previewPhase = "generating";
-    const persistenceSucceeded = await root.preferencesStore
-      .waitForPendingSaves(feedName)
-      .catch(() => false);
-    if (
-      !persistenceSucceeded ||
-      revision !== this.settingsRevision ||
-      feedName !== this.selectedAlgorithm ||
-      animationOperation !== this.previewAnimationOperation
-    ) {
-      if (!persistenceSucceeded && feedName === this.selectedAlgorithm) {
-        this.previewRunError = "Settings could not be saved, so Preview was not updated.";
-      }
-      if (animationOperation === this.previewAnimationOperation) {
-        this.previewPhase = previousPhase;
-      }
+    const accepted = await inTurn(store, async () => {
+      if (isStale()) return null;
+      const result = await this.#requestPreview(root, store, feedName, isStale);
+      // MySky holds this list and the page is gone: the store takes it now,
+      // before a later run can accept a newer one.
+      if (result && !this.isConnected && isOnMySky(result)) store.acceptPreview(result);
+      return result;
+    });
+    // Switching feeds or leaving the page has already reset the run.
+    if (this.activeRun !== run) {
       this.#drainBaselineSyncQueue();
       return;
     }
-    const patch = this.#settingsPatch(root.preferencesStore.valuesFor(this.selectedAlgorithm));
-    // A failure that arrives after a feed switch belongs to the other feed.
+    this.activeRun = null;
+    const stale = revision !== this.settingsRevision;
+    if (!stale && accepted) {
+      this.previewNeeded = false;
+      this.#commitMovement(store);
+      await this.#moveTo(store, accepted, isMobilePreview);
+      return;
+    }
+    if (!stale) {
+      // The list on screen is one MySky accepted, whatever happened after it.
+      this.#commitMovement(store, { keepError: true });
+      void store.fillInDetails();
+    }
+    this.previewPhase = this.movement ? "reordering" : this.settledPhase;
+    this.#drainBaselineSyncQueue();
+    if (stale && this.desktopLayoutQuery?.matches) void this.#previewChanges(force);
+  }
+
+  // The requests of one run. Gives the accepted preview, or null.
+  async #requestPreview(
+    root: RootStore,
+    store: SettingsPreviewStore,
+    feedName: AlgorithmId,
+    isStale: () => boolean,
+  ): Promise<GeneratedSettingsPreview | null> {
+    // A stale run's failure says nothing about the settings now in effect.
     const fail = (message: string): null => {
-      if (feedName === this.selectedAlgorithm) this.previewRunError = message;
+      if (!isStale()) this.previewRunError = message;
       return null;
     };
+    const persistenceSucceeded = await root.preferencesStore
+      .waitForPendingSaves(feedName)
+      .catch(() => false);
+    if (!persistenceSucceeded) {
+      return fail("Settings could not be saved, so Preview was not updated.");
+    }
+    if (isStale()) return null;
+    const patch = this.#settingsPatch(root.preferencesStore.valuesFor(feedName));
     const generateFailed = (): null => fail("Preview could not be generated. Please try again.");
     const syncFailed = (): null =>
       fail("Preview could not be synchronized with MySky. Please try again.");
     const generated = await store.preview(patch).catch(generateFailed);
-    if (
-      !generated ||
-      revision !== this.settingsRevision ||
-      feedName !== this.selectedAlgorithm ||
-      animationOperation !== this.previewAnimationOperation
-    ) {
-      if (animationOperation === this.previewAnimationOperation) {
-        this.previewPhase = previousPhase;
-      }
-      this.#drainBaselineSyncQueue();
-      return;
+    if (!generated || isStale()) return null;
+    const accepted = await store.acceptGeneratedPreview(generated, patch).catch(syncFailed);
+    const conflicted = store.acceptanceConflict;
+    if (accepted || !conflicted || isStale()) return accepted;
+    const synchronized = await root.preferencesStore
+      .syncSnapshot(feedName, patch)
+      .catch(() => false);
+    if (isStale()) return null;
+    if (!synchronized) {
+      store.markPreviewSyncFailure();
+      return null;
     }
-    let accepted = await store.acceptGeneratedPreview(generated, patch).catch(syncFailed);
-    const shouldRecoverAcceptanceConflict = store.acceptanceConflict;
-    if (
-      !accepted &&
-      shouldRecoverAcceptanceConflict &&
-      revision === this.settingsRevision &&
-      feedName === this.selectedAlgorithm &&
-      animationOperation === this.previewAnimationOperation
-    ) {
-      const synchronized = await root.preferencesStore
-        .syncSnapshot(feedName, patch)
-        .catch(() => false);
-      if (
-        synchronized &&
-        revision === this.settingsRevision &&
-        feedName === this.selectedAlgorithm &&
-        animationOperation === this.previewAnimationOperation
-      ) {
-        const regenerated = await store.preview(patch).catch(generateFailed);
-        if (
-          regenerated &&
-          revision === this.settingsRevision &&
-          feedName === this.selectedAlgorithm &&
-          animationOperation === this.previewAnimationOperation
-        ) {
-          accepted = await store.acceptGeneratedPreview(regenerated, patch).catch(syncFailed);
-          if (!accepted && store.acceptanceConflict) store.markPreviewSyncFailure();
-        }
-      } else if (
-        !synchronized &&
-        revision === this.settingsRevision &&
-        feedName === this.selectedAlgorithm &&
-        animationOperation === this.previewAnimationOperation
-      ) {
-        store.markPreviewSyncFailure();
-      }
-    }
-    if (
-      !accepted ||
-      revision !== this.settingsRevision ||
-      feedName !== this.selectedAlgorithm ||
-      animationOperation !== this.previewAnimationOperation
-    ) {
-      if (animationOperation === this.previewAnimationOperation) {
-        this.previewPhase = previousPhase;
-      }
-      this.#drainBaselineSyncQueue();
-      return;
-    }
+    const regenerated = await store.preview(patch).catch(generateFailed);
+    if (!regenerated || isStale()) return null;
+    const retried = await store.acceptGeneratedPreview(regenerated, patch).catch(syncFailed);
+    if (!retried && store.acceptanceConflict && !isStale()) store.markPreviewSyncFailure();
+    return retried;
+  }
+
+  // Ends a movement still going: the store takes its list, which puts the
+  // posts in their final order.
+  #commitMovement(store: SettingsPreviewStore, options?: { keepError: boolean }): void {
+    const movement = this.movement;
+    if (!movement) return;
+    this.movement = null;
+    this.previewAnimationOperation++;
+    this.settledPhase = "complete";
+    if (options) store.acceptPreview(movement, options);
+    else store.acceptPreview(movement);
+  }
+
+  // Moves the posts to an accepted list, then gives it to the store. Not part
+  // of the run: the next one can fetch while the posts are still moving.
+  async #moveTo(
+    store: SettingsPreviewStore,
+    next: GeneratedSettingsPreview,
+    isMobilePreview: boolean,
+  ): Promise<void> {
+    const operation = ++this.previewAnimationOperation;
+    const isSuperseded = (): boolean => operation !== this.previewAnimationOperation;
+    this.movement = next;
     const feed = this.renderRoot.querySelector<SettingsFeedPreview>("settings-feed-preview");
     try {
       this.previewPhase = "reordering";
       await this.updateComplete;
+      // The list may just have taken a committed movement: let it render first.
+      await feed?.updateComplete;
+      if (isSuperseded()) return;
       const feedScroll = this.renderRoot.querySelector<HTMLElement>(".feed-scroll");
       if (feedScroll) feedScroll.scrollTop = 0;
       if (isMobilePreview) {
@@ -2127,38 +2216,23 @@ export class SettingsPage extends MobxLitElement {
         await new Promise<void>((resolve) => {
           window.setTimeout(resolve, MOBILE_PREVIEW_SETTLE_DELAY_MS);
         });
-        if (
-          revision !== this.settingsRevision ||
-          feedName !== this.selectedAlgorithm ||
-          animationOperation !== this.previewAnimationOperation
-        ) {
-          return;
-        }
+        if (isSuperseded()) return;
       }
-      if (feed) await feed.animateTo(accepted.items, [...store.displayedItems]);
-      if (
-        revision !== this.settingsRevision ||
-        feedName !== this.selectedAlgorithm ||
-        animationOperation !== this.previewAnimationOperation
-      ) {
-        return;
-      }
-      store.acceptPreview(accepted);
-      // Not awaited: the run is over once the posts are on screen.
-      void store.fillInDetails();
-      this.previewNeeded = false;
-      this.previewPhase = "complete";
+      if (feed) await feed.animateTo(next.items, [...store.displayedItems]);
+      if (isSuperseded()) return;
+      this.movement = null;
+      store.acceptPreview(next);
+      this.settledPhase = "complete";
+      // With a newer run under way, its movement must not be cut short by
+      // details arriving for this list.
+      if (this.activeRun === null) void store.fillInDetails();
+      this.previewPhase = this.activeRun === null ? "complete" : "generating";
     } catch {
-      if (animationOperation === this.previewAnimationOperation) {
-        this.previewRunError = "Preview could not be reordered. Please try again.";
-      }
+      if (isSuperseded()) return;
+      this.movement = null;
+      if (this.activeRun === null) this.previewRunError = REORDER_FAILED;
+      this.previewPhase = this.activeRun === null ? this.settledPhase : "generating";
     } finally {
-      if (
-        animationOperation === this.previewAnimationOperation &&
-        this.previewPhase !== "complete"
-      ) {
-        this.previewPhase = previousPhase;
-      }
       this.#drainBaselineSyncQueue();
     }
   }

@@ -147,6 +147,7 @@ export class SettingsPreviewStore {
   lastPreviewGeneratedAt: string | null = null;
   private feedGeneration = 0;
   private previewOperation = 0;
+  private runRevision = 0;
   private refreshOperation = 0;
   private displayRevision = 0;
   private displayedRequest: DisplayedRequest | null = null;
@@ -433,6 +434,15 @@ export class SettingsPreviewStore {
     }
   }
 
+  /**
+   * The settings changed, or the page went away, since the current run began.
+   * What is already on its way finishes, but the run shows no error and asks
+   * for no new preview.
+   */
+  abandonRun(): void {
+    this.runRevision++;
+  }
+
   async preview(patch: FeedPreferences): Promise<GeneratedSettingsPreview | null> {
     if (!this.activeFeed || this.isGenerating || this.isRetryingBlockCheck) return null;
     const feedName = this.activeFeed;
@@ -441,6 +451,8 @@ export class SettingsPreviewStore {
     const previewOperation = ++this.previewOperation;
     const isCurrent = (): boolean =>
       previewOperation === this.previewOperation && this.isCurrentFeed(feedName, generation);
+    const run = this.runRevision;
+    const isWanted = (): boolean => run === this.runRevision;
     this.refreshOperation++;
     this.isRefreshingBaseline = false;
     this.acceptanceConflict = false;
@@ -465,10 +477,11 @@ export class SettingsPreviewStore {
           if (!isCurrent()) return null;
         }
       }
+      if (!isWanted()) return null;
       const generated = await this.generatePreview(feedName, patch, previewSignature, generation);
       return isCurrent() ? this.rememberPreview(generated) : null;
     } catch (error) {
-      if (isCurrent()) {
+      if (isCurrent() && isWanted()) {
         this.error = error instanceof Error ? error.message : "Could not generate a preview";
       }
       return null;
@@ -487,6 +500,8 @@ export class SettingsPreviewStore {
     if (!this.isCurrentFeed(feedName, generation)) return null;
     this.acceptanceConflict = false;
     if (preview.filteringCounts.blockCheckUnavailableCount) return preview;
+    const run = this.runRevision;
+    const isWanted = (): boolean => run === this.runRevision;
 
     try {
       await this.stagePreview(preview, patch);
@@ -494,7 +509,7 @@ export class SettingsPreviewStore {
       return preview;
     } catch (error) {
       let acceptanceError = error;
-      if (error instanceof FeedApiError && error.status === 404) {
+      if (error instanceof FeedApiError && error.status === 404 && isWanted()) {
         try {
           const regenerated = await this.generatePreview(
             feedName,
@@ -502,7 +517,7 @@ export class SettingsPreviewStore {
             previewSignature,
             generation,
           );
-          if (!this.isCurrentFeed(feedName, generation)) return null;
+          if (!this.isCurrentFeed(feedName, generation) || !isWanted()) return null;
           if (!regenerated.filteringCounts.blockCheckUnavailableCount) {
             await this.stagePreview(regenerated, patch);
           }
@@ -513,7 +528,7 @@ export class SettingsPreviewStore {
         }
       }
 
-      if (this.isCurrentFeed(feedName, generation)) {
+      if (this.isCurrentFeed(feedName, generation) && isWanted()) {
         if (acceptanceError instanceof FeedApiError && acceptanceError.status === 409) {
           this.acceptanceConflict = true;
           this.error = null;
@@ -627,7 +642,8 @@ export class SettingsPreviewStore {
     this.error = "Preview could not be synchronized with MySky. Try again.";
   }
 
-  acceptPreview(preview: GeneratedSettingsPreview): void {
+  /** `keepError` is for a list committed after a newer run has already failed. */
+  acceptPreview(preview: GeneratedSettingsPreview, { keepError = false } = {}): void {
     if (preview.feedName !== this.activeFeed || preview.generation !== this.feedGeneration) return;
     this.displayedItems = preview.items;
     this.displayedGeneratorDiagnostics = preview.generatorDiagnostics;
@@ -636,7 +652,7 @@ export class SettingsPreviewStore {
     this.pendingPreview = preview.filteringCounts.blockCheckUnavailableCount ? preview : null;
     this.displayRevision++;
     this.acceptanceConflict = false;
-    this.error = null;
+    if (!keepError) this.error = null;
     const partialCount = preview.filteringCounts.partialItemCount ?? 0;
     if (partialCount > 0) {
       this.warning = partialWarning(partialCount);

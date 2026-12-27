@@ -879,6 +879,118 @@ describe("SettingsPreviewStore", () => {
   });
 });
 
+describe("SettingsPreviewStore abandoned runs", () => {
+  const patch: FeedPreferences = { freshness: 2 };
+
+  async function ready() {
+    const mocks = harness();
+    const store = new SettingsPreviewStore(mocks.root);
+    await store.activateFeed("your-feed");
+    return { ...mocks, store };
+  }
+
+  async function generated(store: SettingsPreviewStore): Promise<GeneratedSettingsPreview> {
+    const preview = await store.preview(patch);
+    if (!preview) throw new Error("Expected a preview");
+    return preview;
+  }
+
+  it("shows no error for a preview that fails", async () => {
+    const { store, createFeedPreview } = await ready();
+    createFeedPreview.mockImplementationOnce(() => {
+      store.abandonRun();
+      return Promise.reject(new Error("preview unavailable"));
+    });
+
+    await expect(store.preview(patch)).resolves.toBeNull();
+
+    expect(store.error).toBeNull();
+    expect(store.isGenerating).toBe(false);
+  });
+
+  it.each([
+    ["conflicts", new FeedApiError(409, "conflict")],
+    ["fails", new Error("accept failed")],
+  ])("shows no error and no conflict when an accept %s", async (_name, failure) => {
+    const { store, acceptFeedPreview } = await ready();
+    const preview = await generated(store);
+    acceptFeedPreview.mockImplementationOnce(() => {
+      store.abandonRun();
+      return Promise.reject(failure);
+    });
+
+    await expect(store.acceptGeneratedPreview(preview, patch)).resolves.toBeNull();
+
+    expect(store.error).toBeNull();
+    expect(store.acceptanceConflict).toBe(false);
+  });
+
+  it("gives back a preview whose accept succeeds", async () => {
+    const { store, acceptFeedPreview } = await ready();
+    const preview = await generated(store);
+    acceptFeedPreview.mockImplementationOnce(() => {
+      store.abandonRun();
+      return Promise.resolve({});
+    });
+
+    await expect(store.acceptGeneratedPreview(preview, patch)).resolves.toEqual(preview);
+  });
+
+  it("generates no new preview for an accept of an expired one", async () => {
+    const { store, acceptFeedPreview, createFeedPreview } = await ready();
+    const preview = await generated(store);
+    createFeedPreview.mockClear();
+    acceptFeedPreview.mockImplementationOnce(() => {
+      store.abandonRun();
+      return Promise.reject(new FeedApiError(404, "expired"));
+    });
+
+    await expect(store.acceptGeneratedPreview(preview, patch)).resolves.toBeNull();
+
+    expect(createFeedPreview).not.toHaveBeenCalled();
+  });
+
+  it("does not accept a preview regenerated for an expired one", async () => {
+    const { store, acceptFeedPreview, createFeedPreview } = await ready();
+    const preview = await generated(store);
+    acceptFeedPreview.mockClear();
+    acceptFeedPreview.mockRejectedValueOnce(new FeedApiError(404, "expired"));
+    createFeedPreview.mockImplementationOnce(() => {
+      store.abandonRun();
+      return Promise.resolve({ requestId: "preview-1" });
+    });
+
+    await expect(store.acceptGeneratedPreview(preview, patch)).resolves.toBeNull();
+
+    expect(acceptFeedPreview).toHaveBeenCalledOnce();
+  });
+
+  it("generates no new preview when a cached one is gone", async () => {
+    const { store, createFeedPreview, getFeedPreview } = await ready();
+    await generated(store);
+    createFeedPreview.mockClear();
+    getFeedPreview.mockImplementationOnce(() => {
+      store.abandonRun();
+      return Promise.reject(new FeedApiError(404, "gone"));
+    });
+
+    await expect(store.preview(patch)).resolves.toBeNull();
+
+    expect(createFeedPreview).not.toHaveBeenCalled();
+  });
+
+  it("keeps a newer run's error when a list is committed", async () => {
+    const { store } = await ready();
+    const preview = await generated(store);
+    store.error = "newer failure";
+
+    store.acceptPreview(preview, { keepError: true });
+
+    expect(store.error).toBe("newer failure");
+    expect(store.displayedItems).toEqual(preview.items);
+  });
+});
+
 describe("SettingsPreviewStore fill-in of limited posts", () => {
   const patch: FeedPreferences = { freshness: 2 };
   type Store = SettingsPreviewStore;
