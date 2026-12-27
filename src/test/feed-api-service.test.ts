@@ -868,7 +868,7 @@ describe("FeedApiService filter prompt (api#566)", () => {
         }),
       )
       .mockResolvedValueOnce(jsonResponse({ vector_id: "f2" }))
-      .mockResolvedValueOnce(jsonResponse({ llm_filter: true }));
+      .mockResolvedValueOnce(jsonResponse({ llm_filter: 0.5 }));
     vi.stubGlobal("fetch", fetchMock);
     const service = new FeedApiService("", () => Promise.resolve("token"));
 
@@ -889,21 +889,21 @@ describe("FeedApiService filter prompt (api#566)", () => {
     const init = fetchMock.mock.calls[1]?.[1] as RequestInit;
     expect(JSON.parse(init.body as string)).toEqual({ prompt: "be funny", role: "filter" });
 
-    await expect(service.removeLlmPrompt("f1", "filter")).resolves.toEqual({ llmFilter: true });
+    await expect(service.removeLlmPrompt("f1", "filter")).resolves.toEqual({ llmFilter: 0.5 });
     expect(fetchMock.mock.calls[2]?.[0]).toBe(
       "/api/feeds/llm-query-vectors/current?prompt_key=f1&role=filter",
     );
   });
 
   it("round-trips the llm_filter preference", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ llm_filter: false }));
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ llm_filter: 1.5 }));
     vi.stubGlobal("fetch", fetchMock);
     const service = new FeedApiService("", () => Promise.resolve("token"));
 
-    await expect(service.patchPreferences("your-feed", { llmFilter: false })).resolves.toEqual({
-      llmFilter: false,
+    await expect(service.patchPreferences("your-feed", { llmFilter: 1.5 })).resolves.toEqual({
+      llmFilter: 1.5,
     });
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
-    expect(JSON.parse(init.body as string)).toEqual({ llm_filter: false });
+    expect(JSON.parse(init.body as string)).toEqual({ llm_filter: 1.5 });
   });
 });

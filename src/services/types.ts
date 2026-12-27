@@ -25,8 +25,8 @@ export interface Preferences {
   purpose: number; // 0-1
   authorPenalty: number; // 0-1; default 0.7
   topicPenalty: number; // 0-1; default 0.7
-  // Whether the second prompt ("Most posts I see should: ...", api#566) ranks the feed; default on.
-  llmFilter: boolean;
+  // Multiplier for posts matching the second prompt (api#566), 0 to 2 like politics.
+  llmFilter: number;
 }
 
 export type FeedPreferences = Partial<Preferences>;

@@ -1015,7 +1015,7 @@ export const settingsPageStyles = css`
     outline-offset: var(--focus-ring-offset);
   }
 
-  /* The second prompt card (api#566): title, prompt editor, on/off switch. */
+  /* The second prompt card (api#566): title, prompt editor, more-or-fewer slider. */
   .filter-card {
     position: relative;
     display: grid;
@@ -1026,7 +1026,17 @@ export const settingsPageStyles = css`
     background: linear-gradient(145deg, var(--color-background-llm-start), var(--color-background-surface));
   }
 
-  .filter-card.inactive .filter-toggle {
+  /* The value word sits above the slider, right-aligned like Politics'. */
+  .filter-slider {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .filter-slider .control-value {
+    justify-self: end;
+  }
+
+  .filter-card.inactive .filter-slider {
     opacity: 0.45;
   }
 
@@ -1037,77 +1047,6 @@ export const settingsPageStyles = css`
     border-radius: 0.5rem;
     color: var(--color-text-danger);
     font-size: 0.9rem;
-  }
-
-  /* Sliding on/off switch over a native checkbox (components/toggle-switch.ts). */
-  .ge-switch {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.625rem;
-    min-height: 44px;
-    min-width: 0;
-    cursor: pointer;
-  }
-
-  .ge-switch-input {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: 0;
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .ge-switch-track {
-    position: relative;
-    flex: 0 0 auto;
-    width: 40px;
-    height: 22px;
-    border-radius: 999px;
-    background: var(--color-background-track);
-    box-shadow: inset 0 0 0 1px var(--color-border-default);
-    transition: background-color 150ms ease;
-  }
-
-  .ge-switch-track::after {
-    content: "";
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: var(--color-white);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-    transition: transform 150ms ease;
-  }
-
-  .ge-switch-input:checked + .ge-switch-track {
-    background: var(--color-background-action);
-  }
-
-  .ge-switch-input:checked + .ge-switch-track::after {
-    transform: translateX(18px);
-  }
-
-  .ge-switch-input:focus-visible + .ge-switch-track {
-    outline: var(--focus-ring);
-    outline-offset: var(--focus-ring-offset);
-  }
-
-  .ge-switch:has(.ge-switch-input:disabled) {
-    cursor: not-allowed;
-  }
-
-  .ge-switch-input:disabled + .ge-switch-track {
-    opacity: 0.5;
-  }
-
-  .ge-switch-text {
-    color: var(--color-text-default);
-    font-size: 0.8125rem;
-    line-height: 1.3;
   }
 
   .prompt-card .prompt-editor,

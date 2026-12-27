@@ -49,7 +49,7 @@ const preferences: Preferences = {
   purpose: 0.5,
   authorPenalty: 0.7,
   topicPenalty: 0.7,
-  llmFilter: true,
+  llmFilter: 0.5,
 };
 
 describe("AuthStore account changes", () => {

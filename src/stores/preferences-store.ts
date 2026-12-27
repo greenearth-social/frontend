@@ -44,7 +44,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   purpose: 0.5,
   authorPenalty: 0.7,
   topicPenalty: 0.7,
-  llmFilter: true,
+  llmFilter: 0.5,
 };
 
 // The prompt source only exists on Your Feed.
@@ -165,22 +165,6 @@ function controlChanged(
   return previous[CONTROL_PROPERTIES[control]] !== next[CONTROL_PROPERTIES[control]];
 }
 
-function booleanEventProperties(
-  control: "llm_filter",
-  previousValues: Preferences,
-  newValues: Preferences,
-): FeedControlEventProperties {
-  const previousValue = previousValues[CONTROL_PROPERTIES[control] as "llmFilter"];
-  const newValue = newValues[CONTROL_PROPERTIES[control] as "llmFilter"];
-  return {
-    control_name: control,
-    previous_enabled: previousValue,
-    new_enabled: newValue,
-    previous_label: previousValue ? "on" : "off",
-    new_label: newValue ? "on" : "off",
-  };
-}
-
 // The preset before and after a save, for the control events it sends.
 export interface PresetChange {
   previous: PresetKey | null;
@@ -188,13 +172,13 @@ export interface PresetChange {
 }
 
 function numericEventProperties(
-  control: Exclude<FeedControlName, "source_weights" | "llm_filter">,
+  control: Exclude<FeedControlName, "source_weights">,
   previousValues: Preferences,
   newValues: Preferences,
   origin?: SourceWeightChangeOrigin,
 ): FeedControlEventProperties {
   const property = CONTROL_PROPERTIES[control] as
-    "freshness" | "politics" | "purpose" | "authorPenalty" | "topicPenalty";
+    "freshness" | "politics" | "purpose" | "authorPenalty" | "topicPenalty" | "llmFilter";
   const previousValue = previousValues[property];
   const newValue = newValues[property];
   const base: FeedControlEventProperties = {
@@ -240,9 +224,6 @@ function controlEventProperties(
   presets: PresetChange,
 ): FeedControlEventProperties {
   const presetProperties = { previous_preset: presets.previous, preset: presets.next };
-  if (control === "llm_filter") {
-    return { ...booleanEventProperties(control, previousValues, newValues), ...presetProperties };
-  }
   if (control !== "source_weights") {
     return {
       ...numericEventProperties(control, previousValues, newValues, origin),

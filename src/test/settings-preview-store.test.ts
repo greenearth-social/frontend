@@ -234,7 +234,7 @@ describe("SettingsPreviewStore", () => {
   it.each([
     ["authorPenalty", { authorPenalty: 0.2 }, { authorPenalty: 0.9 }],
     ["topicPenalty", { topicPenalty: 0.2 }, { topicPenalty: 0.9 }],
-    ["llmFilter", { llmFilter: true }, { llmFilter: false }],
+    ["llmFilter", { llmFilter: 0.5 }, { llmFilter: 2 }],
   ])("generates a new preview when %s changes", async (_control, before, after) => {
     const { root, createFeedPreview } = harness();
     const store = new SettingsPreviewStore(root);
@@ -269,7 +269,7 @@ describe("SettingsPreviewStore", () => {
     const { root, llmFilterStore, createFeedPreview } = harness();
     const store = new SettingsPreviewStore(root);
     await store.activateFeed("your-feed");
-    const patch = { freshness: 2, purpose: 0.4, politics: 0, llmFilter: true };
+    const patch = { freshness: 2, purpose: 0.4, politics: 0, llmFilter: 0.5 };
     llmFilterStore.prompt = { promptKey: "filter-a" };
 
     await store.preview(patch);

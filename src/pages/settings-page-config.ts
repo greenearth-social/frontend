@@ -86,10 +86,10 @@ export const SETTINGS_NODES: Record<string, SettingsNode> = {
       "Experiments we are trying out with a small group before deciding whether they belong in everyone's feed. They may change or disappear.",
   },
   llm_filter: {
-    label: "Filter",
+    label: "More or fewer",
     type: "config",
     description:
-      "Describe what most of your feed should be like and the ranking moves the posts that fit up, whichever source found them. It is simply on or off. Unlike the Prompt source, it cannot bring in posts the other sources did not already find.",
+      "Describe a kind of post, then choose whether you want fewer or more of them. Posts that match move down or up in your feed, whichever source found them. No change leaves them where they are. Unlike the Prompt source, it cannot bring in posts the other sources did not already find.",
   },
   politics: {
     label: "Politics",
@@ -159,6 +159,13 @@ const POLITICS_WORDS = [
 // Politics stops are 0, 0.5, 1, 1.5 and 2.
 export function formatPolitics(value: number): string {
   return nearestWord(POLITICS_WORDS, value * 2);
+}
+
+const LLM_FILTER_WORDS = ["Far fewer", "Fewer", "No change", "More", "Far more"];
+
+// Same stops as Politics: 0, 0.5, 1, 1.5 and 2.
+export function formatLlmFilter(value: number): string {
+  return nearestWord(LLM_FILTER_WORDS, value * 2);
 }
 
 // Same order as FRESHNESS_PRESETS, whose short labels analytics still uses.

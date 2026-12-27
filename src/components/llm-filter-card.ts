@@ -2,23 +2,22 @@ import { html, type TemplateResult } from "lit";
 import { MobxLitElement } from "@adobe/lit-mobx";
 import { customElement, property, state } from "lit/decorators.js";
 import { getRootStore } from "../main";
-import { MAX_PROMPT_CHARS } from "../pages/settings-page-config";
-import { renderToggleSwitch } from "./toggle-switch";
+import { formatLlmFilter, MAX_PROMPT_CHARS } from "../pages/settings-page-config";
+import "./icon-range-slider";
 
-// The second fitted prompt (api#566, "filter" in the api): "Most posts I see
-// should: ...". While it is on, the ranking moves the posts it describes up.
-// Renders into the page's DOM so its styles apply; state lives in the root's
-// llmFilterStore. It never saves preferences: it emits filter-change and
-// filter-prompt-changed ({ fitted }) and the page acts, so undo and redo keep
-// working; after a fit the page switches the filter on.
+// The second fitted prompt (api#566, role "filter" in the api): a description
+// of a kind of post, and a slider shaped like Politics that moves the posts
+// matching it down or up. Renders into the page's DOM so its styles apply;
+// state lives in the root's llmFilterStore. It never saves preferences: it
+// emits filter-preview and filter-change ({ value }) and filter-prompt-changed
+// ({ fitted }) and the page acts, so undo and redo keep working.
 
-const LLM_FILTER_TITLE = "Most posts I see should:";
-const LLM_FILTER_PLACEHOLDER =
-  "(e.g.) be generally uplifting and funny. And not discuss airplanes or cars.";
+const LLM_FILTER_TITLE = "Show me more or fewer posts that:";
+const LLM_FILTER_PLACEHOLDER = "(e.g.) are about airplanes";
 
 @customElement("llm-filter-card")
 export class LlmFilterCard extends MobxLitElement {
-  @property({ type: Boolean }) enabled = true;
+  @property({ type: Number }) value = 1;
   @property({ type: Boolean }) disabled = false;
   @state() private draft = "";
 
@@ -58,7 +57,7 @@ export class LlmFilterCard extends MobxLitElement {
     const failure = store?.failure ?? null;
     const draft = this.draft;
     const inactive = fitted === null;
-    const toggleDisabled = this.disabled || inactive;
+    const sliderDisabled = this.disabled || inactive;
     const canSend = !this.disabled && !isFitting && draft.trim().length > 0;
     return html`
       <div
@@ -77,7 +76,7 @@ export class LlmFilterCard extends MobxLitElement {
                       <button
                         class="prompt-remove-btn"
                         type="button"
-                        aria-label="Remove active filter prompt"
+                        aria-label="Remove this description"
                         title="Remove"
                         ?disabled=${isRemoving || isFitting}
                         @click=${() => {
@@ -86,7 +85,7 @@ export class LlmFilterCard extends MobxLitElement {
                       >
                         <span aria-hidden="true">${isRemoving ? "…" : "×"}</span>
                       </button>
-                      <span class="active-prompt-label">Active filter</span>
+                      <span class="active-prompt-label">Posts that</span>
                       <p class="active-prompt-text" .textContent=${fitted.prompt}></p>
                     </div>
                   </div>
@@ -98,7 +97,7 @@ export class LlmFilterCard extends MobxLitElement {
               class="prompt-input filter-prompt-input"
               rows="2"
               placeholder=${LLM_FILTER_PLACEHOLDER}
-              aria-label="Filter prompt"
+              aria-label="Describe a kind of post"
               maxlength=${MAX_PROMPT_CHARS}
               .value=${draft}
               ?disabled=${isFitting}
@@ -111,7 +110,7 @@ export class LlmFilterCard extends MobxLitElement {
               <button
                 class="prompt-send-btn filter-prompt-send-btn"
                 type="button"
-                aria-label="Send filter prompt"
+                aria-label="Send description"
                 ?disabled=${!canSend}
                 @click=${() => {
                   void this.#send(draft);
@@ -123,17 +122,25 @@ export class LlmFilterCard extends MobxLitElement {
           </div>
           ${failure ? html`<p class="filter-error" role="alert">${failure.message}</p>` : ""}
         </div>
-        <div class="filter-toggle">
-          ${renderToggleSwitch({
-            inputClass: "filter-toggle-input",
-            ariaLabel: "Filter active",
-            checked: this.enabled,
-            disabled: toggleDisabled,
-            text: this.enabled ? "Filter is active" : "Filter is inactive",
-            onChange: (enabled) => {
-              this.#emit("filter-change", { enabled });
-            },
-          })}
+        <div class="filter-slider">
+          <span class="control-value" aria-hidden="true">${formatLlmFilter(this.value)}</span>
+          <icon-range-slider
+            min="0"
+            max="2"
+            step="0.5"
+            .value=${this.value}
+            .valueText=${formatLlmFilter(this.value)}
+            ariaLabel="More or fewer posts like this"
+            ?disabled=${sliderDisabled}
+            @slider-preview=${(event: CustomEvent<{ value: number }>) => {
+              event.stopPropagation();
+              this.#emit("filter-preview", { value: event.detail.value });
+            }}
+            @slider-change=${(event: CustomEvent<{ value: number }>) => {
+              event.stopPropagation();
+              this.#emit("filter-change", { value: event.detail.value });
+            }}
+          ></icon-range-slider>
         </div>
       </div>
     `;

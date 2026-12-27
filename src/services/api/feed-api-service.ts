@@ -33,7 +33,7 @@ interface ApiPreferences {
   purpose?: number;
   author_penalty?: number;
   topic_penalty?: number;
-  llm_filter?: boolean;
+  llm_filter?: number;
 }
 
 // Saved preferences as GET, PATCH and the prompt removal return them.

@@ -1246,8 +1246,8 @@ describe("PreferencesStore presets", () => {
       );
       expect(patchBodies()).toEqual([{ ...apiDefinition?.preferences, preset: key }]);
       expect(store.presetFor("your-feed")).toBe(key);
-      // The filter switch is not part of a preset; it keeps its own value.
-      expect(store.valuesFor("your-feed")).toEqual({ ...definitionOf(store, key), llmFilter: true });
+      // The more-or-fewer slider is not part of a preset; it keeps its own value.
+      expect(store.valuesFor("your-feed")).toEqual({ ...definitionOf(store, key), llmFilter: 0.5 });
     },
   );
 

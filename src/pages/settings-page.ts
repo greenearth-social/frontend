@@ -199,6 +199,7 @@ export class SettingsPage extends MobxLitElement {
   @state() private previewSourceWeights: SourceWeights | null = null;
   @state() private previewPurpose: number | null = null;
   @state() private previewPolitics: number | null = null;
+  @state() private previewLlmFilter: number | null = null;
   @state() private previewFreshness: number | null = null;
   @state() private previewAuthorPenalty: number | null = null;
   @state() private previewTopicPenalty: number | null = null;
@@ -402,6 +403,7 @@ export class SettingsPage extends MobxLitElement {
       this.previewSourceWeights = null;
       this.previewPurpose = null;
       this.previewPolitics = null;
+      this.previewLlmFilter = null;
       this.previewFreshness = null;
       this.previewAuthorPenalty = null;
       this.previewTopicPenalty = null;
@@ -456,12 +458,12 @@ export class SettingsPage extends MobxLitElement {
       politics: 0.5,
       authorPenalty: 0.7,
       topicPenalty: 0.7,
-      llmFilter: true,
+      llmFilter: 0.5,
     };
     const weights = this.previewSourceWeights ?? preferences.sourceWeights;
     const purpose = this.previewPurpose ?? preferences.purpose;
     const politics = this.previewPolitics ?? preferences.politics;
-    const llmFilter = preferences.llmFilter;
+    const llmFilter = this.previewLlmFilter ?? preferences.llmFilter;
     const freshness = this.previewFreshness ?? preferences.freshness;
     const authorPenalty = this.previewAuthorPenalty ?? preferences.authorPenalty;
     const topicPenalty = this.previewTopicPenalty ?? preferences.topicPenalty;
@@ -866,6 +868,7 @@ export class SettingsPage extends MobxLitElement {
     this.previewSourceWeights = null;
     this.previewPurpose = null;
     this.previewPolitics = null;
+    this.previewLlmFilter = null;
     this.previewFreshness = null;
     this.previewAuthorPenalty = null;
     this.previewTopicPenalty = null;
@@ -1020,7 +1023,7 @@ export class SettingsPage extends MobxLitElement {
     );
   }
 
-  #renderFeaturesInProgressSection(weights: SourceWeights, llmFilter: boolean): TemplateResult {
+  #renderFeaturesInProgressSection(weights: SourceWeights, llmFilter: number): TemplateResult {
     return html`
       <section class="section section-features">
         <div class="section-heading">
@@ -1042,16 +1045,17 @@ export class SettingsPage extends MobxLitElement {
             this.#supportsControl("llm_filter")
               ? html`
                   <llm-filter-card
-                    .enabled=${llmFilter}
+                    .value=${llmFilter}
                     .disabled=${this.#settingsBusy()}
-                    @filter-change=${(event: CustomEvent<{ enabled: boolean }>) => {
-                      this.#commitLlmFilter(event.detail.enabled);
+                    @filter-preview=${(event: CustomEvent<{ value: number }>) => {
+                      this.previewLlmFilter = event.detail.value;
                     }}
-                    @filter-prompt-changed=${(event: CustomEvent<{ fitted: boolean }>) => {
+                    @filter-change=${(event: CustomEvent<{ value: number }>) => {
+                      this.#commitLlmFilter(event.detail.value);
+                    }}
+                    @filter-prompt-changed=${() => {
                       this.previewNeeded = true;
                       this.settingsRevision++;
-                      // A fresh filter prompt is meant to be felt: switch it on.
-                      if (event.detail.fitted) this.#commitLlmFilter(true);
                     }}
                   ></llm-filter-card>
                 `
@@ -1222,6 +1226,7 @@ export class SettingsPage extends MobxLitElement {
     this.previewSourceWeights = null;
     this.previewPurpose = null;
     this.previewPolitics = null;
+    this.previewLlmFilter = null;
     this.previewFreshness = null;
     this.previewAuthorPenalty = null;
     this.previewTopicPenalty = null;
@@ -1875,11 +1880,12 @@ export class SettingsPage extends MobxLitElement {
     void this.#applyImmediateChange({ purpose: current }, { purpose: value });
   }
 
-  #commitLlmFilter(enabled: boolean): void {
+  #commitLlmFilter(value: number): void {
+    this.previewLlmFilter = null;
     if (!this.#supportsControl("llm_filter")) return;
     const current = getRootStore()?.preferencesStore.valuesFor(this.selectedAlgorithm).llmFilter;
-    if (current === undefined || current === enabled) return;
-    void this.#applyImmediateChange({ llmFilter: current }, { llmFilter: enabled });
+    if (current === undefined || current === value) return;
+    void this.#applyImmediateChange({ llmFilter: current }, { llmFilter: value });
   }
 
   #commitPolitics(value: number): void {

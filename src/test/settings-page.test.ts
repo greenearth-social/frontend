@@ -17,7 +17,7 @@ const testState = vi.hoisted(() => {
     purpose: 0.5,
     authorPenalty: 0.7,
     topicPenalty: 0.7,
-    llmFilter: true,
+    llmFilter: 0.5,
   };
   return {
     values,
@@ -251,7 +251,7 @@ describe("SettingsPage", () => {
     testState.values.purpose = 0.5;
     testState.values.authorPenalty = 0.7;
     testState.values.topicPenalty = 0.7;
-    testState.values.llmFilter = true;
+    testState.values.llmFilter = 0.5;
     testState.rootStore.llmFilterStore.prompt = null;
     testState.rootStore.llmFilterStore.failure = null;
     testState.rootStore.llmFilterStore.fit.mockReset();
@@ -3602,7 +3602,7 @@ describe("SettingsPage", () => {
     it("undoes and redoes a tap, controls and preset together", async () => {
       selected = "balanced";
       const element = await mountSettings();
-      // The page leaves out controls this feed does not expose (the filter switch here).
+      // The page leaves out controls this feed does not expose (the more-or-fewer slider here).
       const before: FeedPreferences = structuredClone(testState.values);
       delete before.llmFilter;
       tile(element, "calmer").click();
@@ -4430,18 +4430,19 @@ describe("SettingsPage", () => {
       return element;
     }
 
-    function filterToggle(element: HTMLElement): HTMLInputElement {
-      const toggle = element.shadowRoot?.querySelector<HTMLInputElement>(
-        ".filter-card .filter-toggle-input",
+    function filterSlider(element: HTMLElement): IconRangeSlider {
+      const slider = element.shadowRoot?.querySelector<IconRangeSlider>(
+        ".filter-card icon-range-slider",
       );
-      if (!toggle) throw new Error("Filter toggle was not rendered");
-      return toggle;
+      if (!slider) throw new Error("Filter slider was not rendered");
+      return slider;
     }
 
-    async function flipToggle(element: Awaited<ReturnType<typeof mountWithFilter>>): Promise<void> {
-      const toggle = filterToggle(element);
-      toggle.checked = false;
-      toggle.dispatchEvent(new Event("change", { bubbles: true }));
+    async function moveSlider(
+      element: Awaited<ReturnType<typeof mountWithFilter>>,
+      value: number,
+    ): Promise<void> {
+      changeSlider(filterSlider(element), value);
       await Promise.resolve();
       await element.updateComplete;
     }
@@ -4452,26 +4453,20 @@ describe("SettingsPage", () => {
       const card = element.shadowRoot?.querySelector(".section-features .filter-card");
       expect(card?.classList.contains("inactive")).toBe(true);
       expect(card?.querySelector(".component-title-text")?.textContent).toBe(
-        "Most posts I see should:",
+        "Show me more or fewer posts that:",
       );
-      expect(card?.querySelector(".question-icon")).toBeNull();
       expect(card?.querySelector<HTMLTextAreaElement>(".filter-prompt-input")?.placeholder).toBe(
-        "(e.g.) be generally uplifting and funny. And not discuss airplanes or cars.",
+        "(e.g.) are about airplanes",
       );
-      const toggle = filterToggle(element);
-      expect(toggle.getAttribute("role")).toBe("switch");
-      expect(toggle.disabled).toBe(true);
-      expect(toggle.checked).toBe(true);
-      expect(card?.querySelector(".ge-switch-text")?.textContent).toBe("Filter is active");
+      const slider = filterSlider(element);
+      expect(slider.disabled).toBe(true);
+      expect(slider.value).toBe(0.5);
+      expect(card?.querySelector(".filter-slider .control-value")?.textContent).toBe("Fewer");
     });
 
-    it("sends the prompt to the filter store, not the Prompt source, and switches the filter on", async () => {
-      testState.values.llmFilter = false;
+    it("sends the prompt to the filter store, not the Prompt source, and leaves the slider alone", async () => {
       testState.rootStore.llmFilterStore.fit.mockResolvedValue(null);
       const element = await mountWithFilter();
-      expect(element.shadowRoot?.querySelector(".filter-card .ge-switch-text")?.textContent).toBe(
-        "Filter is inactive",
-      );
 
       const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".filter-prompt-input");
       if (!input) throw new Error("Filter prompt input missing");
@@ -4482,22 +4477,17 @@ describe("SettingsPage", () => {
 
       expect(testState.rootStore.llmFilterStore.fit).toHaveBeenCalledWith("airplanes");
       expect(testState.rootStore.preferencesStore.fitLlmPrompt).not.toHaveBeenCalled();
-      await vi.waitFor(() => {
-        expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
-          "your-feed",
-          { llmFilter: true },
-          {},
-        );
-      });
+      await Promise.resolve();
+      expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
     });
 
-    it("sends the switch with the preview request so turning it off regenerates the preview", async () => {
+    it("sends the slider with the preview request so moving it regenerates the preview", async () => {
       const generated = { items: [] };
       testState.rootStore.settingsPreviewStore.preview.mockResolvedValue(generated);
       testState.rootStore.preferencesStore.waitForPendingSaves.mockResolvedValue(true);
       const element = await mountWithFilter(fittedPrompt);
 
-      await flipToggle(element);
+      await moveSlider(element, 2);
       const feed = element.shadowRoot?.querySelector("settings-feed-preview");
       if (!feed) throw new Error("Settings feed preview was not rendered");
       vi.spyOn(feed, "animateTo").mockResolvedValue(undefined);
@@ -4509,28 +4499,35 @@ describe("SettingsPage", () => {
       });
 
       expect(testState.rootStore.settingsPreviewStore.preview).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ llmFilter: false }),
+        expect.objectContaining({ llmFilter: 2 }),
       );
     });
 
-    it("saves the switch as one undoable change and shows the prompt as typed", async () => {
+    it("saves the slider as one undoable change and shows the prompt as typed", async () => {
       const element = await mountWithFilter(fittedPrompt);
 
       const card = element.shadowRoot?.querySelector(".filter-card");
       expect(card?.classList.contains("inactive")).toBe(false);
+      expect(card?.querySelector(".active-prompt-label")?.textContent).toBe("Posts that");
       expect(card?.querySelector(".active-prompt-text")?.textContent).toBe(
         "be uplifting, no airplanes",
       );
       const remove = card?.querySelector<HTMLButtonElement>(".prompt-remove-btn");
-      expect(remove?.getAttribute("aria-label")).toBe("Remove active filter prompt");
+      expect(remove?.getAttribute("aria-label")).toBe("Remove this description");
       expect(remove?.textContent.trim()).toBe("×");
-      expect(filterToggle(element).disabled).toBe(false);
+      expect(filterSlider(element).disabled).toBe(false);
 
-      await flipToggle(element);
+      changeSlider(filterSlider(element), 1.5, "slider-preview");
+      await element.updateComplete;
+      await element.shadowRoot?.querySelector("llm-filter-card")?.updateComplete;
+      expect(card?.querySelector(".filter-slider .control-value")?.textContent).toBe("More");
+      expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+
+      await moveSlider(element, 1.5);
 
       expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledExactlyOnceWith(
         "your-feed",
-        { llmFilter: false },
+        { llmFilter: 1.5 },
         {},
       );
       expect(

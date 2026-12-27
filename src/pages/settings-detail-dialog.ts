@@ -3,6 +3,7 @@ import type { AlgorithmId } from "../constants/algorithms";
 import type { SourceWeights } from "../services/types";
 import {
   formatFreshness,
+  formatLlmFilter,
   formatPolitics,
   formatTone,
   formatWeight,
@@ -14,7 +15,7 @@ interface SettingsDetailDialogOptions {
   weights: SourceWeights;
   purpose: number;
   politics: number;
-  llmFilter: boolean;
+  llmFilter: number;
   freshness: number;
   selectedAlgorithm: AlgorithmId;
   onClose: () => void;
@@ -55,7 +56,7 @@ function popupValues(options: SettingsDetailDialogOptions): TemplateResult {
   if (nodeId === "popular") return metrics([["Weight", formatWeight(weights.popular)]]);
   if (nodeId === "tone") return metrics([["Current", formatTone(purpose)]]);
   if (nodeId === "politics") return metrics([["Current", formatPolitics(politics)]]);
-  if (nodeId === "llm_filter") return metrics([["Current", llmFilter ? "On" : "Off"]]);
+  if (nodeId === "llm_filter") return metrics([["Current", formatLlmFilter(llmFilter)]]);
   return html``;
 }
 

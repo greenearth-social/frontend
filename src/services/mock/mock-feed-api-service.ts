@@ -376,7 +376,7 @@ export class MockFeedApiService implements IFeedApiService {
       politics: 0.5,
       authorPenalty: 0.7,
       topicPenalty: 0.7,
-      llmFilter: true,
+      llmFilter: 0.5,
     },
     "best-of-friends": {
       freshness: 5,
