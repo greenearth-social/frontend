@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FeedApiService } from "../services/api/feed-api-service";
 import { API_PRESET_KEYS, API_PRESETS_RESPONSE } from "./fixtures/feed-presets";
 import type {
@@ -1160,6 +1160,171 @@ describe("PreferencesStore.restoreDefaults", () => {
       purpose: 0.65,
     });
     consoleError.mockRestore();
+  });
+});
+
+describe("PreferencesStore rollback to confirmed values", () => {
+  // A patch mock whose requests are answered or failed by hand, in send order.
+  function heldPatch() {
+    const requests: Array<{
+      answer: (saved: SavedFeedPreferences) => void;
+      fail: () => void;
+    }> = [];
+    const patch = vi.fn().mockImplementation(
+      () =>
+        new Promise<SavedFeedPreferences>((resolve, reject) => {
+          requests.push({
+            answer: resolve,
+            fail: () => {
+              reject(new Error("offline"));
+            },
+          });
+        }),
+    );
+    const request = async (index: number) => {
+      await vi.waitFor(() => {
+        expect(requests.length).toBeGreaterThan(index);
+      });
+      const held = requests[index];
+      if (!held) throw new Error(`no request ${String(index)}`);
+      return held;
+    };
+    return { patch, request };
+  }
+
+  const withPreset: FeedPreferencesByFeed = {
+    ...loaded,
+    "your-feed": { ...loaded["your-feed"], preset: "ideas" },
+  };
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each(["savePatch", "save"] as const)(
+    "rolls two failed saves of one control back to the loaded value (%s)",
+    async (method) => {
+      const { patch, request } = heldPatch();
+      const { store } = makeStore(patch);
+      await store.load();
+      const change = (value: number): Promise<unknown> =>
+        method === "save"
+          ? store.save("your-feed", "freshness", value)
+          : store.savePatch("your-feed", { freshness: value });
+
+      const first = change(2);
+      const second = change(4);
+      (await request(0)).fail();
+      (await request(1)).fail();
+      await Promise.all([first, second]);
+
+      expect(store.valuesFor("your-feed").freshness).toBe(5);
+    },
+  );
+
+  it("rolls a failure after a success back to the successful save", async () => {
+    const { patch, request } = heldPatch();
+    const { store } = makeStore(patch);
+    await store.load();
+
+    const first = store.savePatch("your-feed", { freshness: 2 });
+    const second = store.savePatch("your-feed", { freshness: 4 });
+    (await request(0)).answer({ freshness: 2 });
+    (await request(1)).fail();
+    await Promise.all([first, second]);
+
+    expect(store.valuesFor("your-feed").freshness).toBe(2);
+  });
+
+  it("rolls a failed reset after a failed save back to the loaded value", async () => {
+    const { patch, request } = heldPatch();
+    const { store } = makeStore(patch);
+    await store.load();
+
+    const save = store.savePatch("your-feed", { freshness: 2 });
+    const reset = store.restoreDefaults("your-feed");
+    (await request(0)).fail();
+    (await request(1)).fail();
+    await Promise.all([save, reset]);
+
+    expect(store.valuesFor("your-feed").freshness).toBe(5);
+    expect(store.valuesFor("your-feed").politics).toBe(1);
+  });
+
+  it("rolls two failed preset picks back to the loaded preset", async () => {
+    const { patch, request } = heldPatch();
+    const { store } = makeStore(patch, withPreset);
+    await store.load();
+
+    const first = store.savePatch("your-feed", { freshness: 2 }, {}, "calmer");
+    const second = store.savePatch("your-feed", { freshness: 4 }, {}, "people");
+    (await request(0)).fail();
+    (await request(1)).fail();
+    await Promise.all([first, second]);
+
+    expect(store.presetFor("your-feed")).toBe("ideas");
+    expect(store.valuesFor("your-feed").freshness).toBe(5);
+  });
+
+  it("rolls a failed pick after a successful one back to the successful preset", async () => {
+    const { patch, request } = heldPatch();
+    const { store } = makeStore(patch, withPreset);
+    await store.load();
+
+    const first = store.savePatch("your-feed", { freshness: 2 }, {}, "calmer");
+    const second = store.savePatch("your-feed", { freshness: 4 }, {}, "people");
+    (await request(0)).answer({ freshness: 2, preset: "calmer" });
+    (await request(1)).fail();
+    await Promise.all([first, second]);
+
+    expect(store.presetFor("your-feed")).toBe("calmer");
+    expect(store.valuesFor("your-feed").freshness).toBe(2);
+  });
+
+  it("rolls back to a snapshot sync's answer and changes nothing on screen before that", async () => {
+    const { patch, request } = heldPatch();
+    const { store } = makeStore(patch, withPreset);
+    await store.load();
+
+    const sync = store.syncSnapshot("your-feed", { freshness: 2 });
+    (await request(0)).answer({ freshness: 2, purpose: 0.8, preset: "calmer" });
+    await sync;
+    expect(store.valuesFor("your-feed")).toMatchObject({ freshness: 5, purpose: 0.5 });
+    expect(store.presetFor("your-feed")).toBe("ideas");
+
+    const save = store.savePatch("your-feed", { freshness: 4, purpose: 0.6 }, {}, "people");
+    (await request(1)).fail();
+    await save;
+
+    expect(store.valuesFor("your-feed")).toMatchObject({ freshness: 2, purpose: 0.8 });
+    expect(store.presetFor("your-feed")).toBe("calmer");
+  });
+
+  it("ignores a late answer after an account reset", async () => {
+    const { patch, request } = heldPatch();
+    const { store } = makeStore(patch, withPreset);
+    await store.load();
+    const old = store.savePatch("your-feed", { freshness: 1 });
+    const oldRequest = await request(0);
+
+    store.reset();
+    await store.load();
+    const first = store.savePatch("your-feed", { freshness: 4 });
+    const firstRequest = await request(1);
+    oldRequest.answer({ freshness: 1, preset: "calmer" });
+    await old;
+    // Still in flight for the new account, so this records nothing new.
+    const second = store.savePatch("your-feed", { freshness: 3 });
+    firstRequest.fail();
+    (await request(2)).fail();
+    await Promise.all([first, second]);
+
+    expect(store.valuesFor("your-feed").freshness).toBe(5);
+    expect(store.presetFor("your-feed")).toBe("ideas");
   });
 });
 
