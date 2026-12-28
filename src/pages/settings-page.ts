@@ -38,6 +38,7 @@ import { previewMovement } from "../models/preview-movement";
 import { topRecordedRankScore } from "../models/feed-debug-snapshot";
 import { settingsPageStyles } from "./settings-page.styles";
 import {
+  LLM_FILTER_AFTER_FIT,
   MAX_PROMPT_CHARS,
   SETTINGS_NODES,
   flipPenalty,
@@ -458,7 +459,7 @@ export class SettingsPage extends MobxLitElement {
       politics: 0.5,
       authorPenalty: 0.7,
       topicPenalty: 0.7,
-      llmFilter: 0.5,
+      llmFilter: 1,
     };
     const weights = this.previewSourceWeights ?? preferences.sourceWeights;
     const purpose = this.previewPurpose ?? preferences.purpose;
@@ -1053,9 +1054,13 @@ export class SettingsPage extends MobxLitElement {
                     @filter-change=${(event: CustomEvent<{ value: number }>) => {
                       this.#commitLlmFilter(event.detail.value);
                     }}
-                    @filter-prompt-changed=${() => {
+                    @filter-prompt-changed=${(event: CustomEvent<{ fitted: boolean }>) => {
                       this.previewNeeded = true;
                       this.settingsRevision++;
+                      // A fresh description is meant to be felt: off No change, to Fewer.
+                      if (event.detail.fitted && llmFilter === 1) {
+                        this.#commitLlmFilter(LLM_FILTER_AFTER_FIT);
+                      }
                     }}
                   ></llm-filter-card>
                 `

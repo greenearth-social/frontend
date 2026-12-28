@@ -163,6 +163,9 @@ export function formatPolitics(value: number): string {
 
 const LLM_FILTER_WORDS = ["Far fewer", "Fewer", "No change", "More", "Far more"];
 
+// Where the slider goes when a description is sent while it sits at No change.
+export const LLM_FILTER_AFTER_FIT = 0.5;
+
 // Same stops as Politics: 0, 0.5, 1, 1.5 and 2.
 export function formatLlmFilter(value: number): string {
   return nearestWord(LLM_FILTER_WORDS, value * 2);

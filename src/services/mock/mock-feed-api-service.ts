@@ -297,6 +297,7 @@ const MOCK_PRESETS: FeedPresetsByFeed = {
         politics: 0,
         authorPenalty: 0.9,
         topicPenalty: 0.9,
+        llmFilter: 1,
       },
     },
     {
@@ -308,6 +309,7 @@ const MOCK_PRESETS: FeedPresetsByFeed = {
         politics: 0.5,
         authorPenalty: 0.5,
         topicPenalty: 0.1,
+        llmFilter: 1,
       },
     },
     {
@@ -319,6 +321,7 @@ const MOCK_PRESETS: FeedPresetsByFeed = {
         politics: 0.5,
         authorPenalty: 0.9,
         topicPenalty: 0.5,
+        llmFilter: 1,
       },
     },
     {
@@ -330,6 +333,7 @@ const MOCK_PRESETS: FeedPresetsByFeed = {
         politics: 0.5,
         authorPenalty: 0.7,
         topicPenalty: 0.7,
+        llmFilter: 1,
       },
     },
   ],
@@ -376,7 +380,7 @@ export class MockFeedApiService implements IFeedApiService {
       politics: 0.5,
       authorPenalty: 0.7,
       topicPenalty: 0.7,
-      llmFilter: 0.5,
+      llmFilter: 1,
     },
     "best-of-friends": {
       freshness: 5,

@@ -1246,8 +1246,8 @@ describe("PreferencesStore presets", () => {
       );
       expect(patchBodies()).toEqual([{ ...apiDefinition?.preferences, preset: key }]);
       expect(store.presetFor("your-feed")).toBe(key);
-      // The more-or-fewer slider is not part of a preset; it keeps its own value.
-      expect(store.valuesFor("your-feed")).toEqual({ ...definitionOf(store, key), llmFilter: 0.5 });
+      // These fixture presets predate the more-or-fewer slider; it keeps its default.
+      expect(store.valuesFor("your-feed")).toEqual({ ...definitionOf(store, key), llmFilter: 1 });
     },
   );
 

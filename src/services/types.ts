@@ -25,7 +25,7 @@ export interface Preferences {
   purpose: number; // 0-1
   authorPenalty: number; // 0-1; default 0.7
   topicPenalty: number; // 0-1; default 0.7
-  // Multiplier for posts matching the second prompt (api#566), 0 to 2 like politics.
+  // Multiplier for posts matching the second prompt (api#566), 0 to 2 like politics; 1 is no change.
   llmFilter: number;
 }
 

@@ -234,6 +234,7 @@ describe.skipIf(!EMULATOR_HOST)("feedback rules (Firestore emulator)", () => {
           purpose: 1,
           authorPenalty: 0,
           topicPenalty: 1,
+          llmFilter: 1,
         },
         preset: null,
       },

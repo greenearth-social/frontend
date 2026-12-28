@@ -17,7 +17,7 @@ const testState = vi.hoisted(() => {
     purpose: 0.5,
     authorPenalty: 0.7,
     topicPenalty: 0.7,
-    llmFilter: 0.5,
+    llmFilter: 1,
   };
   return {
     values,
@@ -251,7 +251,7 @@ describe("SettingsPage", () => {
     testState.values.purpose = 0.5;
     testState.values.authorPenalty = 0.7;
     testState.values.topicPenalty = 0.7;
-    testState.values.llmFilter = 0.5;
+    testState.values.llmFilter = 1;
     testState.rootStore.llmFilterStore.prompt = null;
     testState.rootStore.llmFilterStore.failure = null;
     testState.rootStore.llmFilterStore.fit.mockReset();
@@ -4460,11 +4460,11 @@ describe("SettingsPage", () => {
       );
       const slider = filterSlider(element);
       expect(slider.disabled).toBe(true);
-      expect(slider.value).toBe(0.5);
-      expect(card?.querySelector(".filter-slider .control-value")?.textContent).toBe("Fewer");
+      expect(slider.value).toBe(1);
+      expect(card?.querySelector(".filter-slider .control-value")?.textContent).toBe("No change");
     });
 
-    it("sends the prompt to the filter store, not the Prompt source, and leaves the slider alone", async () => {
+    it("sends the prompt to the filter store, not the Prompt source, and moves the slider to Fewer", async () => {
       testState.rootStore.llmFilterStore.fit.mockResolvedValue(null);
       const element = await mountWithFilter();
 
@@ -4477,6 +4477,30 @@ describe("SettingsPage", () => {
 
       expect(testState.rootStore.llmFilterStore.fit).toHaveBeenCalledWith("airplanes");
       expect(testState.rootStore.preferencesStore.fitLlmPrompt).not.toHaveBeenCalled();
+      await vi.waitFor(() => {
+        expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
+          "your-feed",
+          { llmFilter: 0.5 },
+          {},
+        );
+      });
+    });
+
+    it("leaves the slider alone when a new prompt is sent with a direction already chosen", async () => {
+      testState.values.llmFilter = 1.5;
+      testState.rootStore.llmFilterStore.fit.mockResolvedValue(null);
+      const element = await mountWithFilter(fittedPrompt);
+
+      const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".filter-prompt-input");
+      if (!input) throw new Error("Filter prompt input missing");
+      input.value = "airplanes";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await element.shadowRoot?.querySelector("llm-filter-card")?.updateComplete;
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".filter-prompt-send-btn")?.click();
+
+      await vi.waitFor(() => {
+        expect(testState.rootStore.llmFilterStore.fit).toHaveBeenCalledWith("airplanes");
+      });
       await Promise.resolve();
       expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
     });
