@@ -44,6 +44,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   purpose: 0.5,
   authorPenalty: 0.7,
   topicPenalty: 0.7,
+  llmFilter: 1,
 };
 
 // The prompt source only exists on Your Feed.
@@ -56,6 +57,7 @@ const CONTROL_PROPERTIES: Record<FeedControlName, keyof Preferences> = {
   purpose: "purpose",
   author_penalty: "authorPenalty",
   topic_penalty: "topicPenalty",
+  llm_filter: "llmFilter",
 };
 
 export const PROPERTY_CONTROLS: Partial<Record<keyof Preferences, FeedControlName>> = {
@@ -65,6 +67,7 @@ export const PROPERTY_CONTROLS: Partial<Record<keyof Preferences, FeedControlNam
   purpose: "purpose",
   authorPenalty: "author_penalty",
   topicPenalty: "topic_penalty",
+  llmFilter: "llm_filter",
 };
 
 const RESETTABLE_CONTROLS_BY_FEED: Record<AlgorithmId, FeedControlName[]> = {
@@ -175,7 +178,7 @@ function numericEventProperties(
   origin?: SourceWeightChangeOrigin,
 ): FeedControlEventProperties {
   const property = CONTROL_PROPERTIES[control] as
-    "freshness" | "politics" | "purpose" | "authorPenalty" | "topicPenalty";
+    "freshness" | "politics" | "purpose" | "authorPenalty" | "topicPenalty" | "llmFilter";
   const previousValue = previousValues[property];
   const newValue = newValues[property];
   const base: FeedControlEventProperties = {
@@ -525,6 +528,8 @@ export class PreferencesStore {
     if (generation !== this.accountGeneration || request !== this.llmStatusRequest) return;
     this.llmCgEnabled = llmStatus.enabled;
     this.llmPrompt = llmStatus.enabled ? llmStatus.prompt : null;
+    // Same gate, second prompt (api#566).
+    if (llmStatus.enabled) void this.root.llmFilterStore.load(this.accountId);
   }
 
   private async loadPresets(generation: number): Promise<void> {

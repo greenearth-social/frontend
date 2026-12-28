@@ -825,6 +825,15 @@ export const settingsPageStyles = css`
     transform: scale(0.98);
   }
 
+  /* Titles that read as a sentence to complete; nothing to click. */
+  .component-title-static,
+  .component-title-static:active {
+    /* A div, not a button: size it border-box so width: 100% plus padding fits. */
+    box-sizing: border-box;
+    cursor: default;
+    transform: none;
+  }
+
   .sources-layout {
     min-width: 0;
   }
@@ -861,7 +870,13 @@ export const settingsPageStyles = css`
     background: linear-gradient(145deg, var(--color-background-llm-start), var(--color-background-surface));
   }
 
-  .prompt-card.thinking::after {
+  /* The title is a sentence that wraps; the share keeps its own width beside it. */
+  .prompt-card > .control-label-row .control-value {
+    flex: 0 0 auto;
+  }
+
+  .prompt-card.thinking::after,
+  .filter-card.thinking::after {
     content: "";
     position: absolute;
     inset: -2px;
@@ -890,7 +905,8 @@ export const settingsPageStyles = css`
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .prompt-card.thinking::after {
+    .prompt-card.thinking::after,
+    .filter-card.thinking::after {
       animation: none;
       background: var(--color-border-focus);
     }
@@ -941,7 +957,6 @@ export const settingsPageStyles = css`
     content: "”";
   }
 
-  .prompt-remove-btn,
   .prompt-expand-btn {
     min-height: 44px;
     padding: 0.375rem 0;
@@ -955,29 +970,23 @@ export const settingsPageStyles = css`
     cursor: pointer;
   }
 
+  /* A small round × in the corner of the active prompt. */
   .prompt-remove-btn {
     float: right;
-    color: var(--color-text-default);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    margin-left: 0.75rem;
-    padding: 6px 0;
-    border-radius: 999px;
-    font-weight: 700;
-    text-align: center;
-    white-space: nowrap;
-  }
-
-  .prompt-remove-label {
-    display: inline-flex;
-    box-sizing: border-box;
-    align-items: center;
-    justify-content: center;
-    min-height: 32px;
-    padding: 0.25rem 0.625rem;
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    margin: 0 0 0.25rem 0.5rem;
+    padding: 0;
+    border: 0;
     border-radius: 999px;
     background: var(--color-background-chip);
+    color: var(--color-text-default);
+    font: inherit;
+    font-size: 1.125rem;
+    line-height: 1;
+    cursor: pointer;
     transition: background-color 150ms ease;
   }
 
@@ -987,7 +996,7 @@ export const settingsPageStyles = css`
     text-align: left;
   }
 
-  .prompt-remove-btn:hover:not(:disabled) .prompt-remove-label {
+  .prompt-remove-btn:hover:not(:disabled) {
     background: var(--color-background-surface-hover);
   }
 
@@ -1006,7 +1015,42 @@ export const settingsPageStyles = css`
     outline-offset: var(--focus-ring-offset);
   }
 
-  .prompt-card .prompt-editor {
+  /* The second prompt card (api#566): title, prompt editor, more-or-fewer slider. */
+  .filter-card {
+    position: relative;
+    display: grid;
+    gap: 0.375rem;
+    min-width: 0;
+    padding: 0.375rem 0.5rem 0.625rem;
+    border: 1px solid var(--color-border-llm);
+    background: linear-gradient(145deg, var(--color-background-llm-start), var(--color-background-surface));
+  }
+
+  /* The value word sits above the slider, right-aligned like Politics'. */
+  .filter-slider {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .filter-slider .control-value {
+    justify-self: end;
+  }
+
+  .filter-card.inactive .filter-slider {
+    opacity: 0.45;
+  }
+
+  .filter-error {
+    margin: 0;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--color-border-default);
+    border-radius: 0.5rem;
+    color: var(--color-text-danger);
+    font-size: 0.9rem;
+  }
+
+  .prompt-card .prompt-editor,
+  .filter-card .prompt-editor {
     grid-column: 1 / -1;
     grid-row: 2;
     display: flex;

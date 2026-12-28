@@ -1299,7 +1299,7 @@ for (const width of [320, 960, 1600]) {
       expect(overflow).toBeLessThanOrEqual(0);
     };
 
-    await expectLabelRows(["Source", "Tone", "Politics", "Prompt"]);
+    await expectLabelRows(["Source", "Tone", "Politics", "I want you to find some posts that:"]);
     await openVarietyView(page);
     await expectLabelRows(["Show posts from", "Same person again", "Same topic again"]);
   });

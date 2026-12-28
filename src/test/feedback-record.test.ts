@@ -19,6 +19,7 @@ const preferences: Preferences = {
   purpose: 0.75,
   authorPenalty: 0.6,
   topicPenalty: 0.8,
+  llmFilter: 1,
 };
 
 function input(overrides: Partial<FeedbackRecordInput> = {}): FeedbackRecordInput {

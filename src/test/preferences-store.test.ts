@@ -61,6 +61,7 @@ function makeStore(
       },
       analyticsService: { capture },
     },
+    llmFilterStore: { load: vi.fn().mockResolvedValue(undefined) },
   } as unknown as RootStore;
   return { store: new PreferencesStore(root), capture };
 }
@@ -492,6 +493,7 @@ describe("PreferencesStore.load", () => {
           getLlmPrompt: vi.fn().mockResolvedValue({ enabled: true, prompt: null }),
         },
       },
+      llmFilterStore: { load: vi.fn().mockResolvedValue(undefined) },
     } as unknown as RootStore;
     const store = new PreferencesStore(root);
 
@@ -521,6 +523,7 @@ describe("PreferencesStore.load", () => {
           getLlmPrompt: vi.fn().mockResolvedValue({ enabled: true, prompt: null }),
         },
       },
+      llmFilterStore: { load: vi.fn().mockResolvedValue(undefined) },
     } as unknown as RootStore;
     const store = new PreferencesStore(root);
 
@@ -548,6 +551,7 @@ describe("PreferencesStore.load", () => {
           getLlmPrompt: vi.fn().mockResolvedValue({ enabled: true, prompt: null }),
         },
       },
+      llmFilterStore: { load: vi.fn().mockResolvedValue(undefined) },
     } as unknown as RootStore;
     const store = new PreferencesStore(root);
 
@@ -1193,6 +1197,7 @@ function makeApiStore(savedYourFeed: Record<string, unknown> = API_SAVED_YOUR_FE
   vi.stubGlobal("fetch", fetchMock);
   const capture = vi.fn();
   const root = {
+    llmFilterStore: { load: vi.fn().mockResolvedValue(undefined) },
     services: {
       feedApiService: new FeedApiService("", () => Promise.resolve("token")),
       analyticsService: { capture },
@@ -1241,7 +1246,8 @@ describe("PreferencesStore presets", () => {
       );
       expect(patchBodies()).toEqual([{ ...apiDefinition?.preferences, preset: key }]);
       expect(store.presetFor("your-feed")).toBe(key);
-      expect(store.valuesFor("your-feed")).toEqual(definitionOf(store, key));
+      // These fixture presets predate the more-or-fewer slider; it keeps its default.
+      expect(store.valuesFor("your-feed")).toEqual({ ...definitionOf(store, key), llmFilter: 1 });
     },
   );
 
@@ -1606,5 +1612,23 @@ describe("PreferencesStore.restoreDefaults presets", () => {
     );
     expect(store.presetFor("your-feed")).toBe("balanced");
     expect(capture).not.toHaveBeenCalled();
+  });
+});
+
+describe("PreferencesStore and the filter prompt (api#566)", () => {
+  it("asks the filter store to load only once the llm-cg gate says yes", async () => {
+    const { store } = makeStore(vi.fn());
+    store.activateAccount("acct-1");
+    await store.load();
+    await Promise.resolve();
+    expect(store.root.llmFilterStore.load).toHaveBeenCalledWith("acct-1");
+
+    const off = makeStore(vi.fn());
+    off.store.root.services.feedApiService.getLlmPrompt = vi
+      .fn()
+      .mockResolvedValue({ enabled: false });
+    await off.store.load();
+    await Promise.resolve();
+    expect(off.store.root.llmFilterStore.load).not.toHaveBeenCalled();
   });
 });

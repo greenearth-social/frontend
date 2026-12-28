@@ -17,6 +17,7 @@ const testState = vi.hoisted(() => {
     purpose: 0.5,
     authorPenalty: 0.7,
     topicPenalty: 0.7,
+    llmFilter: 1,
   };
   return {
     values,
@@ -47,6 +48,18 @@ const testState = vi.hoisted(() => {
         syncSnapshot: vi.fn().mockResolvedValue(true),
         waitForPendingSaves: vi.fn().mockResolvedValue(true),
         restoreDefaults: vi.fn().mockResolvedValue(true),
+      },
+      llmFilterStore: {
+        prompt: null as {
+          promptKey: string;
+          prompt: string;
+          createdAt: string;
+        } | null,
+        isFitting: false,
+        isRemoving: false,
+        failure: null as { category: string; message: string } | null,
+        fit: vi.fn(),
+        remove: vi.fn(),
       },
       services: {
         analyticsService: { capture: vi.fn() },
@@ -238,6 +251,11 @@ describe("SettingsPage", () => {
     testState.values.purpose = 0.5;
     testState.values.authorPenalty = 0.7;
     testState.values.topicPenalty = 0.7;
+    testState.values.llmFilter = 1;
+    testState.rootStore.llmFilterStore.prompt = null;
+    testState.rootStore.llmFilterStore.failure = null;
+    testState.rootStore.llmFilterStore.fit.mockReset();
+    testState.rootStore.llmFilterStore.remove.mockReset();
     testState.rootStore.preferencesStore.llmCgEnabled = true;
     testState.rootStore.preferencesStore.llmPromptFitted = false;
     testState.rootStore.preferencesStore.llmPrompt = null;
@@ -723,7 +741,7 @@ describe("SettingsPage", () => {
     await element.updateComplete;
 
     const card = element.shadowRoot?.querySelector(".source-slider-card.inactive");
-    expect(card?.textContent).toContain("Prompt");
+    expect(card?.textContent).toContain("I want you to find some posts that:");
     const slider = Array.from(
       element.shadowRoot?.querySelectorAll<IconRangeSlider>("icon-range-slider") ?? [],
     ).find((candidate) => candidate.ariaLabel === "Prompt amount");
@@ -3584,7 +3602,9 @@ describe("SettingsPage", () => {
     it("undoes and redoes a tap, controls and preset together", async () => {
       selected = "balanced";
       const element = await mountSettings();
-      const before = structuredClone(testState.values);
+      // The page leaves out controls this feed does not expose (the more-or-fewer slider here).
+      const before: FeedPreferences = structuredClone(testState.values);
+      delete before.llmFilter;
       tile(element, "calmer").click();
       await settle(element);
 
@@ -4387,6 +4407,158 @@ describe("SettingsPage", () => {
 
       expect(whyOf(element)?.item?.isPartial).toBe(true);
       expect(whyOf(element)?.shadowRoot?.querySelector(".back-btn")).not.toBeNull();
+    });
+  });
+
+  describe("second prompt card (api#566)", () => {
+    const fittedPrompt = {
+      promptKey: "f1",
+      prompt: "be uplifting, no airplanes",
+      createdAt: "2026-11-02T10:00:00Z",
+    };
+
+    // The page with only the llm_filter control exposed, filter card rendered.
+    async function mountWithFilter(prompt: typeof fittedPrompt | null = null) {
+      testState.rootStore.preferencesStore.supportsControl.mockImplementation(
+        (_feedName: string, control: string) => control === "llm_filter",
+      );
+      testState.rootStore.llmFilterStore.prompt = prompt;
+      const element = document.createElement("settings-page");
+      document.body.appendChild(element);
+      await element.updateComplete;
+      await element.shadowRoot?.querySelector("llm-filter-card")?.updateComplete;
+      return element;
+    }
+
+    function filterSlider(element: HTMLElement): IconRangeSlider {
+      const slider = element.shadowRoot?.querySelector<IconRangeSlider>(
+        ".filter-card icon-range-slider",
+      );
+      if (!slider) throw new Error("Filter slider was not rendered");
+      return slider;
+    }
+
+    async function moveSlider(
+      element: Awaited<ReturnType<typeof mountWithFilter>>,
+      value: number,
+    ): Promise<void> {
+      changeSlider(filterSlider(element), value);
+      await Promise.resolve();
+      await element.updateComplete;
+    }
+
+    it("renders as a sentence to complete, inert until a prompt is fitted", async () => {
+      const element = await mountWithFilter();
+
+      const card = element.shadowRoot?.querySelector(".section-features .filter-card");
+      expect(card?.classList.contains("inactive")).toBe(true);
+      expect(card?.querySelector(".component-title-text")?.textContent).toBe(
+        "Show me more or fewer posts that:",
+      );
+      expect(card?.querySelector<HTMLTextAreaElement>(".filter-prompt-input")?.placeholder).toBe(
+        "(e.g.) are about airplanes",
+      );
+      const slider = filterSlider(element);
+      expect(slider.disabled).toBe(true);
+      expect(slider.value).toBe(1);
+      expect(card?.querySelector(".filter-slider .control-value")?.textContent).toBe("No change");
+    });
+
+    it("sends the prompt to the filter store, not the Prompt source, and moves the slider to Fewer", async () => {
+      testState.rootStore.llmFilterStore.fit.mockResolvedValue(null);
+      const element = await mountWithFilter();
+
+      const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".filter-prompt-input");
+      if (!input) throw new Error("Filter prompt input missing");
+      input.value = "airplanes";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await element.shadowRoot?.querySelector("llm-filter-card")?.updateComplete;
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".filter-prompt-send-btn")?.click();
+
+      expect(testState.rootStore.llmFilterStore.fit).toHaveBeenCalledWith("airplanes");
+      expect(testState.rootStore.preferencesStore.fitLlmPrompt).not.toHaveBeenCalled();
+      await vi.waitFor(() => {
+        expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledWith(
+          "your-feed",
+          { llmFilter: 0.5 },
+          {},
+        );
+      });
+    });
+
+    it("leaves the slider alone when a new prompt is sent with a direction already chosen", async () => {
+      testState.values.llmFilter = 1.5;
+      testState.rootStore.llmFilterStore.fit.mockResolvedValue(null);
+      const element = await mountWithFilter(fittedPrompt);
+
+      const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".filter-prompt-input");
+      if (!input) throw new Error("Filter prompt input missing");
+      input.value = "airplanes";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await element.shadowRoot?.querySelector("llm-filter-card")?.updateComplete;
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".filter-prompt-send-btn")?.click();
+
+      await vi.waitFor(() => {
+        expect(testState.rootStore.llmFilterStore.fit).toHaveBeenCalledWith("airplanes");
+      });
+      await Promise.resolve();
+      expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    });
+
+    it("sends the slider with the preview request so moving it regenerates the preview", async () => {
+      const generated = { items: [] };
+      testState.rootStore.settingsPreviewStore.preview.mockResolvedValue(generated);
+      testState.rootStore.preferencesStore.waitForPendingSaves.mockResolvedValue(true);
+      const element = await mountWithFilter(fittedPrompt);
+
+      await moveSlider(element, 2);
+      const feed = element.shadowRoot?.querySelector("settings-feed-preview");
+      if (!feed) throw new Error("Settings feed preview was not rendered");
+      vi.spyOn(feed, "animateTo").mockResolvedValue(undefined);
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".update-preview-btn")?.click();
+      await vi.waitFor(() => {
+        expect(testState.rootStore.settingsPreviewStore.acceptPreview).toHaveBeenCalledWith(
+          generated,
+        );
+      });
+
+      expect(testState.rootStore.settingsPreviewStore.preview).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ llmFilter: 2 }),
+      );
+    });
+
+    it("saves the slider as one undoable change and shows the prompt as typed", async () => {
+      const element = await mountWithFilter(fittedPrompt);
+
+      const card = element.shadowRoot?.querySelector(".filter-card");
+      expect(card?.classList.contains("inactive")).toBe(false);
+      expect(card?.querySelector(".active-prompt-label")?.textContent).toBe("Posts that");
+      expect(card?.querySelector(".active-prompt-text")?.textContent).toBe(
+        "be uplifting, no airplanes",
+      );
+      const remove = card?.querySelector<HTMLButtonElement>(".prompt-remove-btn");
+      expect(remove?.getAttribute("aria-label")).toBe("Remove this description");
+      expect(remove?.textContent.trim()).toBe("×");
+      expect(filterSlider(element).disabled).toBe(false);
+
+      changeSlider(filterSlider(element), 1.5, "slider-preview");
+      await element.updateComplete;
+      await element.shadowRoot?.querySelector("llm-filter-card")?.updateComplete;
+      expect(card?.querySelector(".filter-slider .control-value")?.textContent).toBe("More");
+      expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+
+      await moveSlider(element, 1.5);
+
+      expect(testState.rootStore.preferencesStore.savePatch).toHaveBeenCalledExactlyOnceWith(
+        "your-feed",
+        { llmFilter: 1.5 },
+        {},
+      );
+      expect(
+        element.shadowRoot?.querySelector<HTMLButtonElement>(
+          '[aria-label="Undo last settings change"]',
+        )?.disabled,
+      ).toBe(false);
     });
   });
 });

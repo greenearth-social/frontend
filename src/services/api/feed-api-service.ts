@@ -7,6 +7,7 @@ import type {
   FeedPreviewSession,
   IFeedApiService,
   LlmPrompt,
+  LlmPromptRole,
   LlmPromptStatus,
   PresetKey,
   SavedFeedPreferences,
@@ -32,6 +33,7 @@ interface ApiPreferences {
   purpose?: number;
   author_penalty?: number;
   topic_penalty?: number;
+  llm_filter?: number;
 }
 
 // Saved preferences as GET, PATCH and the prompt removal return them.
@@ -168,6 +170,7 @@ function mapPreferences(prefs: ApiPreferences): FeedPreferences {
   if (prefs.purpose !== undefined) mapped.purpose = prefs.purpose;
   if (prefs.author_penalty !== undefined) mapped.authorPenalty = prefs.author_penalty;
   if (prefs.topic_penalty !== undefined) mapped.topicPenalty = prefs.topic_penalty;
+  if (prefs.llm_filter !== undefined) mapped.llmFilter = prefs.llm_filter;
   return mapped;
 }
 
@@ -195,6 +198,7 @@ function serializePreferences(prefs: FeedPreferences): ApiPreferences {
   if (prefs.purpose !== undefined) serialized.purpose = prefs.purpose;
   if (prefs.authorPenalty !== undefined) serialized.author_penalty = prefs.authorPenalty;
   if (prefs.topicPenalty !== undefined) serialized.topic_penalty = prefs.topicPenalty;
+  if (prefs.llmFilter !== undefined) serialized.llm_filter = prefs.llmFilter;
   return serialized;
 }
 
@@ -425,10 +429,13 @@ export class FeedApiService implements IFeedApiService {
     return mapSavedPreferences(response);
   }
 
-  async getLlmPrompt(): Promise<LlmPromptStatus> {
+  // cg is the api's default role, so its requests are unchanged from before api#566.
+  async getLlmPrompt(role: LlmPromptRole = "cg"): Promise<LlmPromptStatus> {
     let response: ApiLlmPrompt | null;
     try {
-      response = await this._fetch<ApiLlmPrompt | null>("/api/feeds/llm-query-vectors/current");
+      response = await this._fetch<ApiLlmPrompt | null>(
+        `/api/feeds/llm-query-vectors/current${role === "filter" ? "?role=filter" : ""}`,
+      );
     } catch (error) {
       // 403 is the api saying the llm-cg feature flag is off for this account.
       if (error instanceof FeedApiError && error.status === 403) return { enabled: false };
@@ -445,18 +452,26 @@ export class FeedApiService implements IFeedApiService {
     };
   }
 
-  async fitLlmPrompt(prompt: string): Promise<LlmPrompt> {
+  async fitLlmPrompt(prompt: string, role: LlmPromptRole = "cg"): Promise<LlmPrompt> {
     const response = await this._fetch<{ vector_id: string }>("/api/feeds/llm-query-vectors/fit", {
       method: "POST",
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify(role === "filter" ? { prompt, role } : { prompt }),
       headers: { "Content-Type": "application/json" },
     });
-    return { promptKey: response.vector_id, prompt, createdAt: new Date().toISOString() };
+    return {
+      promptKey: response.vector_id,
+      prompt,
+      createdAt: new Date().toISOString(),
+    };
   }
 
-  async removeLlmPrompt(promptKey: string): Promise<SavedFeedPreferences> {
+  async removeLlmPrompt(
+    promptKey: string,
+    role: LlmPromptRole = "cg",
+  ): Promise<SavedFeedPreferences> {
     const response = await this._fetch<ApiSavedPreferences>(
-      `/api/feeds/llm-query-vectors/current?prompt_key=${encodeURIComponent(promptKey)}`,
+      `/api/feeds/llm-query-vectors/current?prompt_key=${encodeURIComponent(promptKey)}` +
+        (role === "filter" ? "&role=filter" : ""),
       { method: "DELETE" },
     );
     return mapSavedPreferences(response);
