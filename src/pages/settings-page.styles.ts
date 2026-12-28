@@ -325,6 +325,11 @@ export const settingsPageStyles = css`
     text-align: center;
   }
 
+  /* The empty live region stays in the page without the paragraph's margins. */
+  .preview-moves:empty {
+    margin: 0;
+  }
+
   .move-part {
     white-space: nowrap;
   }

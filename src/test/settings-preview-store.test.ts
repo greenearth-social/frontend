@@ -530,7 +530,30 @@ describe("SettingsPreviewStore", () => {
     await expect(store.preview({ freshness: 2 })).resolves.toBeNull();
 
     expect(store.displayedItems.map((item) => item.atUri)).toEqual(["a", "b", "c"]);
-    expect(store.error).toBe("preview unavailable");
+    expect(store.error).toBe("Something went wrong. Please try again.");
+  });
+
+  it.each([
+    ["a server error", new FeedApiError(500, 'API 500: {"detail":"test"}')],
+    ["a network failure", new TypeError("Failed to fetch")],
+  ])("shows its own message, not the raw text, after %s", async (_name, failure) => {
+    const { root, createFeedPreview, acceptFeedPreview, listFeeds } = harness();
+    const shown = "Something went wrong. Please try again.";
+    const store = new SettingsPreviewStore(root);
+    listFeeds.mockRejectedValueOnce(failure);
+    await store.activateFeed("your-feed");
+    expect(store.error).toBe(shown);
+
+    await store.activateFeed("best-of-friends");
+    createFeedPreview.mockRejectedValueOnce(failure);
+    await store.preview({ freshness: 2 });
+    expect(store.error).toBe(shown);
+
+    const preview = await store.preview({ freshness: 2 });
+    if (!preview) throw new Error("Expected a preview");
+    acceptFeedPreview.mockRejectedValueOnce(failure);
+    await store.acceptGeneratedPreview(preview, { freshness: 2 });
+    expect(store.error).toBe(shown);
   });
 
   it("retries the same preview snapshot when hydration is partial", async () => {
@@ -634,7 +657,10 @@ describe("SettingsPreviewStore", () => {
     await expect(store.preview({ freshness: 2 })).resolves.toBeNull();
 
     expect(store.displayedItems.map((item) => item.atUri)).toEqual(["a", "b", "c"]);
-    expect(store.error).toContain("Liked by Following");
+    // The store's own message is shown as written.
+    expect(store.error).toBe(
+      "Preview could not load Liked by Following posts. Your current preview was kept; try again.",
+    );
   });
 
   it("accepts a truthful empty source and explains it", async () => {

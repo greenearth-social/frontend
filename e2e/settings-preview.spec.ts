@@ -1453,6 +1453,22 @@ test("the help sheet fits at 320px with Got it fully visible", async ({ page }) 
   await expectFits("Same person again");
 });
 
+test("the first update leaves the top of the feed where it was", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await stubPostImages(page);
+  await openSettings(page);
+  const settings = page.locator("settings-page");
+  await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
+  const feedTop = () =>
+    settings.locator(".preview-viewport").evaluate((feed) => feed.getBoundingClientRect().top);
+  const before = await feedTop();
+
+  await releaseFreshness(page, "2");
+  await expectMoves(settings, FRESHNESS_2_LINE);
+
+  expect(await feedTop()).toBe(before);
+});
+
 test("the movement line matches the chips after a preview at 1280px", async ({ page }) => {
   const settings = await runFreshness2Preview(page, 1280, 720);
   const cards = settings.locator("settings-feed-preview .card");

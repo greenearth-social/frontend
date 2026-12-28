@@ -14,6 +14,17 @@ import type { RootStore } from "./root-store";
 const BASELINE_MAX_AGE_MS = 10 * 60 * 1000;
 const HYDRATION_RETRY_DELAYS_MS = [300, 700, 1_500] as const;
 const PREVIEW_CACHE_MAX_ENTRIES = 8;
+const SOMETHING_WRONG = "Something went wrong. Please try again.";
+
+/** A failure whose message is written for the person, not the developer. */
+class MissingSourcesError extends Error {}
+
+// Server and network errors carry text meant for developers, so only the
+// store's own message is shown as it is. `otherwise` is for a non-Error.
+function errorMessage(error: unknown, otherwise: string): string {
+  if (error instanceof MissingSourcesError) return error.message;
+  return error instanceof Error ? SOMETHING_WRONG : otherwise;
+}
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
@@ -333,7 +344,7 @@ export class SettingsPreviewStore {
     } catch (error) {
       if (!this.isCurrentFeed(feedName, generation)) return;
       if (this.displayRevision === initialDisplayRevision) {
-        this.error = error instanceof Error ? error.message : "Could not load the current feed";
+        this.error = errorMessage(error, "Could not load the current feed");
       }
     } finally {
       if (this.isCurrentFeed(feedName, generation)) {
@@ -482,7 +493,7 @@ export class SettingsPreviewStore {
       return isCurrent() ? this.rememberPreview(generated) : null;
     } catch (error) {
       if (isCurrent() && isWanted()) {
-        this.error = error instanceof Error ? error.message : "Could not generate a preview";
+        this.error = errorMessage(error, "Could not generate a preview");
       }
       return null;
     } finally {
@@ -533,10 +544,10 @@ export class SettingsPreviewStore {
           this.acceptanceConflict = true;
           this.error = null;
         } else {
-          this.error =
-            acceptanceError instanceof Error
-              ? acceptanceError.message
-              : "Preview could not be synchronized with MySky. Try again.";
+          this.error = errorMessage(
+            acceptanceError,
+            "Preview could not be synchronized with MySky. Try again.",
+          );
         }
       }
       return null;
@@ -846,7 +857,7 @@ export class SettingsPreviewStore {
     );
     if (detail.filteringCounts.storedItemCount === 0 && failedDiagnostics.length > 0) {
       const sources = failedDiagnostics.map((diagnostic) => generatorLabel(diagnostic.name));
-      throw new Error(
+      throw new MissingSourcesError(
         `Preview could not load ${sources.join(" and ")} posts. Your current preview was kept; try again.`,
       );
     }
