@@ -2108,7 +2108,7 @@ describe("SettingsPage", () => {
     await vi.waitFor(() => {
       expect(feed.animateTo).toHaveBeenCalledTimes(1);
     });
-    expect(feed.animateTo).toHaveBeenCalledWith(generated.items, []);
+    expect(feed.animateTo).toHaveBeenCalledWith(generated.items, [], { keepPlace: false });
     await element.updateComplete;
     expect(previewButton?.disabled).toBe(true);
     expect(element.shadowRoot?.querySelector(".mobile-preview-status")?.textContent.trim()).toBe(
@@ -4366,25 +4366,118 @@ describe("SettingsPage", () => {
       expect(focused()).toEqual(["Tone"]);
     });
 
-    it("closes when an update starts", async () => {
+    // A desktop update whose result is `next`. The test decides how the
+    // movement ends; the store shows the list once it takes it.
+    async function mountWithUpdate(
+      next: ReturnType<typeof post>[],
+      movement: () => Promise<void> = () => Promise.resolve(),
+    ) {
       vi.useFakeTimers();
       const element = await mountWithPosts(true);
       await openVarietyView(element);
+      store.preview.mockResolvedValueOnce({ items: next });
+      store.acceptPreview.mockImplementationOnce(() => {
+        store.displayedItems = next;
+        element.requestUpdate();
+      });
+      const animateTo = vi.spyOn(feedOf(element), "animateTo").mockImplementation(movement);
       changeSlider(slider(element, "Show posts from"), 2);
       await settle(element);
-      await openWhy(element, "a");
-      expect(whyOf(element)).not.toBeNull();
-      store.preview.mockImplementation(() => {
-        expect(whyOf(element)).toBeNull();
-        return Promise.resolve({ items: store.displayedItems });
-      });
-      vi.spyOn(feedOf(element), "animateTo").mockResolvedValue(undefined);
+      return { element, animateTo };
+    }
+    const viewportOf = (element: SettingsElement) =>
+      element.shadowRoot?.querySelector(".preview-viewport");
+    const statusOf = (element: SettingsElement) =>
+      element.shadowRoot?.querySelector(".preview-update-status")?.textContent.trim();
+
+    it("stays open through an update, which skips the movement", async () => {
+      const next = [post("c", 0.8), post("b", 0.6)];
+      const { element, animateTo } = await mountWithUpdate(next);
+      await openWhy(element, "b");
 
       await passPause();
       await settle(element);
 
-      expect(store.preview).toHaveBeenCalled();
+      expect(store.acceptPreview).toHaveBeenCalledOnce();
+      expect(animateTo).not.toHaveBeenCalled();
+      expect(whyOf(element)?.item).toBe(next[1]);
+      expect(statusOf(element)).not.toBe("Updating preview");
+      expect(viewportOf(element)?.getAttribute("aria-busy")).toBe("false");
+    });
+
+    it("closes when an update takes its post off the list", async () => {
+      const { element } = await mountWithUpdate([post("a", 0.9), post("c", 0.7)]);
+      await openWhy(element, "b");
+
+      await passPause();
+      await settle(element);
+
       expect(whyOf(element)).toBeNull();
+    });
+
+    it("finishes a movement it is opened during", async () => {
+      const next = [post("c", 0.8), post("b", 0.6)];
+      const { element } = await mountWithUpdate(next, () => new Promise(() => undefined));
+      await passPause();
+      await settle(element);
+      store.fillInDetails.mockClear();
+      store.refreshBaselineIfNew.mockClear();
+      // A feed check that has to wait for the movement to end.
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.acceptPreview).not.toHaveBeenCalled();
+      expect(store.refreshBaselineIfNew).not.toHaveBeenCalled();
+
+      await openWhy(element, "b");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(store.acceptPreview).toHaveBeenCalledOnce();
+      expect(whyOf(element)?.item).toBe(next[1]);
+      expect(store.fillInDetails).toHaveBeenCalledOnce();
+      expect(store.refreshBaselineIfNew).toHaveBeenCalledOnce();
+      expect(viewportOf(element)?.getAttribute("aria-busy")).toBe("false");
+      expect(statusOf(element)).not.toBe("Updating preview");
+    });
+
+    it("does not open when the finished movement took the post away", async () => {
+      const next = [post("a", 0.9), post("c", 0.7)];
+      const { element } = await mountWithUpdate(next, () => new Promise(() => undefined));
+      await passPause();
+      await settle(element);
+
+      await openWhy(element, "b");
+
+      expect(store.acceptPreview).toHaveBeenCalledOnce();
+      expect(whyOf(element)).toBeNull();
+    });
+
+    it("keeps the scroll position and never locks the feed on desktop", async () => {
+      let finish: () => void = () => undefined;
+      const { element, animateTo } = await mountWithUpdate(
+        [post("c", 0.8), post("b", 0.6)],
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const scroller = element.shadowRoot?.querySelector<HTMLElement>(".feed-scroll");
+      if (!scroller) throw new Error("The feed scroller was not rendered");
+      scroller.scrollTop = 120;
+      await passPause();
+      await settle(element);
+
+      expect(animateTo).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), {
+        keepPlace: true,
+      });
+      expect(viewportOf(element)?.getAttribute("aria-busy")).toBe("true");
+      expect(viewportOf(element)?.classList).not.toContain("is-busy");
+      expect(scroller.hasAttribute("inert")).toBe(false);
+      expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
+        false,
+      );
+      finish();
+      await settle(element);
+      expect(scroller.scrollTop).toBe(120);
     });
 
     it("closes when the feed is switched", async () => {
@@ -4560,7 +4653,9 @@ describe("SettingsPage", () => {
     // only that result shown.
     function expectOnlyNewestShown(element: SettingsElement): void {
       expect(store.preview).toHaveBeenLastCalledWith(expect.objectContaining({ freshness: 3 }));
-      expect(feedOf(element).animateTo).toHaveBeenCalledExactlyOnceWith(generated.items, []);
+      expect(feedOf(element).animateTo).toHaveBeenCalledExactlyOnceWith(generated.items, [], {
+        keepPlace: true,
+      });
       expect(store.acceptPreview).toHaveBeenCalledExactlyOnceWith(generated);
     }
 

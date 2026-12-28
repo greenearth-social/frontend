@@ -282,6 +282,14 @@ export const settingsPageStyles = css`
     opacity: 0.24;
   }
 
+  /* Updates leave the scroll position alone: scroll anchoring would follow a
+     card that moves. */
+  @media (min-width: 1024px) {
+    .feed-scroll {
+      overflow-anchor: none;
+    }
+  }
+
   .preview-viewport.is-busy .feed-scroll {
     overflow: hidden;
     overscroll-behavior: none;

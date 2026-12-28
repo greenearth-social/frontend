@@ -488,7 +488,12 @@ export class WhyThisPost extends LitElement {
   protected willUpdate(changed: PropertyValues<this>): void {
     if (changed.has("item")) {
       this.failedImageUrls = new Set();
-      this.scoreInfoOpen = false;
+      // At desktop width the screen stays open through updates, so only
+      // another post closes the popup.
+      const samePost = changed.get("item")?.atUri === this.item?.atUri;
+      if (!samePost || !window.matchMedia("(min-width: 1024px)").matches) {
+        this.scoreInfoOpen = false;
+      }
     }
   }
 

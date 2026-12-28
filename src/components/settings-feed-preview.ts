@@ -117,6 +117,12 @@ function renderCount(icon: string, count: number, singular: string, plural: stri
   </span>`;
 }
 
+/** The control in the list that had focus: on a post, or a page button. */
+interface HeldFocus {
+  uri: string | null;
+  selector: string;
+}
+
 @customElement("settings-feed-preview")
 export class SettingsFeedPreview extends LitElement {
   @property({ attribute: false }) items: FeedItemView[] = [];
@@ -125,6 +131,9 @@ export class SettingsFeedPreview extends LitElement {
   @property({ attribute: false }) filteringCounts: FilteringCounts | null = null;
   /** The feed as it was when the page opened; movement chips compare with it. */
   @property({ attribute: false }) baselineItems: FeedItemView[] = [];
+  /** Desktop: updates leave the person where they are, focus included. */
+  @property({ attribute: false }) keepsPlace = false;
+  private heldFocus: HeldFocus | null = null;
   @state() private renderedItems: FeedItemView[] = [];
   @state() private currentPage = 1;
   @state() private phase: "idle" | "fade-out" | "move" | "fade-in" = "idle";
@@ -541,6 +550,46 @@ export class SettingsFeedPreview extends LitElement {
     }
   `;
 
+  // Noted as it happens: moving a card or disabling a page button takes its
+  // focus away, and the next render gives it back.
+  private readonly noteFocus = (event: Event): void => {
+    const focused = event.target;
+    if (!(focused instanceof HTMLElement)) return;
+    if (focused.classList.contains("page-button")) {
+      const label = focused.getAttribute("aria-label") ?? "";
+      this.heldFocus = { uri: null, selector: `.page-button[aria-label="${label}"]` };
+      return;
+    }
+    const uri = focused.closest<HTMLElement>("[data-uri]")?.dataset["uri"];
+    if (uri === undefined) return;
+    const selector = focused.classList.contains("why-btn") ? ".why-btn" : ".card-link";
+    this.heldFocus = { uri, selector };
+  };
+
+  // Focus that moved on by the person's own doing is not to be taken back: to
+  // another element, or away with a click or a tap.
+  private readonly noteFocusLeft = (event: Event): void => {
+    const next = (event as FocusEvent).relatedTarget;
+    if (next instanceof Node && !this.renderRoot.contains(next)) this.heldFocus = null;
+  };
+
+  private readonly dropHeldFocus = (): void => {
+    this.heldFocus = null;
+  };
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.renderRoot.addEventListener("focusin", this.noteFocus);
+    this.renderRoot.addEventListener("focusout", this.noteFocusLeft);
+    window.addEventListener("pointerdown", this.dropHeldFocus, true);
+  }
+
+  disconnectedCallback(): void {
+    window.removeEventListener("pointerdown", this.dropHeldFocus, true);
+    this.heldFocus = null;
+    super.disconnectedCallback();
+  }
+
   protected willUpdate(changed: PropertyValues<this>): void {
     if (changed.has("items")) {
       this.failedImageUrls = new Set();
@@ -551,7 +600,54 @@ export class SettingsFeedPreview extends LitElement {
     }
   }
 
-  async animateTo(nextItems: FeedItemView[], fromItems?: FeedItemView[]): Promise<void> {
+  protected updated(): void {
+    this.returnFocus();
+  }
+
+  private returnFocus(): void {
+    const held = this.heldFocus;
+    if (!held || !this.keepsPlace) return;
+    // Focus is only given back when nothing else has it.
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const root: ParentNode = this.renderRoot;
+    const scope =
+      held.uri === null
+        ? root
+        : [...root.querySelectorAll<HTMLElement>(".feed > [data-uri]")].find(
+            (card) => card.dataset["uri"] === held.uri,
+          );
+    const control = scope?.querySelector<HTMLElement>(held.selector) ?? null;
+    const disabled = control instanceof HTMLButtonElement && control.disabled;
+    // A page button comes back once the run or the movement is over.
+    if (disabled && (this.loading || this.phase !== "idle")) return;
+    if (control && !disabled) control.focus({ preventScroll: true });
+    else this.firstVisibleWhyButton()?.focus({ preventScroll: true });
+  }
+
+  // The first "Why? ›" inside what the scrolled list shows, else the first one.
+  private firstVisibleWhyButton(): HTMLButtonElement | undefined {
+    const buttons = [...this.renderRoot.querySelectorAll<HTMLButtonElement>(".why-btn")];
+    const clip = this.closest(".feed-scroll")?.getBoundingClientRect();
+    const top = Math.max(0, clip?.top ?? 0);
+    const bottom = Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight);
+    return (
+      buttons.find((button) => {
+        const rect = button.getBoundingClientRect();
+        return rect.top >= top && rect.bottom <= bottom;
+      }) ?? buttons[0]
+    );
+  }
+
+  /**
+   * Moves the visible posts to `nextItems`. With `keepPlace` the person stays on
+   * their page (or the last one, if there are fewer); without it, page 1.
+   */
+  async animateTo(
+    nextItems: FeedItemView[],
+    fromItems?: FeedItemView[],
+    { keepPlace = false }: { keepPlace?: boolean } = {},
+  ): Promise<void> {
     const supersedesAnimation = this.isAnimating;
     const current = [...(fromItems ?? (supersedesAnimation ? this.items : this.currentSlate))];
     if (supersedesAnimation) this.cancelActiveAnimation();
@@ -559,13 +655,14 @@ export class SettingsFeedPreview extends LitElement {
     this.isAnimating = true;
     const next = [...nextItems];
     const outgoingPage = Math.min(this.currentPage, this.totalPagesFor(current));
-    const nextPage = 1;
+    const nextPage = keepPlace ? Math.min(outgoingPage, this.totalPagesFor(next)) : 1;
     const currentVisible = this.pageItems(current, outgoingPage);
     const nextVisible = this.pageItems(next, nextPage);
     const currentVisibleUris = new Set(currentVisible.map((item) => item.atUri));
     const nextVisibleUris = new Set(nextVisible.map((item) => item.atUri));
     try {
-      this.currentPage = nextPage;
+      // Staying in place, the page number changes together with the posts.
+      this.currentPage = keepPlace ? outgoingPage : nextPage;
       if (fromItems || supersedesAnimation) {
         this.currentSlate = current;
         this.renderedItems = currentVisible;
@@ -579,6 +676,7 @@ export class SettingsFeedPreview extends LitElement {
       if (reducedMotion) {
         // No animation at all: the new order appears in one render.
         this.currentSlate = next;
+        this.currentPage = nextPage;
         this.renderedItems = nextVisible;
         await this.updateComplete;
         return;
@@ -608,18 +706,21 @@ export class SettingsFeedPreview extends LitElement {
           .filter((element) => nextVisibleUris.has(element.dataset.uri ?? ""))
           .map((element) => [element.dataset.uri ?? "", element.getBoundingClientRect()]),
       );
+      // Staying in place, a card moves if its position changed: with the same
+      // rank it can still sit elsewhere, below cards of another height.
       const movingUris = new Set(
         nextVisible
           .filter((item, nextIndex) => {
             const oldIndex = currentVisible.findIndex(
               (candidate) => candidate.atUri === item.atUri,
             );
-            return oldIndex >= 0 && oldIndex !== nextIndex;
+            return oldIndex >= 0 && (keepPlace || oldIndex !== nextIndex);
           })
           .map((item) => item.atUri),
       );
 
       this.currentSlate = next;
+      this.currentPage = nextPage;
       this.removedUris = new Set();
       this.newUris = new Set(
         nextVisible.filter((item) => !currentVisibleUris.has(item.atUri)).map((item) => item.atUri),
@@ -635,7 +736,10 @@ export class SettingsFeedPreview extends LitElement {
           .map((element) => {
             const oldRect = oldRects.get(element.dataset.uri ?? "");
             const newRect = element.getBoundingClientRect();
-            const offset = oldRect ? oldRect.top - newRect.top : 0;
+            return { element, offset: oldRect ? oldRect.top - newRect.top : 0 };
+          })
+          .filter(({ offset }) => !keepPlace || offset !== 0)
+          .map(({ element, offset }) => {
             return this.waitForAnimation(
               element.animate(
                 [{ transform: `translateY(${String(offset)}px)` }, { transform: "none" }],
@@ -890,13 +994,18 @@ export class SettingsFeedPreview extends LitElement {
   }
 
   /**
-   * Puts focus on a post's "Why? ›" without scrolling: the post with `uri`, or
-   * the first post when `uri` is null or not on this page.
+   * Puts focus on a post's "Why? ›" without scrolling: the post with `uri`. When
+   * `uri` is null or not on this page, the first "Why? ›" on screen if the list
+   * keeps its place, else the first post's.
    */
   focusWhyButton(uri: string | null): void {
     const cards = [...this.renderRoot.querySelectorAll<HTMLElement>(".feed > [data-uri]")];
-    const card = (uri === null ? null : cards.find((c) => c.dataset["uri"] === uri)) ?? cards[0];
-    card?.querySelector<HTMLButtonElement>(".why-btn")?.focus({ preventScroll: true });
+    const card = uri === null ? undefined : cards.find((c) => c.dataset["uri"] === uri);
+    const fallback = this.keepsPlace
+      ? this.firstVisibleWhyButton()
+      : cards[0]?.querySelector<HTMLButtonElement>(".why-btn");
+    const button = card?.querySelector<HTMLButtonElement>(".why-btn") ?? fallback;
+    button?.focus({ preventScroll: true });
   }
 
   private openWhy(uri: string): void {

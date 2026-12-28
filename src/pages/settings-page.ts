@@ -562,6 +562,8 @@ export class SettingsPage extends MobxLitElement {
     // Phones dim the feed while a run generates; desktop has its own rules.
     const isDesktop = Boolean(this.desktopLayoutQuery?.matches);
     const showLoading = isDesktop ? this.updateLoading : previewGenerating;
+    // Only phones lock the feed during a run.
+    const feedLocked = previewBusy && !isDesktop;
     const previewFilteringCounts = previewStore?.displayedFilteringCounts ?? null;
     const incompleteBlockCheck = Boolean(previewFilteringCounts?.blockCheckUnavailableCount);
     const runError = this.previewRunError || (previewStore?.error ?? "");
@@ -723,12 +725,13 @@ export class SettingsPage extends MobxLitElement {
           </div>
           ${this.#renderMovementLine(previewStore, whyCoversAll)}
           <div
-            class="preview-viewport ${showLoading ? "is-generating" : ""} ${previewBusy ? "is-busy" : ""}"
+            class="preview-viewport ${showLoading ? "is-generating" : ""} ${feedLocked ? "is-busy" : ""}"
             aria-busy=${previewBusy ? "true" : "false"}
           >
-            <div class="feed-scroll" ?inert=${previewBusy || whyItem !== null}>
-              <div class="preview-surface" ?inert=${previewBusy}>
+            <div class="feed-scroll" ?inert=${feedLocked || whyItem !== null}>
+              <div class="preview-surface" ?inert=${feedLocked}>
                 <settings-feed-preview
+                  .keepsPlace=${isDesktop}
                   .items=${previewStore?.displayedItems ?? []}
                   .baselineItems=${previewStore?.baselineItems ?? []}
                   .loading=${
@@ -2252,8 +2255,8 @@ export class SettingsPage extends MobxLitElement {
     this.activeRun = run;
     this.forcedRun = forced;
     this.previewRunError = "";
-    // The post list is about to change: the Why screen closes first.
-    this.whyUri = null;
+    // On phones the post list is about to change: the Why screen closes first.
+    if (!this.desktopLayoutQuery?.matches) this.whyUri = null;
     if (store.isRefreshingBaseline) this.baselineSyncPending = true;
     const feedName = this.selectedAlgorithm;
     const revision = this.settingsRevision;
@@ -2372,8 +2375,9 @@ export class SettingsPage extends MobxLitElement {
       // The list may just have taken a committed movement: let it render first.
       await feed?.updateComplete;
       if (isSuperseded()) return;
+      const keepPlace = Boolean(this.desktopLayoutQuery?.matches);
       const feedScroll = this.renderRoot.querySelector<HTMLElement>(".feed-scroll");
-      if (feedScroll) feedScroll.scrollTop = 0;
+      if (feedScroll && !keepPlace) feedScroll.scrollTop = 0;
       if (isMobilePreview) {
         // Let the overlay settle briefly before its contents begin moving so
         // the transition to the Preview screen remains easy to follow.
@@ -2384,19 +2388,12 @@ export class SettingsPage extends MobxLitElement {
       }
       // The posts start moving now, unless a newer change still waits.
       if (!this.#isUpdateWaiting()) this.#endLoading();
-      if (feed) await feed.animateTo(next.items, [...store.displayedItems]);
+      // Behind an open Why screen nobody would see the posts move.
+      if (feed && !(keepPlace && this.whyUri !== null)) {
+        await feed.animateTo(next.items, [...store.displayedItems], { keepPlace });
+      }
       if (isSuperseded()) return;
-      this.movement = null;
-      const movementLine = this.#movementText();
-      store.acceptPreview(next);
-      this.settledPhase = "complete";
-      // With a newer run under way, its movement must not be cut short by
-      // details arriving for this list.
-      if (this.activeRun === null) void store.fillInDetails();
-      this.previewPhase = this.activeRun === null ? "complete" : "generating";
-      await this.updateComplete;
-      if (isSuperseded() || this.#isUpdateWaiting()) return;
-      this.previewUpdated = this.#movementText() === movementLine;
+      await this.#landMovement(store, next);
     } catch {
       if (isSuperseded()) return;
       this.movement = null;
@@ -2406,6 +2403,32 @@ export class SettingsPage extends MobxLitElement {
     } finally {
       this.#drainBaselineSyncQueue();
     }
+  }
+
+  // The store takes the list the posts were moving to, and the page settles.
+  async #landMovement(store: SettingsPreviewStore, next: GeneratedSettingsPreview): Promise<void> {
+    const operation = this.previewAnimationOperation;
+    this.movement = null;
+    const movementLine = this.#movementText();
+    store.acceptPreview(next);
+    this.settledPhase = "complete";
+    // With a newer run under way, its movement must not be cut short by
+    // details arriving for this list.
+    if (this.activeRun === null) void store.fillInDetails();
+    this.previewPhase = this.activeRun === null ? "complete" : "generating";
+    await this.updateComplete;
+    if (operation !== this.previewAnimationOperation || this.#isUpdateWaiting()) return;
+    this.previewUpdated = this.#movementText() === movementLine;
+  }
+
+  // Cuts a movement short: the posts take their final order at once.
+  #finishMovement(store: SettingsPreviewStore): void {
+    const next = this.movement;
+    if (!next) return;
+    this.previewAnimationOperation++;
+    if (!this.#isUpdateWaiting()) this.#endLoading();
+    void this.#landMovement(store, next);
+    this.#drainBaselineSyncQueue();
   }
 
   #movementText(): string {
@@ -2506,7 +2529,9 @@ export class SettingsPage extends MobxLitElement {
   // "Open in Bluesky" sends no analytics: preview posts send none today.
   async #openWhy(uri: string): Promise<void> {
     const store = getSettingsPreviewStore();
-    if (!store?.displayedItems.some((item) => item.atUri === uri)) return;
+    if (!store) return;
+    if (this.desktopLayoutQuery?.matches) this.#finishMovement(store);
+    if (!store.displayedItems.some((item) => item.atUri === uri)) return;
     this.whyUri = uri;
     await this.updateComplete;
     const layer = this.renderRoot.querySelector<HTMLElement>(".why-layer");
@@ -2525,9 +2550,10 @@ export class SettingsPage extends MobxLitElement {
 
   async #focusWhyButton(uri: string | null): Promise<void> {
     await this.updateComplete;
-    this.renderRoot
-      .querySelector<SettingsFeedPreview>("settings-feed-preview")
-      ?.focusWhyButton(uri);
+    const feed = this.renderRoot.querySelector<SettingsFeedPreview>("settings-feed-preview");
+    // The list may have changed along with the page: let it render first.
+    await feed?.updateComplete;
+    feed?.focusWhyButton(uri);
   }
 
   // "Your setting ›" from the Why screen. On desktop the screen stays open and

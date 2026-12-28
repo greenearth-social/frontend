@@ -252,7 +252,8 @@ test("preview cards show images, both video variants, a link card and counts", a
 });
 
 for (const width of [1280, 320]) {
-  test(`a new preview of tall cards returns to the top and settles at ${String(width)}px`, async ({
+  const scrolls = width < 1024 ? "returns to the top" : "keeps the scroll position";
+  test(`a new preview of tall cards ${scrolls} and settles at ${String(width)}px`, async ({
     page,
   }) => {
     const isMobile = width < 1024;
@@ -269,9 +270,13 @@ for (const width of [1280, 320]) {
     if (isMobile) await preview.click();
     await expect(status).toHaveText("New Feed", { timeout: 12_000 });
     await expect(feed).toHaveClass(/idle/, { timeout: 12_000 });
-    await scroller.evaluate((element) => {
-      element.scrollTop = element.scrollHeight;
-    });
+    // At desktop width, a position the shorter list can also scroll to.
+    await scroller.evaluate(
+      (element, mobile) => {
+        element.scrollTop = mobile ? element.scrollHeight : 150;
+      },
+      isMobile,
+    );
     expect(await scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
     if (isMobile) {
       await settings.getByRole("button", { name: "Back to settings", exact: true }).click();
@@ -285,7 +290,7 @@ for (const width of [1280, 320]) {
     await expect(status).toHaveText("New Feed", { timeout: 12_000 });
     await expect(feed).toHaveClass(/idle/, { timeout: 12_000 });
     await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
-    expect(await scroller.evaluate((element) => element.scrollTop)).toBe(0);
+    expect(await scroller.evaluate((element) => element.scrollTop)).toBe(isMobile ? 0 : 150);
 
     const overflowing = await settings
       .locator("settings-feed-preview .card")
@@ -680,13 +685,17 @@ test("preview pagination remains available and the baseline refreshes automatica
   await nextPage.click();
   await expect(settings.getByText("Page 2 of 3", { exact: true })).toBeVisible();
 
+  // The update leaves the person on their page.
+  const status = settings.locator(".preview-update-status");
   await releaseFreshness(page, "4");
-  await expect(settings.getByText("Page 1 of 3", { exact: true })).toBeVisible({
-    timeout: 12_000,
-  });
+  await expect(status).toHaveText("Updating preview");
+  await expect(status).not.toHaveText("Updating preview", { timeout: 12_000 });
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
   });
+  await expect(settings.getByText("Page 2 of 3", { exact: true })).toBeVisible();
+  // The page button was disabled during the run and has its focus back.
+  await expect(nextPage).toBeFocused();
 
   await publishNewServedSlate(page, "served-after-bluesky-refresh");
   await expect(settings.getByRole("button", { name: "Refresh current feed" })).toHaveCount(0);
@@ -1622,7 +1631,90 @@ function focusedWhyKey(settings: Locator): Promise<string> {
   });
 }
 
-test("Why? opens inside Tune at 1280px: the header and line stay, Back and Your setting work, an update closes it", async ({
+test("an update moves a scrolled feed without scrolling it: each card starts from where it was", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await stubPostImages(page);
+  await openSettings(page);
+  const settings = page.locator("settings-page");
+  const scroller = settings.locator(".feed-scroll");
+  await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
+  await expect(scroller).toHaveCSS("overflow-anchor", "none");
+  await openVarietyView(page);
+
+  // Where each card is now, then where each slide starts from.
+  await settings.locator("settings-feed-preview").evaluate((host) => {
+    const root = host.shadowRoot;
+    const scrolled = host.closest<HTMLElement>(".feed-scroll");
+    if (!root || !scrolled) throw new Error("Expected the preview list");
+    scrolled.scrollTop = 150;
+    const cards = [...root.querySelectorAll<HTMLElement>(".feed > [data-uri]")];
+    const record = {
+      before: Object.fromEntries(
+        cards.map((card) => [card.dataset["uri"] ?? "", card.getBoundingClientRect().top]),
+      ),
+      starts: {} as Record<string, number>,
+      scrolls: 0,
+    };
+    Object.assign(window, { movementRecord: record });
+    scrolled.addEventListener("scroll", () => {
+      record.scrolls += 1;
+    });
+    // The scroll set above reports itself once.
+    requestAnimationFrame(() => {
+      record.scrolls = 0;
+    });
+    const animate = Element.prototype.animate;
+    HTMLElement.prototype.animate = function (this: HTMLElement, frames, options) {
+      const first = Array.isArray(frames) ? String(frames[0]?.["transform"]) : "";
+      const offset = /translateY\((-?[\d.]+)px\)/.exec(first)?.[1];
+      const uri = this.dataset["uri"];
+      if (uri && offset !== undefined) {
+        record.starts[uri] = this.getBoundingClientRect().top + Number(offset);
+      }
+      return animate.call(this, frames, options);
+    };
+  });
+
+  // Focus on a post's button, which the reorder moves, stays with that post.
+  await settings.locator("settings-feed-preview").evaluate((host) => {
+    host.shadowRoot
+      ?.querySelector<HTMLElement>('[data-uri$="/post4"] .why-btn')
+      ?.focus({ preventScroll: true });
+  });
+
+  // The new order puts a post above the one at the top of what is shown.
+  await releaseFreshness(page, "2");
+  const status = settings.locator(".preview-update-status");
+  await expect(status).toHaveText("Updating preview");
+  await expect(status).not.toHaveText("Updating preview", { timeout: 12_000 });
+  await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
+    timeout: 12_000,
+  });
+
+  const { before, starts, scrolls } = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          movementRecord: {
+            before: Record<string, number>;
+            starts: Record<string, number>;
+            scrolls: number;
+          };
+        }
+      ).movementRecord,
+  );
+  expect(await scroller.evaluate((element) => element.scrollTop)).toBe(150);
+  expect(scrolls).toBe(0);
+  expect(await focusedWhyKey(settings)).toBe("post4");
+  expect(Object.keys(starts).length).toBeGreaterThan(0);
+  for (const [uri, start] of Object.entries(starts)) {
+    expect(Math.abs(start - (before[uri] ?? Number.NaN)), uri).toBeLessThanOrEqual(1);
+  }
+});
+
+test("Why? opens inside Tune at 1280px: the header and line stay, Back and Your setting work, an update leaves it open", async ({
   page,
 }) => {
   const settings = await runFreshness2Preview(page, 1280, 720);
@@ -1661,12 +1753,11 @@ test("Why? opens inside Tune at 1280px: the header and line stay, Back and Your 
   await expect(page.getByRole("slider", { name: "Source", exact: true })).toBeFocused();
   await expect(settings.locator("why-this-post")).toBeVisible();
 
-  // The update after a change closes it.
+  // The update after a change leaves it open: the post is still in the list.
   await releaseFreshness(page, "5");
-  await expect(settings.locator("why-this-post")).toHaveCount(0);
-  await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
-    timeout: 12_000,
-  });
+  await expectMoves(settings, "Your top 10 posts are the same as before.");
+  await expect(settings.locator("why-this-post")).toBeVisible();
+  await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/);
 });
 
 test("Why? covers the whole screen at 390px; Back returns to the preview and Your setting lands in Tune", async ({

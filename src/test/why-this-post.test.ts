@@ -690,6 +690,23 @@ describe("WhyThisPost", () => {
       await element.updateComplete;
       expect(dialog(element)).toBeNull();
     });
+
+    it.each([
+      ["stays open at desktop width", true],
+      ["closes below desktop width", false],
+    ])("%s when the same post is updated", async (_name, desktop) => {
+      const originalMatchMedia = window.matchMedia;
+      window.matchMedia = vi.fn().mockReturnValue({ matches: desktop });
+      try {
+        const element = await mount();
+        await open(element);
+        element.item = item({ content: "Updated" });
+        await element.updateComplete;
+        expect(dialog(element) !== null).toBe(desktop);
+      } finally {
+        window.matchMedia = originalMatchMedia;
+      }
+    });
   });
 
   describe("layout at 320px", () => {
