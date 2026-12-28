@@ -1501,10 +1501,17 @@ test("only the movement line is announced: empty before a preview, polite, no hi
     /.*/,
   );
 
+  // The status line, where the button was, is the other live region.
+  const status = settings.getByRole("status").and(settings.locator(".preview-update-status"));
+  await expect(status).toBeEmpty();
+
   await releaseFreshness(page, "2");
   // While the run is in progress nothing is announced yet.
+  await expect(status).toHaveText("Updating preview");
   await expect(moves).toBeEmpty();
   await expectMoves(settings, FRESHNESS_2_LINE);
+  // The movement line changed, so it is the only thing announced.
+  await expect(status).toBeEmpty();
   await expect(moves).toHaveAttribute("aria-live", "polite");
   await expect(settings.locator(".preview-moves-hint")).toHaveCount(0);
   await expect(settings.locator("settings-feed-preview .feed")).not.toHaveAttribute(

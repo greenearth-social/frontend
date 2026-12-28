@@ -93,6 +93,7 @@ import "../pages/settings-page";
 import type { IconRangeSlider } from "../components/icon-range-slider";
 import {
   MOBILE_PREVIEW_SETTLE_DELAY_MS,
+  RANKING_LOADING_DELAY_MS,
   RANKING_PAUSE_MS,
   SOURCING_PAUSE_MS,
 } from "../pages/settings-page";
@@ -5770,6 +5771,324 @@ describe("SettingsPage", () => {
       } finally {
         vi.unstubAllGlobals();
       }
+    });
+
+    describe("loading and the status line", () => {
+      const overlay = (element: SettingsElement): boolean =>
+        element.shadowRoot?.querySelector(".preview-generation-overlay") !== null;
+      const status = (element: SettingsElement): string =>
+        element.shadowRoot?.querySelector(".preview-update-status")?.textContent.trim() ?? "";
+      const expectLoading = (element: SettingsElement, loading: boolean): void => {
+        expect(overlay(element)).toBe(loading);
+        expect(
+          find(element, ".preview-viewport").classList.contains("is-generating"),
+        ).toBe(loading);
+        expect(status(element) === "Updating preview").toBe(loading);
+      };
+      const animation = (element: SettingsElement) => {
+        const feed = element.shadowRoot?.querySelector("settings-feed-preview");
+        if (!feed) throw new Error("Settings feed preview was not rendered");
+        return vi.mocked(feed.animateTo);
+      };
+
+      // A preview request the test answers itself. One left unanswered would
+      // hold up the runs of later tests, which share the store.
+      const held: (() => void)[] = [];
+      function holdRun(): () => Promise<void> {
+        let finish: (() => void) | undefined;
+        store.preview.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () => {
+                resolve(generated);
+              };
+              held.push(finish);
+            }),
+        );
+        return async () => {
+          finish?.();
+          await after(0);
+        };
+      }
+
+      afterEach(async () => {
+        document.body.replaceChildren();
+        held.splice(0).forEach((finish) => {
+          finish();
+        });
+        await after(0);
+      });
+
+      it("has an empty status line before any change", async () => {
+        const element = await mount();
+
+        const line = element.shadowRoot?.querySelector(".preview-update-status");
+        expect(line?.getAttribute("role")).toBe("status");
+        expect(line?.closest(".preview-header")).not.toBeNull();
+        expect(status(element)).toBe("");
+        expect(overlay(element)).toBe(false);
+      });
+
+      // Every one of these changes a source, the time window, a preset or a prompt.
+      it.each(ENTRY_POINTS)("loads at once, pause included, after %s", async (_name, change) => {
+        const element = await mount();
+
+        await change(element);
+
+        expectLoading(element, true);
+      });
+
+      it("shows the butterfly with the status text", async () => {
+        const element = await mount();
+
+        await changeWindow(element, 2);
+
+        expect(
+          element.shadowRoot?.querySelector(".preview-update-status .preview-butterfly"),
+        ).not.toBeNull();
+      });
+
+      it("loads for a ranking change only a second after the last one", async () => {
+        holdRun();
+        const element = await mount();
+        await changeTone(element, 0.6);
+        await after(500);
+        await changeTone(element, 0.7);
+
+        await after(RANKING_LOADING_DELAY_MS - 1);
+        expectLoading(element, false);
+
+        await after(1);
+        expectLoading(element, true);
+      });
+
+      it("never loads for a ranking change whose posts move in time", async () => {
+        const element = await mount();
+        await changeTone(element, 0.6);
+
+        await after(RANKING_PAUSE_MS);
+        expect(animation(element)).toHaveBeenCalledOnce();
+        await after(5000);
+
+        expectLoading(element, false);
+      });
+
+      it("goes by the settings Undo and Redo change", async () => {
+        const element = await mount();
+        await changeTone(element, 0.6);
+        await after(RANKING_PAUSE_MS);
+        holdRun();
+
+        undo(element);
+        await after(0);
+        expectLoading(element, false);
+
+        redo(element);
+        await after(0);
+        expectLoading(element, false);
+      });
+
+      it("loads at once when both kinds are waiting", async () => {
+        const element = await mount();
+        await changeTone(element, 0.6);
+        expectLoading(element, false);
+
+        await openVarietyView(element);
+        await changeWindow(element, 2);
+
+        expectLoading(element, true);
+      });
+
+      it("stays on for a newer ranking change", async () => {
+        const finish = holdRun();
+        holdRun();
+        const element = await mount();
+        await changeWindow(element, 2);
+        await after(SOURCING_PAUSE_MS);
+
+        await changeTone(element, 0.7);
+        expectLoading(element, true);
+        await finish();
+        await after(RANKING_PAUSE_MS);
+
+        expectLoading(element, true);
+      });
+
+      it("ends when the posts start moving, not when they stop", async () => {
+        const element = await mount();
+        let finishMoving: (() => void) | undefined;
+        animation(element).mockReturnValue(
+          new Promise<void>((resolve) => {
+            finishMoving = resolve;
+          }),
+        );
+        await changeWindow(element, 2);
+
+        await after(SOURCING_PAUSE_MS);
+
+        expect(animation(element)).toHaveBeenCalledOnce();
+        expectLoading(element, false);
+        expect(status(element)).toBe("");
+        finishMoving?.();
+        await after(0);
+        expect(status(element)).toBe("Preview updated");
+      });
+
+      it("counts a ranking change made while posts move from that change", async () => {
+        const element = await mount();
+        animation(element).mockReturnValueOnce(new Promise<void>(() => undefined));
+        await changeWindow(element, 2);
+        await after(SOURCING_PAUSE_MS);
+        holdRun();
+
+        await changeTone(element, 0.7);
+        await after(RANKING_LOADING_DELAY_MS - 1);
+        expectLoading(element, false);
+        await after(1);
+        expectLoading(element, true);
+      });
+
+      it("ends when the run fails", async () => {
+        store.preview.mockRejectedValue(new Error("network failed"));
+        const element = await mount();
+        await changeWindow(element, 2);
+
+        await after(SOURCING_PAUSE_MS);
+
+        expectLoading(element, false);
+        expect(status(element)).toBe("");
+        expect(previewErrors(element)).toBe(1);
+      });
+
+      it("loads at once for a ranking change while a failed window change waits", async () => {
+        store.preview.mockRejectedValueOnce(new Error("network failed"));
+        const element = await mount();
+        await changeWindow(element, 2);
+        await after(SOURCING_PAUSE_MS);
+        expectLoading(element, false);
+        holdRun();
+
+        await changeTone(element, 0.7);
+
+        expectLoading(element, true);
+      });
+
+      it("ends when the posts cannot be moved", async () => {
+        const element = await mount();
+        animation(element).mockRejectedValue(new Error("no animation"));
+        await changeWindow(element, 2);
+
+        await after(SOURCING_PAUSE_MS);
+
+        expectLoading(element, false);
+        expect(status(element)).toBe("");
+      });
+
+      it.each([
+        ["during the pause", 100],
+        ["while its run waits for it", SOURCING_PAUSE_MS],
+      ])("ends when the save fails %s", async (_name, wait) => {
+        const saves = controlSaves();
+        const element = await mount();
+        await changeWindow(element, 2);
+        await after(wait);
+
+        await saves.finish(0, false);
+
+        expectLoading(element, false);
+        expect(status(element)).toBe("");
+      });
+
+      it("does not count a rejected ranking change after all", async () => {
+        const saves = controlSaves();
+        const element = await mount();
+        await changeTone(element, 0.6);
+
+        await saves.finish(0, false);
+        await after(RANKING_LOADING_DELAY_MS);
+
+        expectLoading(element, false);
+      });
+
+      it("stays on while an earlier change still waits for a preview", async () => {
+        const saves = controlSaves();
+        holdRun();
+        const element = await mount();
+        await changeTone(element, 0.7);
+        await openVarietyView(element);
+        await changeWindow(element, 2);
+
+        await saves.finish(1, false);
+        await saves.finish(0, true);
+
+        expect(runs()).toBe(1);
+        expectLoading(element, true);
+      });
+
+      it("loads at once for a run started by Retry", async () => {
+        store.preview.mockRejectedValueOnce(new Error("network failed"));
+        const element = await mount();
+        await changeTone(element, 0.6);
+        await after(RANKING_PAUSE_MS);
+        const finish = holdRun();
+
+        find(element, ".preview-error button").click();
+        await after(0);
+        expectLoading(element, true);
+
+        await finish();
+        expectLoading(element, false);
+      });
+
+      it("shows no status line and no early loading below 1024 px", async () => {
+        usePhoneWidth();
+        const element = await mount();
+
+        await changeWindow(element, 2);
+
+        expect(element.shadowRoot?.querySelector(".preview-update-status")).toBeNull();
+        expect(overlay(element)).toBe(false);
+      });
+
+      it("keeps the status line under no overlay, and the Why screen above it", () => {
+        const css = settingsPageStyles.cssText;
+        expect(css).toMatch(/\.preview-generation-overlay\s*\{[^}]*z-index:\s*2/s);
+        expect(css).toMatch(/\.why-layer\s*\{[^}]*z-index:\s*3/s);
+      });
+
+      // Only what the movement line counts: which posts, in what order.
+      const posts = (...names: string[]) => names.map((name) => ({ atUri: `at://${name}` }));
+
+      it.each([
+        ["unchanged", ["a", "b", "c"], "Preview updated"],
+        ["changed", ["c", "a", "b"], ""],
+      ])("when the movement line is %s, the status line reads right", async (_name, next, text) => {
+        store.baselineItems = posts("a", "b", "c");
+        store.displayedItems = posts("a", "b", "c");
+        store.lastPreviewRequestId = "earlier-preview";
+        store.acceptPreview.mockImplementation((preview: { items: { atUri: string }[] }) => {
+          store.displayedItems = preview.items;
+        });
+        store.preview.mockResolvedValue({ items: posts(...next) });
+        // The list itself is not under test, and these posts are too bare to draw.
+        const drawn = vi.spyOn(
+          customElements.get("settings-feed-preview")?.prototype as { render: () => unknown },
+          "render",
+        );
+        drawn.mockReturnValue("");
+        try {
+          const element = await mount();
+          await changeWindow(element, 2);
+
+          await after(SOURCING_PAUSE_MS);
+
+          expect(status(element)).toBe(text);
+          await changeTone(element, 0.7);
+          expect(status(element)).toBe("");
+        } finally {
+          drawn.mockRestore();
+        }
+      });
     });
   });
 });

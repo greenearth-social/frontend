@@ -156,6 +156,16 @@ export const settingsPageStyles = css`
     white-space: nowrap;
   }
 
+  /* Desktop only: the page doesn't render it below 1024 px. */
+  .preview-update-status {
+    margin: 0 auto;
+    color: var(--color-text-default);
+    font-size: 0.875rem;
+    font-weight: 700;
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+
   .history-btn:hover:not(:disabled) {
     border-color: var(--color-border-action);
     background: var(--color-background-surface-hover);

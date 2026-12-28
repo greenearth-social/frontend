@@ -133,6 +133,8 @@ function sourceWeightsEqual(a: SourceWeights, b: SourceWeights): boolean {
 // change. The longer pause is for changes that move which posts are picked.
 export const RANKING_PAUSE_MS = 250;
 export const SOURCING_PAUSE_MS = 600;
+// A ranking-only change shows loading only if the posts haven't moved by then.
+export const RANKING_LOADING_DELAY_MS = 1000;
 
 // Whether two patches differ in the sources or the time window.
 function changesSourcing(before: FeedPreferences, after: FeedPreferences): boolean {
@@ -248,6 +250,13 @@ export class SettingsPage extends MobxLitElement {
   @state() private settingsError = "";
   /** A preview run that failed outside the store; the store keeps the rest. */
   @state() private previewRunError = "";
+  /** The desktop loading state: the dimmed feed and "Updating preview". */
+  @state() private updateLoading = false;
+  /** An update ended with the movement line unchanged: the status line says so. */
+  @state() private previewUpdated = false;
+  private loadingTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The run under way was asked for by Retry, so a replacement follows. */
+  private forcedRun = false;
   @state() private promptDraft = "";
   @state() private activePromptExpanded = false;
   @state() private activePromptOverflows = false;
@@ -267,6 +276,8 @@ export class SettingsPage extends MobxLitElement {
   private switchSequence = 0;
   /** The changes no accepted preview covers yet. A failed save drops its own. */
   private readonly unshownChanges = new Set<number>();
+  /** The unshown changes to sources, time window, prompt, preset or reset. */
+  private readonly unshownSourcing = new Set<number>();
   private pauseTimer: ReturnType<typeof setTimeout> | null = null;
   /** A change that takes the longer pause is waiting for a run. */
   private sourcingChangeWaiting = false;
@@ -305,12 +316,14 @@ export class SettingsPage extends MobxLitElement {
     // cannot reappear after resizing back down from desktop.
     this.mobilePreviewOpen = false;
     this.whyUri = null;
+    this.requestUpdate();
     // Only desktop width updates by itself.
     if (!this.desktopLayoutQuery?.matches) {
       this.#clearPauseTimer();
       this.runDue = false;
     } else if (this.activeRun === null && this.#isPreviewDue()) {
       this.#schedulePreview();
+      this.#awaitUpdateIfIdle();
     }
   };
 
@@ -473,8 +486,11 @@ export class SettingsPage extends MobxLitElement {
       this.whyUri = null;
       this.#dropPreviewRun();
       this.#forgetPendingRun();
+      this.#endLoading();
+      this.previewUpdated = false;
       this.switchSequence = this.changeSequence;
       this.unshownChanges.clear();
+      this.unshownSourcing.clear();
       this.movement = null;
       this.previewAnimationOperation++;
       this.settledPhase = "idle";
@@ -543,6 +559,9 @@ export class SettingsPage extends MobxLitElement {
     const previewReordering = this.previewPhase === "reordering";
     const previewBusy =
       previewGenerating || previewReordering || Boolean(previewStore?.isRetryingBlockCheck);
+    // Phones dim the feed while a run generates; desktop has its own rules.
+    const isDesktop = Boolean(this.desktopLayoutQuery?.matches);
+    const showLoading = isDesktop ? this.updateLoading : previewGenerating;
     const previewFilteringCounts = previewStore?.displayedFilteringCounts ?? null;
     const incompleteBlockCheck = Boolean(previewFilteringCounts?.blockCheckUnavailableCount);
     const runError = this.previewRunError || (previewStore?.error ?? "");
@@ -690,10 +709,21 @@ export class SettingsPage extends MobxLitElement {
               </button>
               ${html`<span class="mobile-preview-status" role="status" aria-live="polite">${previewGenerating ? renderPreviewProgress(previewLabel) : previewLabel}</span>`}
             </div>
+            ${
+              isDesktop
+                ? html`<div class="preview-update-status" role="status">${
+                    this.updateLoading
+                      ? renderPreviewProgress("Updating preview")
+                      : this.previewUpdated
+                        ? "Preview updated"
+                        : ""
+                  }</div>`
+                : ""
+            }
           </div>
           ${this.#renderMovementLine(previewStore, whyCoversAll)}
           <div
-            class="preview-viewport ${previewGenerating ? "is-generating" : ""} ${previewBusy ? "is-busy" : ""}"
+            class="preview-viewport ${showLoading ? "is-generating" : ""} ${previewBusy ? "is-busy" : ""}"
             aria-busy=${previewBusy ? "true" : "false"}
           >
             <div class="feed-scroll" ?inert=${previewBusy || whyItem !== null}>
@@ -746,7 +776,7 @@ export class SettingsPage extends MobxLitElement {
                 : ""
             }
             ${
-              previewGenerating
+              showLoading
                 ? html`<div class="preview-generation-overlay" aria-hidden="true">
                     <wa-spinner></wa-spinner>
                   </div>`
@@ -1273,7 +1303,47 @@ export class SettingsPage extends MobxLitElement {
     if (this.activeRun !== null) getSettingsPreviewStore()?.abandonRun();
     this.sourcingChangeWaiting ||= sourcing;
     this.#schedulePreview();
+    if (sourcing) this.unshownSourcing.add(change);
+    // An earlier sourcing change still unshown keeps loading at once.
+    this.#awaitUpdate(this.unshownSourcing.size > 0);
     return change;
+  }
+
+  // Loading counts from the latest change: at once for a sourcing one, else
+  // only if the posts haven't started moving in time. Once shown it stays.
+  #awaitUpdate(atOnce: boolean): void {
+    this.previewUpdated = false;
+    this.#clearLoadingTimer();
+    if (atOnce || this.updateLoading) {
+      this.updateLoading = true;
+      return;
+    }
+    this.loadingTimer = setTimeout(() => {
+      this.loadingTimer = null;
+      this.updateLoading = true;
+    }, RANKING_LOADING_DELAY_MS);
+  }
+
+  // For a run that starts for changes whose loading already ended.
+  #awaitUpdateIfIdle(): void {
+    if (!this.updateLoading && this.loadingTimer === null) {
+      this.#awaitUpdate(this.unshownSourcing.size > 0);
+    }
+  }
+
+  #clearLoadingTimer(): void {
+    if (this.loadingTimer) clearTimeout(this.loadingTimer);
+    this.loadingTimer = null;
+  }
+
+  #endLoading(): void {
+    this.#clearLoadingTimer();
+    this.updateLoading = false;
+  }
+
+  // A run is fetching or one is still to come.
+  #isUpdateWaiting(): boolean {
+    return this.activeRun !== null || this.#isPreviewDue();
   }
 
   // The pause counts from the latest call. Nothing is scheduled below desktop.
@@ -1322,8 +1392,13 @@ export class SettingsPage extends MobxLitElement {
   // desktop width one run starts, once saves finish, if one is still needed.
   #dropFailedChange(change: number): void {
     this.unshownChanges.delete(change);
+    this.unshownSourcing.delete(change);
     this.previewNeeded = this.unshownChanges.size > 0;
+    // A rejected change no longer counts towards loading.
+    const replacing = this.runOwed || (this.activeRun !== null && this.forcedRun);
+    if (this.unshownChanges.size === 0 && !replacing) this.#endLoading();
     if (!this.desktopLayoutQuery?.matches) return;
+    if (this.unshownChanges.size > 0) this.#awaitUpdateIfIdle();
     // The values went back, so a run under way no longer matches them.
     this.settingsRevision++;
     if (this.activeRun !== null) getSettingsPreviewStore()?.abandonRun();
@@ -1345,6 +1420,7 @@ export class SettingsPage extends MobxLitElement {
     const store = getSettingsPreviewStore();
     this.#dropPreviewRun();
     this.#forgetPendingRun();
+    this.#endLoading();
     if (store && this.movement && isOnMySky(this.movement)) store.acceptPreview(this.movement);
     this.movement = null;
     this.previewAnimationOperation++;
@@ -2159,6 +2235,8 @@ export class SettingsPage extends MobxLitElement {
     if (!store || !root || !(force || this.#isPreviewDue()) || this.activeRun !== null) {
       return;
     }
+    // Retry shows loading at once, whatever it replaces.
+    if (force) this.#awaitUpdate(true);
     if (this.#settingsBusy()) {
       // At desktop width the run waits: `updated` starts it.
       if (this.desktopLayoutQuery?.matches) {
@@ -2172,6 +2250,7 @@ export class SettingsPage extends MobxLitElement {
     this.#forgetPendingRun();
     const run = ++this.runSequence;
     this.activeRun = run;
+    this.forcedRun = forced;
     this.previewRunError = "";
     // The post list is about to change: the Why screen closes first.
     this.whyUri = null;
@@ -2200,6 +2279,7 @@ export class SettingsPage extends MobxLitElement {
     const stale = revision !== this.settingsRevision;
     if (!stale && accepted) {
       this.unshownChanges.clear();
+      this.unshownSourcing.clear();
       this.previewNeeded = false;
       this.#commitMovement(store);
       await this.#moveTo(store, accepted, isMobilePreview);
@@ -2209,11 +2289,13 @@ export class SettingsPage extends MobxLitElement {
       // The list on screen is one MySky accepted, whatever happened after it.
       this.#commitMovement(store, { keepError: true });
       void store.fillInDetails();
+      this.#endLoading();
     }
     this.previewPhase = this.movement ? "reordering" : this.settledPhase;
     this.#drainBaselineSyncQueue();
     if (!stale) return;
     this.runOwed ||= forced;
+    if (!this.#isPreviewDue()) this.#endLoading();
     // With a pause pending, its timer starts the next run instead.
     if (this.desktopLayoutQuery?.matches && this.pauseTimer === null) void this.#previewChanges();
   }
@@ -2300,23 +2382,34 @@ export class SettingsPage extends MobxLitElement {
         });
         if (isSuperseded()) return;
       }
+      // The posts start moving now, unless a newer change still waits.
+      if (!this.#isUpdateWaiting()) this.#endLoading();
       if (feed) await feed.animateTo(next.items, [...store.displayedItems]);
       if (isSuperseded()) return;
       this.movement = null;
+      const movementLine = this.#movementText();
       store.acceptPreview(next);
       this.settledPhase = "complete";
       // With a newer run under way, its movement must not be cut short by
       // details arriving for this list.
       if (this.activeRun === null) void store.fillInDetails();
       this.previewPhase = this.activeRun === null ? "complete" : "generating";
+      await this.updateComplete;
+      if (isSuperseded() || this.#isUpdateWaiting()) return;
+      this.previewUpdated = this.#movementText() === movementLine;
     } catch {
       if (isSuperseded()) return;
       this.movement = null;
+      if (!this.#isUpdateWaiting()) this.#endLoading();
       if (this.activeRun === null) this.previewRunError = REORDER_FAILED;
       this.previewPhase = this.activeRun === null ? this.settledPhase : "generating";
     } finally {
       this.#drainBaselineSyncQueue();
     }
+  }
+
+  #movementText(): string {
+    return this.renderRoot.querySelector(".preview-moves")?.textContent ?? "";
   }
 
   async #refreshCurrentFeed(): Promise<BaselineRefreshOutcome> {
