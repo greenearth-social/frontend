@@ -4108,6 +4108,21 @@ describe("SettingsPage", () => {
       expect(element.sheet).toBe("open");
     });
 
+    it("ends with a Back to Bluesky link that saves nothing", async () => {
+      const element = await mountOnPhone();
+      const link = element.shadowRoot?.querySelector<HTMLAnchorElement>(".back-to-bluesky");
+      expect(link?.target).toBe("_blank");
+      expect(link?.href).toMatch(/^https:\/\/bsky\.app\//);
+      link?.addEventListener("click", (event) => {
+        event.preventDefault();
+      });
+
+      link?.click();
+      await element.updateComplete;
+
+      expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
+    });
+
     it("has no handle or settings button at desktop width", async () => {
       const element = await mountSettings();
       expect(element.shadowRoot?.querySelector("sheet-handle, .settings-toggle")).toBeNull();

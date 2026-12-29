@@ -1340,6 +1340,30 @@ describe("settings feed movement presentation", () => {
     });
   });
 
+  it.each([
+    ["a phone", true, 0],
+    ["a desktop", false, 500],
+  ])("turning a page on %s leaves the list scrolled to %s", async (_name, phone, top) => {
+    const matchMedia = mockReducedMotion(phone);
+    const scroller = document.createElement("div");
+    scroller.className = "feed-scroll";
+    const element = document.createElement("settings-feed-preview");
+    element.items = Array.from({ length: 25 }, (_, index) => item(`post-${String(index + 1)}`));
+    scroller.appendChild(element);
+    document.body.appendChild(scroller);
+    await element.updateComplete;
+    scroller.scrollTop = 500;
+
+    element.shadowRoot
+      ?.querySelector<HTMLButtonElement>('button[aria-label="Next preview page"]')
+      ?.click();
+    await element.updateComplete;
+
+    expect(scroller.scrollTop).toBe(top);
+    matchMedia.mockRestore();
+    scroller.remove();
+  });
+
   it("paginates every returned item without showing hydration counts", async () => {
     const element = document.createElement("settings-feed-preview");
     element.items = Array.from({ length: 45 }, (_, index) => item(`post-${String(index + 1)}`));

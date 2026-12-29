@@ -541,6 +541,53 @@ export class SettingsFeedPreview extends LitElement {
       }
     }
 
+    @media (max-width: 1023px) {
+      /* A tap anywhere on a card opens "Why?", which has "Open in Bluesky":
+         one tab stop per post. */
+      .card-link {
+        display: none;
+      }
+
+      .rank-pill,
+      .why-btn {
+        position: static;
+      }
+
+      .why-btn::after {
+        z-index: 1;
+        inset: 0;
+      }
+
+      .pagination {
+        gap: 0.5rem;
+      }
+
+      .page-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.25rem;
+        padding: 0 0.75rem;
+      }
+
+      /* "‹ Prev · Page n of N · Next ›". */
+      .page-button.previous::after {
+        content: "Prev";
+      }
+
+      .page-button.next::before {
+        content: "Next";
+      }
+
+      .page-count::before {
+        content: "· ";
+      }
+
+      .page-count::after {
+        content: " ·";
+      }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       .card {
         transition: none;
@@ -837,7 +884,7 @@ export class SettingsFeedPreview extends LitElement {
         totalPages > 1
           ? html`<nav class="pagination" aria-label="Feed preview pagination">
               <button
-                class="page-button"
+                class="page-button previous"
                 type="button"
                 aria-label="Previous preview page"
                 ?disabled=${paginationDisabled || this.currentPage === 1}
@@ -847,9 +894,9 @@ export class SettingsFeedPreview extends LitElement {
               >
                 <wa-icon library="app" name="chevron-left"></wa-icon>
               </button>
-              <span>Page ${this.currentPage} of ${totalPages}</span>
+              <span class="page-count">Page ${this.currentPage} of ${totalPages}</span>
               <button
-                class="page-button"
+                class="page-button next"
                 type="button"
                 aria-label="Next preview page"
                 ?disabled=${paginationDisabled || this.currentPage === totalPages}
@@ -880,6 +927,12 @@ export class SettingsFeedPreview extends LitElement {
     if (nextPage === this.currentPage) return;
     this.currentPage = nextPage;
     this.renderedItems = this.pageItems(this.currentSlate, nextPage);
+    // On a phone the pager is at the end of a short list: start the new page at
+    // its top.
+    if (window.matchMedia("(max-width: 1023px)").matches) {
+      const scroller = this.closest(".feed-scroll");
+      if (scroller) scroller.scrollTop = 0;
+    }
   }
 
   private markImageFailed(url: string): void {

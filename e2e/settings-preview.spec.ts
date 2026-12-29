@@ -669,6 +669,30 @@ test("a new edit after Undo replaces Redo and Reset is one undoable action", asy
   await expect(freshness).toHaveValue("4");
 });
 
+test("the phone pager reads Prev and Next, and a new page starts at its top", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await openSettings(page);
+  const settings = page.locator("settings-page");
+  await releaseFreshness(page, "2");
+  const count = settings.getByText("Page 1 of 3", { exact: true });
+  await expect(count).toBeVisible({ timeout: 6_000 });
+  const content = (selector: string, pseudo: string) =>
+    settings
+      .locator(selector)
+      .evaluate((node, part) => getComputedStyle(node, part).content, pseudo);
+  expect(await content(".page-button.previous", "::after")).toBe('"Prev"');
+  expect(await content(".page-button.next", "::before")).toBe('"Next"');
+  expect(await content(".page-count", "::before")).toBe('"· "');
+
+  const scroller = settings.locator(".feed-scroll");
+  const nextPage = settings.getByRole("button", { name: "Next preview page" });
+  await nextPage.scrollIntoViewIfNeeded();
+  expect(await scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  await nextPage.click();
+  await expect(settings.getByText("Page 2 of 3", { exact: true })).toBeVisible();
+  expect(await scroller.evaluate((node) => node.scrollTop)).toBe(0);
+});
+
 test("preview pagination remains available and the baseline refreshes automatically", async ({
   page,
 }) => {
@@ -845,6 +869,22 @@ for (const width of [320, 960]) {
     // Focus moving into the feed brings a tall sheet down.
     await settings.locator("settings-feed-preview .why-btn").first().focus();
     await expect.poll(height).toBeCloseTo(open, 0);
+  });
+}
+
+for (const width of [320, 960]) {
+  test(`a tap anywhere on a preview post opens Why? at ${String(width)}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await openSettings(page);
+    const settings = page.locator("settings-page");
+    const post = settings.locator("settings-feed-preview .card").first();
+    // No second link over the card: one tab stop for each post.
+    await expect(post.locator(".card-link")).not.toBeVisible();
+
+    // The top left corner, far from the "Why?" button.
+    await post.click({ position: { x: 20, y: 20 } });
+    await expect(settings.locator("why-this-post")).toBeVisible();
+    expect(page.context().pages()).toHaveLength(1);
   });
 }
 
@@ -1550,7 +1590,6 @@ for (const width of [320, 390, 1600]) {
         const whyRect = why?.getBoundingClientRect();
         const after = why ? getComputedStyle(why, "::after") : null;
         const tapHeight = after ? Number.parseFloat(after.height) : 0;
-        const tapTop = whyRect ? whyRect.top + (whyRect.height - tapHeight) / 2 : 0;
         return {
           inside:
             !!pill &&
@@ -1560,9 +1599,8 @@ for (const width of [320, 390, 1600]) {
             pill.bottom <= cardRect.bottom,
           atRightEnd: !!pill && !!row && Math.abs(pill.right - row.right) <= 1,
           tapHeight,
-          // Inside the card's overflow: hidden box (the 1px border is outside it).
-          tapClipped:
-            tapTop < cardRect.top + 1 || tapTop + tapHeight > cardRect.bottom - 1 ? 1 : 0,
+          // The card inside its 1px border.
+          cardHeight: cardRect.height - 2,
           whyHeight: whyRect?.height ?? 0,
           pillHeight: pill?.height ?? 0,
         };
@@ -1599,7 +1637,8 @@ for (const width of [320, 390, 1600]) {
     if (width < 1024) {
       for (const pill of geometry.pills) {
         expect(pill.tapHeight).toBeGreaterThanOrEqual(44);
-        expect(pill.tapClipped).toBe(0);
+        // Below the desktop breakpoint "Why?" takes a tap anywhere on the card.
+        expect(Math.abs(pill.tapHeight - pill.cardHeight)).toBeLessThanOrEqual(1);
       }
     }
   });
