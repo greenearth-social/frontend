@@ -50,6 +50,17 @@ function mockReducedMotion(matches: boolean) {
   });
 }
 
+// Cards stacked in DOM order, 100px each, so a card that changes place slides.
+function stackCards() {
+  return vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      let top = 0;
+      for (let at = this.previousElementSibling; at; at = at.previousElementSibling) top += 100;
+      return { top, bottom: top + 100, height: 100 } as DOMRect;
+    });
+}
+
 describe("settings feed movement chip", () => {
   it("uses single chevrons while retaining the movement distance", () => {
     expect(movementChip({ kind: "down", delta: 1 })).toEqual({
@@ -179,6 +190,7 @@ describe("settings feed chips against the opening feed", () => {
     element.items = opening;
     document.body.appendChild(element);
     await element.updateComplete;
+    const rects = stackCards();
 
     try {
       const finished = element.animateTo(["c", "a", "b"].map(item));
@@ -202,6 +214,7 @@ describe("settings feed chips against the opening feed", () => {
         value: originalAnimate,
       });
       matchMedia.mockRestore();
+      rects.mockRestore();
       element.remove();
       vi.useRealTimers();
     }
@@ -570,6 +583,7 @@ describe("settings feed movement presentation", () => {
     element.items = ["a", "b", "c"].map(item);
     document.body.appendChild(element);
     await element.updateComplete;
+    const rects = stackCards();
 
     try {
       const finished = element.animateTo(["c", "b", "new"].map(item));
@@ -608,6 +622,7 @@ describe("settings feed movement presentation", () => {
       await element.updateComplete;
       expect(element.shadowRoot?.querySelector(".feed")?.classList).toContain("idle");
     } finally {
+      rects.mockRestore();
       element.remove();
       Object.defineProperty(HTMLElement.prototype, "animate", {
         configurable: true,
@@ -633,6 +648,7 @@ describe("settings feed movement presentation", () => {
     element.items = shown;
     document.body.appendChild(element);
     await element.updateComplete;
+    const rects = stackCards();
 
     try {
       const finished = element.animateTo(
@@ -649,6 +665,7 @@ describe("settings feed movement presentation", () => {
       await finished;
       expect(element.shadowRoot?.querySelector(".feed")?.classList).toContain("idle");
     } finally {
+      rects.mockRestore();
       element.remove();
       Object.defineProperty(HTMLElement.prototype, "animate", {
         configurable: true,
@@ -671,6 +688,7 @@ describe("settings feed movement presentation", () => {
     document.body.appendChild(element);
     await element.updateComplete;
     const fullFade = PREVIEW_ANIMATION_TIMINGS.fadeOut + deletionCascadeDelay(1, 2);
+    const rects = stackCards();
 
     try {
       const finished = element.animateTo(["d", "c"].map(item));
@@ -686,6 +704,7 @@ describe("settings feed movement presentation", () => {
       await vi.runAllTimersAsync();
       await finished;
     } finally {
+      rects.mockRestore();
       element.remove();
       Object.defineProperty(HTMLElement.prototype, "animate", {
         configurable: true,
@@ -889,7 +908,7 @@ describe("settings feed movement presentation", () => {
     });
   });
 
-  it("returns to the first page when a new preview replaces a later page", async () => {
+  it("stays on the page when a new preview replaces a later page", async () => {
     const before = Array.from({ length: 40 }, (_, index) => item(`post-${String(index + 1)}`));
     const after = [item("off-page-new"), ...before.slice(1)];
     const matchMedia = vi.spyOn(window, "matchMedia").mockReturnValue({
@@ -919,11 +938,9 @@ describe("settings feed movement presentation", () => {
       await element.updateComplete;
 
       expect(element.shadowRoot?.querySelector(".pagination")?.textContent).toContain(
-        "Page 1 of 2",
+        "Page 2 of 2",
       );
-      expect(element.shadowRoot?.querySelector<HTMLElement>(".card")?.dataset.uri).toBe(
-        "off-page-new",
-      );
+      expect(element.shadowRoot?.querySelector<HTMLElement>(".card")?.dataset.uri).toBe("post-21");
     } finally {
       animation.mockRestore();
       matchMedia.mockRestore();
@@ -1097,9 +1114,8 @@ describe("settings feed movement presentation", () => {
     const posts = (count: number, prefix = "post") =>
       Array.from({ length: count }, (_, index) => item(`${prefix}-${String(index + 1)}`));
 
-    async function mountList(items: FeedItemView[], keepsPlace = true) {
+    async function mountList(items: FeedItemView[]) {
       const element = document.createElement("settings-feed-preview");
-      element.keepsPlace = keepsPlace;
       element.items = items;
       document.body.appendChild(element);
       await element.updateComplete;
@@ -1179,12 +1195,8 @@ describe("settings feed movement presentation", () => {
         vi.useRealTimers();
       }
     }
-    async function move(
-      element: SettingsFeedPreview,
-      next: FeedItemView[],
-      options?: { keepPlace: boolean },
-    ) {
-      const pending = element.animateTo(next, undefined, options);
+    async function move(element: SettingsFeedPreview, next: FeedItemView[]) {
+      const pending = element.animateTo(next);
       await vi.runAllTimersAsync();
       await pending;
       await element.updateComplete;
@@ -1197,7 +1209,7 @@ describe("settings feed movement presentation", () => {
         await goToPage(element, 2);
         const next = [...before];
         next[20] = item("arrival");
-        const pending = element.animateTo(next, undefined, { keepPlace: true });
+        const pending = element.animateTo(next);
         await element.updateComplete;
 
         expect(uris(element, ".card.removed")).toEqual(["post-21"]);
@@ -1215,7 +1227,7 @@ describe("settings feed movement presentation", () => {
         const element = await mountList(posts(45));
         await goToPage(element, 3);
 
-        await move(element, posts(25), { keepPlace: true });
+        await move(element, posts(25));
 
         expect(pageLabel(element)).toBe("Page 2 of 2");
         expect(uris(element)).toHaveLength(5);
@@ -1223,35 +1235,20 @@ describe("settings feed movement presentation", () => {
       });
     });
 
-    it("returns to page 1 without the option", async () => {
-      await withMotion(async () => {
-        const element = await mountList(posts(45), false);
-        await goToPage(element, 2);
+    it("slides a card whose position changed but not its rank", async () => {
+      await withMotion(async (slides) => {
+        layout((uri) => (uri === "a" ? 300 : 100));
+        const element = await mountList(["a", "b", "c"].map(item));
 
-        await move(element, posts(45));
+        await move(element, ["d", "b", "c"].map(item));
 
-        expect(pageLabel(element)).toBe("Page 1 of 3");
+        expect(slides()).toEqual([
+          ["b", "translateY(200px)"],
+          ["c", "translateY(200px)"],
+        ]);
         element.remove();
       });
     });
-
-    it.each([
-      [true, [["b", "translateY(200px)"], ["c", "translateY(200px)"]]],
-      [false, []],
-    ])(
-      "slides a card whose position changed but not its rank: %s",
-      async (keepPlace, expected) => {
-        await withMotion(async (slides) => {
-          layout((uri) => (uri === "a" ? 300 : 100));
-          const element = await mountList(["a", "b", "c"].map(item), keepPlace);
-
-          await move(element, ["d", "b", "c"].map(item), { keepPlace });
-
-          expect(slides()).toEqual(expected);
-          element.remove();
-        });
-      },
-    );
 
     it("gives focus back to the same post's button after a reorder", async () => {
       const element = await mountList(["a", "b", "c"].map(item));
@@ -1331,34 +1328,40 @@ describe("settings feed movement presentation", () => {
       },
     );
 
-    it("leaves focus alone below desktop width", async () => {
-      const element = await mountList(["a", "b"].map(item), false);
-      whyButton(element, "a").focus();
-      whyButton(element, "a").blur();
+    it("focuses a Why? on screen for a post not on this page", async () => {
+      const rects = layout(() => 100, -100);
+      const element = await mountList(["a", "b"].map(item));
 
-      element.items = ["b", "a"].map(item);
-      await element.updateComplete;
+      element.focusWhyButton("elsewhere");
 
-      expect(element.shadowRoot?.activeElement).toBeNull();
+      expect(focusedPost(element)).toBe("b");
+      rects.mockRestore();
       element.remove();
     });
+  });
 
-    it.each([
-      [true, "b"],
-      [false, "a"],
-    ])(
-      "focuses a Why? on screen for a post not on this page, keeping its place: %s",
-      async (keepsPlace, expected) => {
-        const rects = layout(() => 100, -100);
-        const element = await mountList(["a", "b"].map(item), keepsPlace);
+  it.each([
+    ["a phone", true, 0],
+    ["a desktop", false, 500],
+  ])("turning a page on %s leaves the list scrolled to %s", async (_name, phone, top) => {
+    const matchMedia = mockReducedMotion(phone);
+    const scroller = document.createElement("div");
+    scroller.className = "feed-scroll";
+    const element = document.createElement("settings-feed-preview");
+    element.items = Array.from({ length: 25 }, (_, index) => item(`post-${String(index + 1)}`));
+    scroller.appendChild(element);
+    document.body.appendChild(scroller);
+    await element.updateComplete;
+    scroller.scrollTop = 500;
 
-        element.focusWhyButton("elsewhere");
+    element.shadowRoot
+      ?.querySelector<HTMLButtonElement>('button[aria-label="Next preview page"]')
+      ?.click();
+    await element.updateComplete;
 
-        expect(focusedPost(element)).toBe(expected);
-        rects.mockRestore();
-        element.remove();
-      },
-    );
+    expect(scroller.scrollTop).toBe(top);
+    matchMedia.mockRestore();
+    scroller.remove();
   });
 
   it("paginates every returned item without showing hydration counts", async () => {
