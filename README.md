@@ -219,11 +219,13 @@ The `docId` is the user's DID with the `did:plc:` prefix stripped.
 shared environment up, run it from `internal-tools/devenv`:
 
 ```sh
-./devctl exec frontend env FIRESTORE_EMULATOR_HOST=firebase:18080 npx vitest run src/test/firestore-rules.test.ts
+./devctl exec frontend env FIRESTORE_EMULATOR_HOST=firebase:18080 npm run test:rules
 ```
 
-The tests are skipped when `FIRESTORE_EMULATOR_HOST` is unset, including in
-`npm run test:unit` without it and in CI.
+`npm run test:rules` fails if any of the tests fails or is skipped.
+`npm run test:unit` skips them when `FIRESTORE_EMULATOR_HOST` is unset. CI starts
+its own Firestore emulator and runs `test:rules`, so a rule that breaks a test
+fails the `ci` check.
 
 ## Environment Variables
 
@@ -249,12 +251,13 @@ npm run typecheck    # tsc --noEmit
 npm run lint         # eslint . --ext .ts
 npm run format       # prettier --write "src/**/*.ts"
 npm run test:unit    # vitest run (happy-dom)
+npm run test:rules   # Firestore rules tests; needs the emulator
 npm run test:e2e     # playwright test (Chromium)
 npm run emulators    # Auth + Firestore + Functions emulators
 npm run emulators:firestore # Firestore only, including for API development
 ```
 
-CI pipeline runs: `lint` → `typecheck` → `test:unit` → `test:e2e` → `build`
+CI pipeline runs: `lint` → `typecheck` → `test:unit` → `test:rules` → `test:e2e` → `build`
 
 ## TypeScript Configuration
 

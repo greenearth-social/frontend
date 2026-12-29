@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   # -----------------------------------------------------------------------
-  # CI — lint, typecheck, unit tests, E2E, build.
+  # CI — lint, typecheck, unit tests, Firestore rules tests, E2E, build.
   # -----------------------------------------------------------------------
   ci:
     runs-on: ubuntu-latest
@@ -39,7 +39,24 @@ jobs:
 
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm run test:unit
+
+      # The rules tests need the Firestore emulator, so they run in their own step.
+      - name: Unit tests
+        run: npm run test:unit -- --exclude src/test/firestore-rules.test.ts
+
+      # Java and firebase-tools match the shared dev environment
+      # (internal-tools/devenv/images/nodedev); change them together.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # A demo project, so no credentials. The emulator ignores firebase.json's
+      # list of databases and starts without rules; the tests load firestore.rules.
+      - name: Firestore rules tests
+        run: |
+          npm i -g firebase-tools@14.27.0
+          firebase emulators:exec --only firestore --project demo-mysky-rules "npm run test:rules"
 
       - name: Install Playwright browsers
         run: npx playwright install chromium

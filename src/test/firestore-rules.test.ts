@@ -3,12 +3,13 @@
  * Security-rule tests for the feedback collection (#173) and the users
  * documents (#182).
  *
- * They need the Firestore emulator, and are skipped without it (as in CI).
+ * They need the Firestore emulator. `npm run test:unit` skips them without it;
+ * `npm run test:rules`, which CI runs, fails if any is skipped.
  * They load firestore.rules into a separate demo project, so they never read
  * or change the dev environment's own project. From internal-tools/devenv:
  *
  *   ./devctl exec frontend env FIRESTORE_EMULATOR_HOST=firebase:18080 \
- *     npx vitest run src/test/firestore-rules.test.ts
+ *     npm run test:rules
  */
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";

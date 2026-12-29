@@ -9,12 +9,13 @@ npm run typecheck    # tsc --noEmit
 npm run lint         # eslint . --ext .ts
 npm run format       # prettier --write "src/**/*.ts"
 npm run test:unit    # vitest run
+npm run test:rules   # Firestore rules tests; needs the emulator
 npm run test:e2e     # playwright test
 npm run emulators    # Auth + Firestore + Functions emulators
 npm run emulators:firestore # Firestore emulator for API development
 ```
 
-CI order: `lint` → `typecheck` → `test:unit` → `test:e2e` → `build`.
+CI order: `lint` → `typecheck` → `test:unit` → `test:rules` → `test:e2e` → `build`.
 
 ### Shared full-stack environment (`devctl`)
 
