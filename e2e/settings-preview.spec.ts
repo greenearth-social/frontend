@@ -780,6 +780,74 @@ for (const width of [320, 960]) {
   });
 }
 
+for (const width of [320, 960]) {
+  test(`the sheet tucks and expands by button, tap, drag and keys at ${String(width)}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await openSettings(page);
+    const settings = page.locator("settings-page");
+    const sheet = settings.locator(".controls-column");
+    const handle = settings.getByRole("button", { name: "Resize settings sheet" });
+    const height = async () => (await sheet.boundingBox())?.height ?? 0;
+    const feedBottom = async () => {
+      const box = await settings.locator(".preview-viewport").boundingBox();
+      return (box?.y ?? 0) + (box?.height ?? 0);
+    };
+    const open = 700 * 0.62;
+    const tall = 700 - 60;
+    await expect.poll(height).toBeCloseTo(open, 0);
+    expect((await handle.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+
+    // The header button: only the handle is left, and only it can take focus.
+    await settings.getByRole("button", { name: "Hide settings" }).click();
+    await expect.poll(height).toBeCloseTo(45, 0);
+    await expect(settings.getByRole("button", { name: "Undo last settings change" })).toHaveCount(0);
+    await expect(settings.locator(".page-content")).not.toBeVisible();
+    await expect(settings.getByRole("link", { name: /Back to Bluesky/ })).toHaveCount(0);
+    expect(await feedBottom()).toBeCloseTo(700 - 45, 0);
+
+    // A tap on the handle brings it back.
+    await handle.click();
+    await expect.poll(height).toBeCloseTo(open, 0);
+
+    // A drag moves it one height. The feed keeps its size under a tall sheet.
+    const drag = async (by: number) => {
+      const box = await handle.boundingBox();
+      if (!box) throw new Error("Expected the handle");
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y + by, { steps: 4 });
+      await page.mouse.up();
+    };
+    await drag(-80);
+    await expect.poll(height).toBeCloseTo(tall, 0);
+    expect(await feedBottom()).toBeCloseTo(700 - open, 0);
+    await drag(80);
+    await expect.poll(height).toBeCloseTo(open, 0);
+    await drag(80);
+    await expect.poll(height).toBeCloseTo(45, 0);
+
+    await handle.focus();
+    await page.keyboard.press("ArrowUp");
+    await expect.poll(height).toBeCloseTo(open, 0);
+    await page.keyboard.press("ArrowUp");
+    await expect.poll(height).toBeCloseTo(tall, 0);
+    await page.keyboard.press("Enter");
+    await expect.poll(height).toBeCloseTo(45, 0);
+    await page.keyboard.press("Space");
+    await expect.poll(height).toBeCloseTo(open, 0);
+    await page.keyboard.press("ArrowUp");
+    await expect.poll(height).toBeCloseTo(tall, 0);
+
+    // Focus moving into the feed brings a tall sheet down.
+    await settings.locator("settings-feed-preview .why-btn").first().focus();
+    await expect.poll(height).toBeCloseTo(open, 0);
+  });
+}
+
 test("the sheet's Undo and Redo keep their outline icons", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await openSettings(page);

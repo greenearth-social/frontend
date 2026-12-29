@@ -1497,6 +1497,10 @@ export const settingsPageStyles = css`
     .preview-surface {
       transition: none;
     }
+
+    .controls-column {
+      transition: none !important;
+    }
   }
 
   /* Phones: the preview is the page and the settings are a sheet over the
@@ -1538,8 +1542,41 @@ export const settingsPageStyles = css`
     .preview-title {
       min-width: 0;
       flex: 1;
-      margin-right: 36px;
       text-align: center;
+    }
+
+    .settings-toggle {
+      position: relative;
+      display: inline-flex;
+      width: 36px;
+      height: 36px;
+      flex: none;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      border: 0;
+      border-radius: 9999px;
+      background: transparent;
+      color: var(--color-text-default);
+      cursor: pointer;
+    }
+
+    /* 44px tap area around the 36px button. */
+    .settings-toggle::before {
+      position: absolute;
+      inset: -4px;
+      content: "";
+    }
+
+    .settings-toggle wa-icon {
+      width: 1.375rem;
+      height: 1.375rem;
+      font-size: 1.375rem;
+    }
+
+    .settings-toggle:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: var(--focus-ring-offset);
     }
 
     .preview-title h1 {
@@ -1567,6 +1604,27 @@ export const settingsPageStyles = css`
       border-bottom: 0;
       border-radius: 20px 20px 0 0;
       box-shadow: var(--shadow-menu);
+      transition: height 200ms ease;
+    }
+
+    /* Tucked: only the handle shows, and only it can take focus. */
+    :host([sheet="tucked"]) {
+      --sheet-height: calc(45px + env(safe-area-inset-bottom));
+    }
+
+    :host([sheet="tucked"]) .header-row,
+    :host([sheet="tucked"]) .page-content,
+    :host([sheet="tucked"]) .sheet-footer {
+      display: none;
+    }
+
+    :host([sheet="tucked"]) .sticky-header {
+      border-bottom: 0;
+    }
+
+    /* Tall: up to the header. The feed under it keeps its size. */
+    :host([sheet="tall"]) .controls-column {
+      height: calc(100dvh - 60px);
     }
 
     .header-row,
@@ -1580,7 +1638,7 @@ export const settingsPageStyles = css`
 
     .header-row {
       gap: 0.25rem;
-      padding: 0.5rem 1rem;
+      padding: 0 1rem 0.5rem;
     }
 
     .page-content {
@@ -1660,7 +1718,7 @@ export const settingsPageStyles = css`
   @media (max-width: 300px) {
     .header-row {
       gap: 0.125rem;
-      padding: 0.4rem 0.375rem 0.5rem;
+      padding-inline: 0.375rem;
     }
 
     h1,
@@ -1670,10 +1728,6 @@ export const settingsPageStyles = css`
 
     .hamburger-btn {
       width: 32px;
-    }
-
-    .preview-title {
-      margin-right: 32px;
     }
   }
 `;

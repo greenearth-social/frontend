@@ -32,6 +32,8 @@ import {
 import "../components/icon-range-slider";
 import "../components/settings-feed-preview";
 import "../components/why-this-post";
+import "../components/sheet-handle";
+import type { SheetHeight } from "../components/sheet-handle";
 import type { SettingsFeedPreview } from "../components/settings-feed-preview";
 import { renderSettingsDetailDialog } from "./settings-detail-dialog";
 import { BLOCK_CHECK_WARNING } from "../models/feed-empty-state";
@@ -234,6 +236,8 @@ export class SettingsPage extends MobxLitElement {
   @state() private previewFreshness: number | null = null;
   @state() private previewAuthorPenalty: number | null = null;
   @state() private previewTopicPenalty: number | null = null;
+  /** Below the desktop breakpoint, how far the settings sheet is up. */
+  @property({ reflect: true }) sheet: SheetHeight = "open";
   /** The post whose "Why? ›" screen is open in the preview, if any. */
   @state() private whyUri: string | null = null;
   /** Set when the open post went away while focus was inside its Why screen. */
@@ -367,6 +371,10 @@ export class SettingsPage extends MobxLitElement {
     }
     // The first change ends the arrival text.
     if (changed.has("previewNeeded") && this.previewNeeded) this.#endArrival();
+    // A save error is in the sheet: a tucked sheet opens so it is seen.
+    if (changed.has("settingsError") && this.settingsError && this.sheet === "tucked") {
+      this.sheet = "open";
+    }
   }
 
   #endArrival(): void {
@@ -472,6 +480,7 @@ export class SettingsPage extends MobxLitElement {
       this.varietyViewOpen = false;
       this.sourcesViewOpen = false;
       this.whyUri = null;
+      this.sheet = "open";
       this.#dropPreviewRun();
       this.#forgetPendingRun();
       this.#endLoading();
@@ -590,6 +599,16 @@ export class SettingsPage extends MobxLitElement {
     const controls = html`
         <div class="controls-column" ?inert=${whyCoversAll}>
           <div class="sticky-header">
+            ${
+              isDesktop
+                ? ""
+                : html`<sheet-handle
+                    .height=${this.sheet}
+                    @sheet-height=${(e: CustomEvent<{ height: SheetHeight }>) => {
+                      this.sheet = e.detail.height;
+                    }}
+                  ></sheet-handle>`
+            }
             <div class="header-row">
               ${isDesktop ? html`${menuButton}<h1>${tuneTitle}</h1>` : html`<h2>${tuneTitle}</h2>`}
               <div class="history-actions">
@@ -682,7 +701,16 @@ export class SettingsPage extends MobxLitElement {
     `;
 
     const feed = html`
-        <aside class="feed-column" aria-label="Feed preview">
+        <aside
+          class="feed-column"
+          aria-label="Feed preview"
+          @focusin=${(e: FocusEvent) => {
+            // Focus moving under a tall sheet brings it down. The header stays clear.
+            if (this.sheet === "tall" && !(e.target as Element).closest(".preview-header")) {
+              this.sheet = "open";
+            }
+          }}
+        >
           <div class="preview-header" ?inert=${whyCoversAll}>
             ${
               isDesktop
@@ -691,7 +719,19 @@ export class SettingsPage extends MobxLitElement {
                     <div class="preview-title">
                       <h1>Feed Preview</h1>
                       ${updateStatus}
-                    </div>`
+                    </div>
+                    <button
+                      class="settings-toggle"
+                      type="button"
+                      aria-label=${this.sheet === "tucked" ? "Show settings" : "Hide settings"}
+                      title=${this.sheet === "tucked" ? "Show settings" : "Hide settings"}
+                      aria-expanded=${this.sheet === "tucked" ? "false" : "true"}
+                      @click=${() => {
+                        this.sheet = this.sheet === "tucked" ? "open" : "tucked";
+                      }}
+                    >
+                      <wa-icon library="app" name="controls"></wa-icon>
+                    </button>`
             }
           </div>
           ${this.#renderMovementLine(previewStore, whyCoversAll)}
@@ -927,6 +967,7 @@ export class SettingsPage extends MobxLitElement {
     if (this.isLoading || this.#settingsBusy() || !store?.hasLoaded || !store.presetsLoaded) return;
     this.handledPresetLink = key;
     this.#clearRouteParam("preset");
+    if (this.sheet === "tucked") this.sheet = "open";
     void this.#applyPreset(key, "preset_link");
     this.renderRoot.querySelector(".preset-section")?.scrollIntoView({ block: "nearest" });
   }
@@ -1827,6 +1868,11 @@ export class SettingsPage extends MobxLitElement {
   }
 
   async #focusTuneControl(control: TuneControl): Promise<void> {
+    // Nothing in a tucked sheet can take focus.
+    if (this.sheet === "tucked") {
+      this.sheet = "open";
+      await this.updateComplete;
+    }
     let slider: IconRangeSlider | null | undefined;
     if (control === "author" || control === "topic") {
       // Random has no penalty controls.

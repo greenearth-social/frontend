@@ -3467,6 +3467,17 @@ describe("SettingsPage", () => {
       return element;
     }
 
+    it("opens a tucked sheet for a preset link", async () => {
+      const element = await mountSettings();
+      element.sheet = "tucked";
+      await element.updateComplete;
+
+      element.presetLink = "calmer";
+      await vi.waitFor(() => {
+        expect(element.sheet).toBe("open");
+      });
+    });
+
     it("shows the heading and four tiles in the api's order", async () => {
       const element = await mountSettings();
 
@@ -4004,6 +4015,102 @@ describe("SettingsPage", () => {
       const feed = element.shadowRoot?.querySelector("settings-feed-preview");
       expect(feed?.baselineItems).toBe(store.baselineItems);
       expect(feed?.shadowRoot?.querySelector(".feed")?.hasAttribute("aria-live")).toBe(false);
+    });
+  });
+
+  describe("the settings sheet on phones", () => {
+    const toggle = (element: SettingsElement): HTMLButtonElement => {
+      const button = element.shadowRoot?.querySelector<HTMLButtonElement>(".settings-toggle");
+      if (!button) throw new Error("The settings button was not rendered");
+      return button;
+    };
+    const focusIn = (element: SettingsElement, selector: string): void => {
+      element.shadowRoot
+        ?.querySelector(selector)
+        ?.dispatchEvent(new FocusEvent("focusin", { bubbles: true, composed: true }));
+    };
+    async function mountOnPhone(): Promise<SettingsElement> {
+      usePhoneWidth();
+      return mountSettings();
+    }
+
+    it("starts open, and the header button hides and shows it", async () => {
+      const element = await mountOnPhone();
+      expect(element.getAttribute("sheet")).toBe("open");
+      expect(toggle(element).getAttribute("aria-label")).toBe("Hide settings");
+      expect(toggle(element).getAttribute("aria-expanded")).toBe("true");
+
+      toggle(element).click();
+      await element.updateComplete;
+      expect(element.getAttribute("sheet")).toBe("tucked");
+      expect(toggle(element).getAttribute("aria-label")).toBe("Show settings");
+      expect(toggle(element).getAttribute("aria-expanded")).toBe("false");
+
+      toggle(element).click();
+      await element.updateComplete;
+      expect(element.getAttribute("sheet")).toBe("open");
+    });
+
+    it("takes the height its handle asks for", async () => {
+      const element = await mountOnPhone();
+      element.shadowRoot
+        ?.querySelector("sheet-handle")
+        ?.dispatchEvent(new CustomEvent("sheet-height", { detail: { height: "tall" } }));
+      await element.updateComplete;
+      expect(element.getAttribute("sheet")).toBe("tall");
+    });
+
+    it("comes down from tall when focus moves into the feed, not the header", async () => {
+      const element = await mountOnPhone();
+      element.sheet = "tall";
+      await element.updateComplete;
+
+      focusIn(element, ".hamburger-btn");
+      expect(element.sheet).toBe("tall");
+      focusIn(element, ".feed-scroll");
+      expect(element.sheet).toBe("open");
+    });
+
+    it("opens a tucked sheet for a save error", async () => {
+      testState.rootStore.preferencesStore.savePatch.mockResolvedValueOnce(false);
+      const element = await mountOnPhone();
+      await openVarietyView(element);
+      const freshness = slider(element, "Show posts from");
+      element.sheet = "tucked";
+      await element.updateComplete;
+
+      changeSlider(freshness, 2);
+      await vi.waitFor(() => {
+        expect(element.shadowRoot?.querySelector(".settings-error")).not.toBeNull();
+      });
+      expect(element.sheet).toBe("open");
+    });
+
+    it("opens a tucked sheet for a Your setting link", async () => {
+      vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+      const element = await mountOnPhone();
+      element.sheet = "tucked";
+      await element.updateComplete;
+
+      element.tuneControl = "tone";
+      await vi.waitFor(() => {
+        expect(element.sheet).toBe("open");
+      });
+    });
+
+    it("is open again after a feed switch", async () => {
+      const element = await mountOnPhone();
+      element.sheet = "tucked";
+      await element.updateComplete;
+
+      element.selectedAlgorithm = "best-of-friends";
+      await element.updateComplete;
+      expect(element.sheet).toBe("open");
+    });
+
+    it("has no handle or settings button at desktop width", async () => {
+      const element = await mountSettings();
+      expect(element.shadowRoot?.querySelector("sheet-handle, .settings-toggle")).toBeNull();
     });
   });
 
