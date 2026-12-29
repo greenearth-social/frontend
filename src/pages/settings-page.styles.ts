@@ -34,7 +34,6 @@ export const settingsPageStyles = css`
     background: var(--color-bluesky-bg);
   }
 
-  .update-preview-btn,
   .mobile-preview-btn,
   .history-btn {
     min-height: 36px;
@@ -47,17 +46,6 @@ export const settingsPageStyles = css`
     font-size: 0.75rem;
     font-weight: 700;
     cursor: pointer;
-  }
-
-  .update-preview-btn {
-    display: none;
-    min-height: 44px;
-    padding: 0.6rem 1.25rem;
-    border-color: var(--color-border-action);
-    background: var(--color-background-action);
-    color: var(--color-text-on-action);
-    font-size: 0.875rem;
-    white-space: nowrap;
   }
 
   .preview-progress {
@@ -168,19 +156,27 @@ export const settingsPageStyles = css`
     white-space: nowrap;
   }
 
+  /* Desktop only: the page doesn't render it below 1024 px. */
+  .preview-update-status {
+    margin: 0 auto;
+    color: var(--color-text-default);
+    font-size: 0.875rem;
+    font-weight: 700;
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+
   .history-btn:hover:not(:disabled) {
     border-color: var(--color-border-action);
     background: var(--color-background-surface-hover);
   }
 
-  .update-preview-btn:focus-visible,
   .mobile-preview-btn:focus-visible,
   .history-btn:focus-visible {
     outline: var(--focus-ring);
     outline-offset: var(--focus-ring-offset);
   }
 
-  .update-preview-btn:disabled,
   .mobile-preview-btn:disabled,
   .history-btn:disabled {
     color: var(--color-text-muted);
@@ -192,21 +188,10 @@ export const settingsPageStyles = css`
     opacity: 0.4;
   }
 
-  .update-preview-btn:disabled,
   .mobile-preview-btn:disabled {
     border-color: var(--color-border-default);
     background: var(--color-background-surface);
     box-shadow: none;
-  }
-
-  .update-preview-btn.is-generating:disabled {
-    padding-right: 1.75rem;
-    padding-left: 1rem;
-    border-color: var(--color-border-action);
-    background: var(--color-background-action);
-    color: var(--color-text-on-action);
-    cursor: progress;
-    opacity: 1;
   }
 
   .preview-header h2 {
@@ -297,6 +282,14 @@ export const settingsPageStyles = css`
     opacity: 0.24;
   }
 
+  /* Updates leave the scroll position alone: scroll anchoring would follow a
+     card that moves. */
+  @media (min-width: 1024px) {
+    .feed-scroll {
+      overflow-anchor: none;
+    }
+  }
+
   .preview-viewport.is-busy .feed-scroll {
     overflow: hidden;
     overscroll-behavior: none;
@@ -330,6 +323,11 @@ export const settingsPageStyles = css`
     font-size: 0.75rem;
     line-height: 1.35;
     text-align: center;
+  }
+
+  /* The empty live region stays in the page without the paragraph's margins. */
+  .preview-moves:empty {
+    margin: 0;
   }
 
   .move-part {
@@ -1735,35 +1733,6 @@ export const settingsPageStyles = css`
     .mobile-preview-row,
     .mobile-preview-btn {
       display: none;
-    }
-
-    .update-preview-btn {
-      position: absolute;
-      left: 50%;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      transform: translateX(-50%);
-    }
-
-    .update-preview-btn.is-status:disabled {
-      min-height: 0;
-      padding: 0;
-      border: 0;
-      border-radius: 0;
-      background: transparent;
-      color: var(--color-text-default);
-      font-size: 1.125rem;
-      font-weight: 700;
-      line-height: 1.1;
-      box-shadow: none;
-      cursor: default;
-      opacity: 1;
-    }
-
-    .update-preview-btn.is-status.is-generating:disabled {
-      padding-right: 1.75rem;
-      cursor: progress;
     }
   }
 

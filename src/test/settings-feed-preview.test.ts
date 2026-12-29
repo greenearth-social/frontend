@@ -310,6 +310,47 @@ async function render(
   return element;
 }
 
+describe("settings feed with no posts", () => {
+  const text = (element: HTMLElementTagNameMap["settings-feed-preview"]): string =>
+    element.shadowRoot?.textContent.trim() ?? "";
+
+  it("says there are no posts when there is no error", async () => {
+    const element = await render();
+
+    expect(text(element)).toBe("No posts are available for this feed yet.");
+    element.remove();
+  });
+
+  it("shows no text and announces nothing while there is an error", async () => {
+    const element = await render();
+    element.error = "preview unavailable";
+    await element.updateComplete;
+
+    expect(text(element)).toBe("");
+    expect(element.shadowRoot?.querySelector('[role="alert"]')).toBeNull();
+    element.remove();
+  });
+
+  it("still shows the loading text during a load, error or not", async () => {
+    const element = await render();
+    element.error = "preview unavailable";
+    element.loading = true;
+    await element.updateComplete;
+
+    expect(text(element)).toBe("Loading your current feed…");
+    element.remove();
+  });
+
+  it("keeps the posts it has while there is an error", async () => {
+    const element = await render(item("post"));
+    element.error = "preview unavailable";
+    await element.updateComplete;
+
+    expect(element.shadowRoot?.querySelectorAll(".card")).toHaveLength(1);
+    element.remove();
+  });
+});
+
 describe("settings feed post card", () => {
   it("shows the avatar, name, handle and post age", async () => {
     vi.useFakeTimers();
@@ -1050,6 +1091,274 @@ describe("settings feed movement presentation", () => {
       element.remove();
       vi.useRealTimers();
     }
+  });
+
+  describe("keeping the person's place", () => {
+    const posts = (count: number, prefix = "post") =>
+      Array.from({ length: count }, (_, index) => item(`${prefix}-${String(index + 1)}`));
+
+    async function mountList(items: FeedItemView[], keepsPlace = true) {
+      const element = document.createElement("settings-feed-preview");
+      element.keepsPlace = keepsPlace;
+      element.items = items;
+      document.body.appendChild(element);
+      await element.updateComplete;
+      return element;
+    }
+    const uris = (element: SettingsFeedPreview, selector = ".card") =>
+      [...(element.shadowRoot?.querySelectorAll<HTMLElement>(selector) ?? [])].map(
+        (card) => card.dataset.uri,
+      );
+    const pageLabel = (element: SettingsFeedPreview) =>
+      element.shadowRoot?.querySelector(".pagination span")?.textContent;
+    const pageButton = (element: SettingsFeedPreview, which: "Previous" | "Next") => {
+      const found = element.shadowRoot?.querySelector<HTMLButtonElement>(
+        `button[aria-label="${which} preview page"]`,
+      );
+      if (!found) throw new Error("No page button");
+      return found;
+    };
+    async function goToPage(element: SettingsFeedPreview, page: number) {
+      for (let at = 1; at < page; at++) {
+        pageButton(element, "Next").click();
+        await element.updateComplete;
+      }
+    }
+    const whyButton = (element: SettingsFeedPreview, uri: string) => {
+      const found = element.shadowRoot?.querySelector<HTMLButtonElement>(
+        `[data-uri="${uri}"] .why-btn`,
+      );
+      if (!found) throw new Error(`No Why? button for ${uri}`);
+      return found;
+    };
+    const focusedPost = (element: SettingsFeedPreview) =>
+      element.shadowRoot?.activeElement?.closest<HTMLElement>("[data-uri]")?.dataset.uri;
+
+    // Cards stacked in DOM order, each as tall as `height` says.
+    function layout(height: (uri: string) => number, offset = 0) {
+      return vi
+        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+        .mockImplementation(function (this: HTMLElement) {
+          const card = this.closest<HTMLElement>("[data-uri]");
+          let top = offset;
+          for (let at = card?.previousElementSibling; at; at = at.previousElementSibling) {
+            top += height((at as HTMLElement).dataset.uri ?? "");
+          }
+          const size = height(card?.dataset.uri ?? "");
+          return { top, bottom: top + size, height: size } as DOMRect;
+        });
+    }
+
+    // Runs `test` with full motion, recording which cards slide and from where.
+    async function withMotion(
+      test: (slides: () => [string | undefined, string][]) => Promise<void>,
+    ) {
+      vi.useFakeTimers();
+      const media = mockReducedMotion(false);
+      const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+      const animate = vi.fn(function (this: HTMLElement, frames: Keyframe[]) {
+        void frames;
+        return { finished: Promise.resolve(), cancel: vi.fn() } as unknown as Animation;
+      });
+      Object.defineProperty(HTMLElement.prototype, "animate", {
+        configurable: true,
+        value: animate,
+      });
+      try {
+        await test(() =>
+          animate.mock.calls.map((call, index) => [
+            (animate.mock.contexts[index] as HTMLElement).dataset.uri,
+            String(call[0][0]?.transform),
+          ]),
+        );
+      } finally {
+        if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
+        else delete (HTMLElement.prototype as Partial<HTMLElement>).animate;
+        media.mockRestore();
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+      }
+    }
+    async function move(
+      element: SettingsFeedPreview,
+      next: FeedItemView[],
+      options?: { keepPlace: boolean },
+    ) {
+      const pending = element.animateTo(next, undefined, options);
+      await vi.runAllTimersAsync();
+      await pending;
+      await element.updateComplete;
+    }
+
+    it("stays on the page and animates that page's posts", async () => {
+      await withMotion(async () => {
+        const before = posts(45);
+        const element = await mountList(before);
+        await goToPage(element, 2);
+        const next = [...before];
+        next[20] = item("arrival");
+        const pending = element.animateTo(next, undefined, { keepPlace: true });
+        await element.updateComplete;
+
+        expect(uris(element, ".card.removed")).toEqual(["post-21"]);
+        await vi.runAllTimersAsync();
+        await pending;
+        await element.updateComplete;
+        expect(pageLabel(element)).toBe("Page 2 of 3");
+        expect(uris(element)[0]).toBe("arrival");
+        element.remove();
+      });
+    });
+
+    it("goes to the last page when the new list has fewer", async () => {
+      await withMotion(async () => {
+        const element = await mountList(posts(45));
+        await goToPage(element, 3);
+
+        await move(element, posts(25), { keepPlace: true });
+
+        expect(pageLabel(element)).toBe("Page 2 of 2");
+        expect(uris(element)).toHaveLength(5);
+        element.remove();
+      });
+    });
+
+    it("returns to page 1 without the option", async () => {
+      await withMotion(async () => {
+        const element = await mountList(posts(45), false);
+        await goToPage(element, 2);
+
+        await move(element, posts(45));
+
+        expect(pageLabel(element)).toBe("Page 1 of 3");
+        element.remove();
+      });
+    });
+
+    it.each([
+      [true, [["b", "translateY(200px)"], ["c", "translateY(200px)"]]],
+      [false, []],
+    ])(
+      "slides a card whose position changed but not its rank: %s",
+      async (keepPlace, expected) => {
+        await withMotion(async (slides) => {
+          layout((uri) => (uri === "a" ? 300 : 100));
+          const element = await mountList(["a", "b", "c"].map(item), keepPlace);
+
+          await move(element, ["d", "b", "c"].map(item), { keepPlace });
+
+          expect(slides()).toEqual(expected);
+          element.remove();
+        });
+      },
+    );
+
+    it("gives focus back to the same post's button after a reorder", async () => {
+      const element = await mountList(["a", "b", "c"].map(item));
+      whyButton(element, "b").focus();
+      whyButton(element, "b").blur();
+
+      element.items = ["c", "a", "b"].map(item);
+      await element.updateComplete;
+
+      expect(focusedPost(element)).toBe("b");
+      element.remove();
+    });
+
+    it("gives the first visible Why? focus when the focused post left the page", async () => {
+      // The first card is scrolled above what is shown.
+      const rects = layout(() => 100, -100);
+      const element = await mountList(["a", "b", "c"].map(item));
+      whyButton(element, "c").focus();
+      whyButton(element, "c").blur();
+
+      element.items = ["a", "b"].map(item);
+      await element.updateComplete;
+
+      expect(focusedPost(element)).toBe("b");
+      rects.mockRestore();
+      element.remove();
+    });
+
+    it("gives a page button its focus back once it is enabled again", async () => {
+      const element = await mountList(posts(45));
+      pageButton(element, "Next").focus();
+      pageButton(element, "Next").blur();
+
+      element.loading = true;
+      await element.updateComplete;
+      expect(element.shadowRoot?.activeElement).toBeNull();
+      element.loading = false;
+      await element.updateComplete;
+
+      expect(element.shadowRoot?.activeElement).toBe(pageButton(element, "Next"));
+      element.remove();
+    });
+
+    it("gives a Why? focus when the page button is gone", async () => {
+      const element = await mountList(posts(45));
+      pageButton(element, "Next").focus();
+      pageButton(element, "Next").blur();
+
+      element.items = posts(5);
+      await element.updateComplete;
+
+      expect(focusedPost(element)).toBe("post-1");
+      element.remove();
+    });
+
+    it.each(["focus moved elsewhere", "a click landed elsewhere"])(
+      "does not take focus back after %s",
+      async (how) => {
+        const element = await mountList(["a", "b"].map(item));
+        const outside = document.createElement("button");
+        document.body.appendChild(outside);
+        whyButton(element, "a").focus();
+        if (how === "focus moved elsewhere") {
+          outside.focus();
+          outside.blur();
+        } else {
+          whyButton(element, "a").blur();
+          outside.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        }
+
+        element.items = ["b", "a"].map(item);
+        await element.updateComplete;
+
+        expect(element.shadowRoot?.activeElement).toBeNull();
+        outside.remove();
+        element.remove();
+      },
+    );
+
+    it("leaves focus alone below desktop width", async () => {
+      const element = await mountList(["a", "b"].map(item), false);
+      whyButton(element, "a").focus();
+      whyButton(element, "a").blur();
+
+      element.items = ["b", "a"].map(item);
+      await element.updateComplete;
+
+      expect(element.shadowRoot?.activeElement).toBeNull();
+      element.remove();
+    });
+
+    it.each([
+      [true, "b"],
+      [false, "a"],
+    ])(
+      "focuses a Why? on screen for a post not on this page, keeping its place: %s",
+      async (keepsPlace, expected) => {
+        const rects = layout(() => 100, -100);
+        const element = await mountList(["a", "b"].map(item), keepsPlace);
+
+        element.focusWhyButton("elsewhere");
+
+        expect(focusedPost(element)).toBe(expected);
+        rects.mockRestore();
+        element.remove();
+      },
+    );
   });
 
   it("paginates every returned item without showing hydration counts", async () => {

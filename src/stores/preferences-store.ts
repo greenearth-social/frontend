@@ -277,13 +277,32 @@ export class PreferencesStore {
   private accountId: string | null = null;
   private pendingSavePromisesByFeed = emptyPendingSavesByFeed();
   private saveQueueByFeed = emptySaveQueuesByFeed();
+  // What the api last confirmed per feed. A failed save rolls back to it.
+  private confirmedByFeed = defaultValuesByFeed();
+  private confirmedPresetByFeed = emptyPresetsByFeed();
+  // Saves in flight, per `feed:control` and `feed:preset`.
+  private savesInFlight = new Map<string, number>();
+  // Keys where a snapshot sync confirmed something the screen doesn't show.
+  private confirmedOffScreen = new Set<string>();
 
   constructor(root: RootStore) {
     this.root = root;
-    makeAutoObservable<PreferencesStore, "pendingSavePromisesByFeed" | "saveQueueByFeed">(this, {
+    makeAutoObservable<
+      PreferencesStore,
+      | "pendingSavePromisesByFeed"
+      | "saveQueueByFeed"
+      | "confirmedByFeed"
+      | "confirmedPresetByFeed"
+      | "savesInFlight"
+      | "confirmedOffScreen"
+    >(this, {
       root: false,
       pendingSavePromisesByFeed: false,
       saveQueueByFeed: false,
+      confirmedByFeed: false,
+      confirmedPresetByFeed: false,
+      savesInFlight: false,
+      confirmedOffScreen: false,
     });
   }
 
@@ -379,6 +398,7 @@ export class PreferencesStore {
           sourceWeights: { ...(controls.sourceWeights ?? current.sourceWeights) },
         };
         this.applyReportedPreset(LLM_PROMPT_FEED, preset);
+        this.confirmSaved(LLM_PROMPT_FEED, saved);
         this.llmStatusRequest++;
         this.llmPrompt = null;
         this.llmPromptFresh = false;
@@ -449,6 +469,7 @@ export class PreferencesStore {
           sourceWeights: { ...(controls.sourceWeights ?? current.sourceWeights) },
         };
         this.applyReportedPreset(LLM_PROMPT_FEED, preset);
+        this.confirmSaved(LLM_PROMPT_FEED, preferences[LLM_PROMPT_FEED] ?? {});
       });
       return true;
     } catch {
@@ -494,6 +515,7 @@ export class PreferencesStore {
             this.controlsByFeed[feedName] = Object.keys(feedValues)
               .map((property) => PROPERTY_CONTROLS[property as keyof Preferences])
               .filter((control): control is FeedControlName => control !== undefined);
+            this.confirmSaved(feedName, { ...this.valuesByFeed[feedName], preset });
           }
           loadedSuccessfully = true;
         }
@@ -583,6 +605,11 @@ export class PreferencesStore {
     this.loadPromise = null;
     this.pendingSavePromisesByFeed = emptyPendingSavesByFeed();
     this.saveQueueByFeed = emptySaveQueuesByFeed();
+    this.confirmedByFeed = defaultValuesByFeed();
+    this.confirmedPresetByFeed = emptyPresetsByFeed();
+    // A new map: a late save of the old account only counts down the old one.
+    this.savesInFlight = new Map();
+    this.confirmedOffScreen = new Set();
   }
 
   async save(
@@ -605,6 +632,7 @@ export class PreferencesStore {
     const version = ++this.saveSequence;
     this.saveVersions[key] = version;
     const generation = this.accountGeneration;
+    const finishSave = this.startSave(feedName, [control]);
     this.valuesByFeed[feedName] = optimisticValues;
     // A single control is always a manual change: it clears the preset.
     const presets = this.beginPresetChange(feedName, null, version);
@@ -633,15 +661,15 @@ export class PreferencesStore {
       }
     } catch (error) {
       if (generation === this.accountGeneration) {
-        this.rollBackPresetChange(feedName, version, presets.previous);
+        this.rollBackPresetChange(feedName, version);
       }
       if (generation === this.accountGeneration && version === this.saveVersions[key]) {
         const currentValues = clonePreferences(this.valuesFor(feedName));
-        const previousValue = previousValues[property];
+        const confirmedValue = this.confirmedByFeed[feedName][property];
         this.valuesByFeed[feedName] = {
           ...currentValues,
           [property]:
-            control === "source_weights" ? { ...(previousValue as SourceWeights) } : previousValue,
+            control === "source_weights" ? { ...(confirmedValue as SourceWeights) } : confirmedValue,
         };
         this.root.services.analyticsService.capture("feedControlChangeFailed", {
           ...controlEventProperties(control, previousValues, optimisticValues, origin, presets),
@@ -650,6 +678,8 @@ export class PreferencesStore {
         });
       }
       console.error("Failed to save preferences:", error);
+    } finally {
+      finishSave();
     }
   }
 
@@ -679,13 +709,64 @@ export class PreferencesStore {
     return this.presetFor(feedName);
   }
 
-  private rollBackPresetChange(
-    feedName: AlgorithmId,
-    version: number,
-    previous: PresetKey | null,
-  ): void {
+  private rollBackPresetChange(feedName: AlgorithmId, version: number): void {
     if (this.saveVersions[`${feedName}:preset`] === version) {
-      this.presetByFeed[feedName] = previous;
+      this.presetByFeed[feedName] = this.confirmedPresetByFeed[feedName];
+    }
+  }
+
+  // Call before the optimistic write. With no other save of a control (or of
+  // the feed, for the preset) in flight, the shown value is the confirmed one.
+  // Gives the function that ends the save.
+  private startSave(feedName: AlgorithmId, controls: FeedControlName[]): () => void {
+    const inFlight = this.savesInFlight;
+    const isIdle = (key: string): boolean => !inFlight.get(key) && !this.confirmedOffScreen.has(key);
+    const shown = clonePreferences(this.valuesFor(feedName));
+    for (const control of controls) {
+      if (!isIdle(`${feedName}:${control}`)) continue;
+      const property = CONTROL_PROPERTIES[control];
+      Object.assign(this.confirmedByFeed[feedName], { [property]: shown[property] });
+    }
+    if (isIdle(`${feedName}:preset`)) {
+      this.confirmedPresetByFeed[feedName] = this.presetFor(feedName);
+    }
+    const keys = [...controls, "preset"].map((name) => `${feedName}:${name}`);
+    for (const key of keys) inFlight.set(key, (inFlight.get(key) ?? 0) + 1);
+    return () => {
+      for (const key of keys) inFlight.set(key, (inFlight.get(key) ?? 0) - 1);
+    };
+  }
+
+  // Records an api answer: every control it holds, else the sent value.
+  private confirmSaved(
+    feedName: AlgorithmId,
+    saved: SavedFeedPreferences,
+    sent: FeedPreferences = {},
+  ): void {
+    const confirmed = this.confirmedByFeed[feedName];
+    for (const property of Object.values(CONTROL_PROPERTIES)) {
+      const value = saved[property] ?? sent[property];
+      if (value === undefined) continue;
+      Object.assign(confirmed, {
+        [property]: typeof value === "object" ? { ...value } : value,
+      });
+      this.confirmedOffScreen.delete(`${feedName}:${PROPERTY_CONTROLS[property] ?? ""}`);
+    }
+    this.confirmedPresetByFeed[feedName] = saved.preset ?? null;
+    this.confirmedOffScreen.delete(`${feedName}:preset`);
+  }
+
+  // A snapshot sync leaves the screen alone, so the next save must not take
+  // the shown value over what the sync just confirmed.
+  private markConfirmedOffScreen(feedName: AlgorithmId): void {
+    // Every control: the answer holds more than the sync sent.
+    for (const control of Object.keys(CONTROL_PROPERTIES) as FeedControlName[]) {
+      if (controlChanged(control, this.confirmedByFeed[feedName], this.valuesFor(feedName))) {
+        this.confirmedOffScreen.add(`${feedName}:${control}`);
+      }
+    }
+    if (this.confirmedPresetByFeed[feedName] !== this.presetFor(feedName)) {
+      this.confirmedOffScreen.add(`${feedName}:preset`);
     }
   }
 
@@ -716,13 +797,21 @@ export class PreferencesStore {
     };
     // Re-sending the values must not clear the preset they still make up.
     const preset = this.presetFor(feedName);
+    const controls = (Object.keys(snapshot) as Array<keyof Preferences>)
+      .map((property) => PROPERTY_CONTROLS[property])
+      .filter((control): control is FeedControlName => control !== undefined);
+    const finishSave = this.startSave(feedName, controls);
     const operation = (async (): Promise<boolean> => {
       try {
         await this.enqueuePreferencePatch(feedName, snapshot, preset);
-        return generation === this.accountGeneration;
+        if (generation !== this.accountGeneration) return false;
+        this.markConfirmedOffScreen(feedName);
+        return true;
       } catch (error) {
         console.error("Failed to synchronize preference snapshot:", error);
         return false;
+      } finally {
+        finishSave();
       }
     })();
     return this.trackPendingSave(feedName, operation);
@@ -806,6 +895,7 @@ export class PreferencesStore {
     for (const control of changedControls) {
       this.saveVersions[`${feedName}:${control}`] = version;
     }
+    const finishSave = this.startSave(feedName, patchControls);
     this.valuesByFeed[feedName] = optimisticValues;
     const presets = this.beginPresetChange(feedName, preset, version);
 
@@ -842,17 +932,17 @@ export class PreferencesStore {
     } catch (error) {
       if (generation === this.accountGeneration) {
         capturePick(false);
-        this.rollBackPresetChange(feedName, version, presets.previous);
+        this.rollBackPresetChange(feedName, version);
         const currentValues = clonePreferences(this.valuesFor(feedName));
         for (const control of changedControls) {
           if (this.saveVersions[`${feedName}:${control}`] !== version) continue;
           const property = CONTROL_PROPERTIES[control];
-          const previousValue = previousValues[property];
+          const confirmedValue = this.confirmedByFeed[feedName][property];
           Object.assign(currentValues, {
             [property]:
               control === "source_weights"
-                ? { ...(previousValue as SourceWeights) }
-                : previousValue,
+                ? { ...(confirmedValue as SourceWeights) }
+                : confirmedValue,
           });
           this.root.services.analyticsService.capture("feedControlChangeFailed", {
             ...controlEventProperties(
@@ -870,6 +960,8 @@ export class PreferencesStore {
       }
       console.error("Failed to save preferences:", error);
       return false;
+    } finally {
+      finishSave();
     }
   }
 
@@ -945,6 +1037,7 @@ export class PreferencesStore {
     const patch: FeedPreferences = {};
     const version = ++this.saveSequence;
     const generation = this.accountGeneration;
+    const finishSave = this.startSave(feedName, patchControls);
 
     for (const control of patchControls) {
       const property = CONTROL_PROPERTIES[control];
@@ -990,18 +1083,18 @@ export class PreferencesStore {
       return true;
     } catch (error) {
       if (generation === this.accountGeneration) {
-        this.rollBackPresetChange(feedName, version, presets.previous);
+        this.rollBackPresetChange(feedName, version);
         const rolledBackValues = clonePreferences(this.valuesFor(feedName));
         for (const control of changedControls) {
           const key = `${feedName}:${control}`;
           if (this.saveVersions[key] !== version) continue;
           const property = CONTROL_PROPERTIES[control];
-          const previousValue = previousValues[property];
+          const confirmedValue = this.confirmedByFeed[feedName][property];
           Object.assign(rolledBackValues, {
             [property]:
               control === "source_weights"
-                ? { ...(previousValue as SourceWeights) }
-                : previousValue,
+                ? { ...(confirmedValue as SourceWeights) }
+                : confirmedValue,
           });
           this.root.services.analyticsService.capture("feedControlChangeFailed", {
             ...controlEventProperties(
@@ -1019,6 +1112,8 @@ export class PreferencesStore {
       }
       console.error("Failed to restore default preferences:", error);
       return false;
+    } finally {
+      finishSave();
     }
   }
 
@@ -1032,7 +1127,12 @@ export class PreferencesStore {
       // A request can remain queued after sign-out while an earlier save is in
       // flight. Do not let that stale callback use the next account's token.
       if (generation !== this.accountGeneration) return patch;
-      return this.root.services.feedApiService.patchPreferences(feedName, patch, preset);
+      return this.root.services.feedApiService
+        .patchPreferences(feedName, patch, preset)
+        .then((saved) => {
+          if (generation === this.accountGeneration) this.confirmSaved(feedName, saved, patch);
+          return saved;
+        });
     });
     this.saveQueueByFeed[feedName] = request.then(
       () => undefined,

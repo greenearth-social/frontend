@@ -421,9 +421,53 @@ describe("SettingsPreviewStore", () => {
     await store.retryBlockCheck(patch, () => true);
 
     expect(store.blockCheckExpired).toBe(true);
-    expect(store.blockRetryError).toContain("Update preview");
+    expect(store.blockRetryError).toBe("This preview expired. Select Retry to generate it again.");
     expect(createFeedPreview).toHaveBeenCalledTimes(1);
     expect(acceptFeedPreview).not.toHaveBeenCalled();
+  });
+
+  it("asks for Retry when the opening feed snapshot expires", async () => {
+    const { root, listFeeds, getFeedDetail } = harness();
+    listFeeds.mockResolvedValue({
+      feeds: [
+        { feedName: "your-feed", requestId: "served-1", generatedAt: new Date().toISOString() },
+      ],
+    });
+    const partial = detail("served-1", []);
+    partial.filteringCounts.blockCheckUnavailableCount = 1;
+    getFeedDetail
+      .mockResolvedValueOnce(partial)
+      .mockRejectedValueOnce(new FeedApiError(404, "Feed not found"));
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+
+    await store.retryBlockCheck({ freshness: 2 }, () => true);
+
+    expect(store.blockRetryError).toBe(
+      "This feed snapshot has expired. Select Retry to load posts.",
+    );
+  });
+
+  it("asks for Retry when a re-read preview can't reach MySky", async () => {
+    const { root, getFeedPreview, acceptFeedPreview } = harness();
+    const store = new SettingsPreviewStore(root);
+    await store.activateFeed("your-feed");
+    const patch = { freshness: 2 };
+    const partial = detail("preview-1", []);
+    partial.filteringCounts.blockCheckUnavailableCount = 1;
+    getFeedPreview
+      .mockResolvedValueOnce(partial)
+      .mockResolvedValueOnce(detail("preview-1", ["recovered"]));
+    acceptFeedPreview.mockRejectedValueOnce(new Error("offline"));
+    const generated = await store.preview(patch);
+    if (!generated) throw new Error("Expected a partial preview");
+    store.acceptPreview(generated);
+
+    await store.retryBlockCheck(patch, () => true);
+
+    expect(store.blockRetryError).toBe(
+      "Preview could not be synchronized with MySky. Select Retry to try again.",
+    );
   });
 
   it("regenerates on an explicit Preview when blocks change the cached slate", async () => {
@@ -486,7 +530,30 @@ describe("SettingsPreviewStore", () => {
     await expect(store.preview({ freshness: 2 })).resolves.toBeNull();
 
     expect(store.displayedItems.map((item) => item.atUri)).toEqual(["a", "b", "c"]);
-    expect(store.error).toBe("preview unavailable");
+    expect(store.error).toBe("Something went wrong. Please try again.");
+  });
+
+  it.each([
+    ["a server error", new FeedApiError(500, 'API 500: {"detail":"test"}')],
+    ["a network failure", new TypeError("Failed to fetch")],
+  ])("shows its own message, not the raw text, after %s", async (_name, failure) => {
+    const { root, createFeedPreview, acceptFeedPreview, listFeeds } = harness();
+    const shown = "Something went wrong. Please try again.";
+    const store = new SettingsPreviewStore(root);
+    listFeeds.mockRejectedValueOnce(failure);
+    await store.activateFeed("your-feed");
+    expect(store.error).toBe(shown);
+
+    await store.activateFeed("best-of-friends");
+    createFeedPreview.mockRejectedValueOnce(failure);
+    await store.preview({ freshness: 2 });
+    expect(store.error).toBe(shown);
+
+    const preview = await store.preview({ freshness: 2 });
+    if (!preview) throw new Error("Expected a preview");
+    acceptFeedPreview.mockRejectedValueOnce(failure);
+    await store.acceptGeneratedPreview(preview, { freshness: 2 });
+    expect(store.error).toBe(shown);
   });
 
   it("retries the same preview snapshot when hydration is partial", async () => {
@@ -590,7 +657,10 @@ describe("SettingsPreviewStore", () => {
     await expect(store.preview({ freshness: 2 })).resolves.toBeNull();
 
     expect(store.displayedItems.map((item) => item.atUri)).toEqual(["a", "b", "c"]);
-    expect(store.error).toContain("Liked by Following");
+    // The store's own message is shown as written.
+    expect(store.error).toBe(
+      "Preview could not load Liked by Following posts. Your current preview was kept; try again.",
+    );
   });
 
   it("accepts a truthful empty source and explains it", async () => {
@@ -832,6 +902,118 @@ describe("SettingsPreviewStore", () => {
     expect(acceptFeedPreview).not.toHaveBeenCalled();
     expect(store.activeFeed).toBe("random");
     expect(store.displayedItems.map((item) => item.atUri)).toEqual(randomItems);
+  });
+});
+
+describe("SettingsPreviewStore abandoned runs", () => {
+  const patch: FeedPreferences = { freshness: 2 };
+
+  async function ready() {
+    const mocks = harness();
+    const store = new SettingsPreviewStore(mocks.root);
+    await store.activateFeed("your-feed");
+    return { ...mocks, store };
+  }
+
+  async function generated(store: SettingsPreviewStore): Promise<GeneratedSettingsPreview> {
+    const preview = await store.preview(patch);
+    if (!preview) throw new Error("Expected a preview");
+    return preview;
+  }
+
+  it("shows no error for a preview that fails", async () => {
+    const { store, createFeedPreview } = await ready();
+    createFeedPreview.mockImplementationOnce(() => {
+      store.abandonRun();
+      return Promise.reject(new Error("preview unavailable"));
+    });
+
+    await expect(store.preview(patch)).resolves.toBeNull();
+
+    expect(store.error).toBeNull();
+    expect(store.isGenerating).toBe(false);
+  });
+
+  it.each([
+    ["conflicts", new FeedApiError(409, "conflict")],
+    ["fails", new Error("accept failed")],
+  ])("shows no error and no conflict when an accept %s", async (_name, failure) => {
+    const { store, acceptFeedPreview } = await ready();
+    const preview = await generated(store);
+    acceptFeedPreview.mockImplementationOnce(() => {
+      store.abandonRun();
+      return Promise.reject(failure);
+    });
+
+    await expect(store.acceptGeneratedPreview(preview, patch)).resolves.toBeNull();
+
+    expect(store.error).toBeNull();
+    expect(store.acceptanceConflict).toBe(false);
+  });
+
+  it("gives back a preview whose accept succeeds", async () => {
+    const { store, acceptFeedPreview } = await ready();
+    const preview = await generated(store);
+    acceptFeedPreview.mockImplementationOnce(() => {
+      store.abandonRun();
+      return Promise.resolve({});
+    });
+
+    await expect(store.acceptGeneratedPreview(preview, patch)).resolves.toEqual(preview);
+  });
+
+  it("generates no new preview for an accept of an expired one", async () => {
+    const { store, acceptFeedPreview, createFeedPreview } = await ready();
+    const preview = await generated(store);
+    createFeedPreview.mockClear();
+    acceptFeedPreview.mockImplementationOnce(() => {
+      store.abandonRun();
+      return Promise.reject(new FeedApiError(404, "expired"));
+    });
+
+    await expect(store.acceptGeneratedPreview(preview, patch)).resolves.toBeNull();
+
+    expect(createFeedPreview).not.toHaveBeenCalled();
+  });
+
+  it("does not accept a preview regenerated for an expired one", async () => {
+    const { store, acceptFeedPreview, createFeedPreview } = await ready();
+    const preview = await generated(store);
+    acceptFeedPreview.mockClear();
+    acceptFeedPreview.mockRejectedValueOnce(new FeedApiError(404, "expired"));
+    createFeedPreview.mockImplementationOnce(() => {
+      store.abandonRun();
+      return Promise.resolve({ requestId: "preview-1" });
+    });
+
+    await expect(store.acceptGeneratedPreview(preview, patch)).resolves.toBeNull();
+
+    expect(acceptFeedPreview).toHaveBeenCalledOnce();
+  });
+
+  it("generates no new preview when a cached one is gone", async () => {
+    const { store, createFeedPreview, getFeedPreview } = await ready();
+    await generated(store);
+    createFeedPreview.mockClear();
+    getFeedPreview.mockImplementationOnce(() => {
+      store.abandonRun();
+      return Promise.reject(new FeedApiError(404, "gone"));
+    });
+
+    await expect(store.preview(patch)).resolves.toBeNull();
+
+    expect(createFeedPreview).not.toHaveBeenCalled();
+  });
+
+  it("keeps a newer run's error when a list is committed", async () => {
+    const { store } = await ready();
+    const preview = await generated(store);
+    store.error = "newer failure";
+
+    store.acceptPreview(preview, { keepError: true });
+
+    expect(store.error).toBe("newer failure");
+    expect(store.displayedItems).toEqual(preview.items);
   });
 });
 
