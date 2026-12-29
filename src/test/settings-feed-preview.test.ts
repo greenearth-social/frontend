@@ -291,15 +291,17 @@ describe("settings feed content badges", () => {
     expect(countedMediaLabels(item("text"))).toEqual([]);
   });
 
-  it("keeps the source pill and shows no media label pills", async () => {
+  it("shows no source tag and no media label pills", async () => {
     const mediaItem = item("media-card");
     mediaItem.mediaLabels = ["image"];
     mediaItem.imageUrls = ["one.jpg"];
-    const element = await render(mediaItem);
+    const partial = item("partial-card");
+    partial.isPartial = true;
+    const element = await render(mediaItem, partial);
 
-    expect(element.shadowRoot?.querySelector(".metadata .candidate-pill")?.textContent).toBe(
-      "Author/Topic",
-    );
+    expect(element.shadowRoot?.querySelectorAll(".card")).toHaveLength(2);
+    expect(element.shadowRoot?.querySelector(".source-pill, .candidate-pill")).toBeNull();
+    expect(element.shadowRoot?.textContent).not.toContain("Author/Topic");
     expect(element.shadowRoot?.querySelector(".content-pill, .content-row")).toBeNull();
     expect(element.shadowRoot?.textContent).not.toContain("1 image");
     expect(SettingsFeedPreview.styles.cssText).toContain(
