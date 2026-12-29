@@ -682,7 +682,9 @@ test("the phone pager reads Prev and Next, and a new page starts at its top", as
       .evaluate((node, part) => getComputedStyle(node, part).content, pseudo);
   expect(await content(".page-button.previous", "::after")).toBe('"Prev"');
   expect(await content(".page-button.next", "::before")).toBe('"Next"');
-  expect(await content(".page-count", "::before")).toBe('"· "');
+  await expect(settings.locator(".pagination")).not.toContainText("·");
+  expect(await content(".pagination > span", "::before")).toBe("none");
+  expect(await content(".pagination > span", "::after")).toBe("none");
 
   const scroller = settings.locator(".feed-scroll");
   const nextPage = settings.getByRole("button", { name: "Next preview page" });
@@ -1823,6 +1825,78 @@ test("Why? covers the whole screen at 390px; Back returns to the preview and You
   await expect(settings.locator("why-this-post")).toHaveCount(0);
   await expect(settings.locator(".feed-column")).toBeVisible();
   await expect(page.getByRole("slider", { name: "Source", exact: true })).toBeFocused();
+});
+
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`Your setting from a tucked sheet shows the slider under the sheet's header, motion: ${reducedMotion}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion });
+    const settings = await runFreshness2Preview(page, 390, 700);
+    const posts = settings.locator("settings-feed-preview .card");
+    const back = settings.getByRole("button", { name: "Back to settings from Variety & time window" });
+    await back.click();
+
+    for (const [control, name] of [
+      ["source", "Source"],
+      ["tone", "Tone"],
+      ["politics", "Politics multiplier"],
+      ["author", "Same person again"],
+    ] as const) {
+      await settings.getByRole("button", { name: "Hide settings" }).click();
+      const link = settings.locator(`why-this-post .setting-link[data-control="${control}"]`);
+      // The first post whose Why screen has this setting.
+      let found = false;
+      for (let index = 0; index < (await posts.count()) && !found; index++) {
+        await posts.nth(index).click({ position: { x: 20, y: 20 } });
+        await expect(settings.locator("why-this-post .step").first()).toBeVisible();
+        found = (await link.count()) > 0;
+        if (!found) await settings.getByRole("button", { name: BACK_FROM_WHY }).click();
+      }
+      expect(found, `a post with the ${control} setting`).toBe(true);
+      await link.click();
+
+      const input = page.getByRole("slider", { name, exact: true });
+      await expect(input).toBeFocused();
+      const slider = settings.locator("icon-range-slider").filter({ has: input });
+      const header = settings.locator(".controls-column .sticky-header");
+      // How far the slider reaches past either edge of what the open sheet shows.
+      const hidden = async () => {
+        const box = await slider.boundingBox();
+        const top = await header.boundingBox();
+        if (!box || !top) return Number.POSITIVE_INFINITY;
+        return Math.max(top.y + top.height - box.y, box.y + box.height - 700);
+      };
+      await expect
+        .poll(async () => (await settings.locator(".controls-column").boundingBox())?.height)
+        .toBeCloseTo(700 * 0.62, 0);
+      await expect.poll(hidden, { message: name }).toBeLessThanOrEqual(0);
+    }
+  });
+}
+
+test("widening past 1024px and back keeps the preview's page, place and focus", async ({ page }) => {
+  const settings = await runFreshness2Preview(page, 960, 700);
+  const scroller = settings.locator(".feed-scroll");
+  await settings.getByRole("button", { name: "Next preview page" }).click();
+  await expect(settings.getByText("Page 2 of 3", { exact: true })).toBeVisible();
+  await scroller.evaluate((element) => {
+    element.scrollTop = 300;
+  });
+  const key = await settings.locator("settings-feed-preview").evaluate((host) => {
+    const card = host.shadowRoot?.querySelectorAll<HTMLElement>(".card")[2];
+    card?.querySelector<HTMLElement>(".why-btn")?.focus({ preventScroll: true });
+    return card?.dataset["uri"]?.split("/").pop() ?? "";
+  });
+  expect(await focusedWhyKey(settings)).toBe(key);
+
+  for (const width of [1100, 960]) {
+    await page.setViewportSize({ width, height: 700 });
+    await expect(settings.locator(".settings-toggle")).toHaveCount(width < 1024 ? 1 : 0);
+    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(300);
+    await expect.poll(() => focusedWhyKey(settings)).toBe(key);
+    await expect(settings.getByText("Page 2 of 3", { exact: true })).toBeVisible();
+  }
 });
 
 for (const width of [320, 390, 1024, 1600]) {

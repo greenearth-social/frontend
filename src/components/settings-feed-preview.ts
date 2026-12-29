@@ -570,21 +570,13 @@ export class SettingsFeedPreview extends LitElement {
         padding: 0 0.75rem;
       }
 
-      /* "‹ Prev · Page n of N · Next ›". */
+      /* "‹ Prev", "Page n of N", "Next ›". */
       .page-button.previous::after {
         content: "Prev";
       }
 
       .page-button.next::before {
         content: "Next";
-      }
-
-      .page-count::before {
-        content: "· ";
-      }
-
-      .page-count::after {
-        content: " ·";
       }
     }
 
@@ -894,7 +886,7 @@ export class SettingsFeedPreview extends LitElement {
               >
                 <wa-icon library="app" name="chevron-left"></wa-icon>
               </button>
-              <span class="page-count">Page ${this.currentPage} of ${totalPages}</span>
+              <span>Page ${this.currentPage} of ${totalPages}</span>
               <button
                 class="page-button next"
                 type="button"

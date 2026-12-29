@@ -317,8 +317,25 @@ export class SettingsPage extends MobxLitElement {
     // The Why screen covers the whole page on a phone and only the posts on
     // desktop, so it closes when the layout changes.
     this.whyUri = null;
+    const restorePlace = this.#notePlace();
     this.requestUpdate();
+    void this.updateComplete.then(restorePlace);
   };
+
+  // Crossing the desktop breakpoint moves a column in the page, which drops the
+  // preview's scroll position and the focus. Note both, to put them back.
+  #notePlace(): () => void {
+    const scrollTop = this.renderRoot.querySelector(".feed-scroll")?.scrollTop ?? 0;
+    let focused = this.shadowRoot?.activeElement ?? null;
+    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+    return () => {
+      const scroller = this.renderRoot.querySelector(".feed-scroll");
+      if (scroller) scroller.scrollTop = scrollTop;
+      if (focused instanceof HTMLElement && focused.isConnected) {
+        focused.focus({ preventScroll: true });
+      }
+    };
+  }
 
   static styles = settingsPageStyles;
 
@@ -1892,8 +1909,19 @@ export class SettingsPage extends MobxLitElement {
     }
     if (!slider) return;
     await slider.updateComplete;
+    if (!this.desktopLayoutQuery?.matches) await this.#sheetAtHeight();
     slider.scrollIntoView({ block: "center" });
     slider.focus({ preventScroll: true });
+  }
+
+  // A sheet on its way up is still short: centring in it now would leave the
+  // control under its header. With reduced motion there is nothing to wait for.
+  async #sheetAtHeight(): Promise<void> {
+    await this.updateComplete;
+    const sheet = this.renderRoot.querySelector(".controls-column");
+    const moving = sheet && "getAnimations" in sheet ? sheet.getAnimations() : [];
+    // A height change that is cut short rejects: carry on from where it is.
+    await Promise.all(moving.map((animation) => animation.finished.catch(() => undefined)));
   }
 
   async #openVarietyView(): Promise<void> {
