@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   # -----------------------------------------------------------------------
-  # CI — lint, typecheck, unit tests, E2E, build.
+  # CI — lint, typecheck, unit tests, Firestore rules tests, E2E, build.
   # -----------------------------------------------------------------------
   ci:
     runs-on: ubuntu-latest

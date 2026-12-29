@@ -10,8 +10,9 @@ Git push to main
     ▼
 ┌─────────────────────────────────────────────────┐
 │ CI job                                          │
-│  lint → typecheck → unit tests → build frontend │
-│  → build Cloud Functions → upload artifacts     │
+│  lint → typecheck → unit tests → rules tests    │
+│  → E2E → build frontend → build Cloud Functions │
+│  → upload artifacts                             │
 └────────────┬────────────────────────────────────┘
              │ (same artifact)
              ▼
@@ -201,7 +202,9 @@ ci:
     - npm ci
     - npm run lint
     - npm run typecheck
-    - npm run test:unit
+    - npm run test:unit      # without the Firestore rules tests
+    - npm run test:rules     # in a Firestore emulator, on a demo project
+    - npm run test:e2e
     - npm run build          # Vite → dist/
     - cd functions
       npm ci
