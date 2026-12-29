@@ -195,11 +195,9 @@ test("desktop keeps posts visible at 1280px with the divider chevron", async ({ 
   const cardLink = previewCard.locator(".card-link");
   await expect(cardLink).toHaveAttribute("href", /^https:\/\/bsky\.app\/profile\//);
   await expect(cardLink).toHaveAttribute("target", "_blank");
-  const candidate = previewCard.locator(".metadata .candidate-pill");
-  await expect(candidate).toBeVisible();
-  await expect(candidate).toHaveText(/\S+/);
-  await expect(candidate).toHaveCSS("border-top-width", "1px");
-  await expect(candidate).toHaveCSS("border-bottom-width", "1px");
+  await expect(
+    settings.locator("settings-feed-preview").locator(".source-pill, .candidate-pill"),
+  ).toHaveCount(0);
   await expect(previewCard.locator(".engagement .count")).toHaveCount(3);
   await expect(previewCard.locator(".movement")).toHaveCount(0);
   await expect(previewCard.getByRole("button", { name: /^Why\?/ })).toBeVisible();

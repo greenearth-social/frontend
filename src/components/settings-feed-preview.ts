@@ -4,7 +4,6 @@ import { repeat } from "lit/directives/repeat.js";
 import type { FeedItemView, FilteringCounts } from "../models/feed-debug-snapshot";
 import { previewMovement, type PostMovement } from "../models/preview-movement";
 import { compactRelativeTime } from "../utils/relative-time";
-import { generatorPresentation } from "./generator-presentation";
 import { postMediaStyles, renderPostAvatar, renderPostGallery } from "./post-media";
 import "@awesome.me/webawesome/dist/components/icon/icon.js";
 
@@ -310,22 +309,6 @@ export class SettingsFeedPreview extends LitElement {
 
     .card.partial .author {
       color: var(--color-text-muted);
-    }
-
-    .source-pill {
-      overflow: hidden;
-      min-width: 0;
-      flex: none;
-      align-self: flex-start;
-      padding: 0.125rem 0.45rem;
-      border: 1px solid var(--color-bluesky-pill-border);
-      border-radius: 999px;
-      background: var(--color-bluesky-pill);
-      color: var(--color-bluesky-text);
-      font-size: 0.625rem;
-      font-weight: 700;
-      text-overflow: ellipsis;
-      white-space: nowrap;
     }
 
     .engagement {
@@ -1046,7 +1029,6 @@ export class SettingsFeedPreview extends LitElement {
   }
 
   private renderCard(item: FeedItemView, movements: Map<string, PostMovement> | null) {
-    const source = generatorPresentation(item.generators[0]?.name);
     const displayName = item.displayName || item.author;
     const handle = item.author.startsWith("@") ? item.author : `@${item.author}`;
     const postAge = compactRelativeTime(item.createdAt);
@@ -1078,7 +1060,6 @@ export class SettingsFeedPreview extends LitElement {
                 </span>`
           }
         </div>
-        <span class="source-pill candidate-pill">${source.label}</span>
       </div>
       ${this.renderPostBody(item, displayName, postUrl)}
       <div class="engagement">
