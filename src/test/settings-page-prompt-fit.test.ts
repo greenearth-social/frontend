@@ -157,6 +157,18 @@ function promptInput(page: HTMLElementTagNameMap["settings-page"]) {
   return input;
 }
 
+// A change still needs a preview: one request goes out after the pause. Call it
+// once the page has opened its feed, which may make a request of its own.
+async function expectRunAfterPause(createFeedPreview: ReturnType<typeof vi.fn>) {
+  createFeedPreview.mockClear();
+  await vi.waitFor(
+    () => {
+      expect(createFeedPreview).toHaveBeenCalledOnce();
+    },
+    { timeout: 2000 },
+  );
+}
+
 const promptShare = {
   sourceWeights: {
     following: 0.24,
@@ -208,7 +220,7 @@ describe("SettingsPage prompt fit with the real stores", () => {
   });
 
   it("gives the prompt its share on a page reopened while the fit was running", async () => {
-    const { patchPreferences, finishFit } = await makeRoot();
+    const { patchPreferences, finishFit, createFeedPreview } = await makeRoot();
     const closed = await openSettings();
     await sendPrompt(closed, "hopeful science");
     closed.remove();
@@ -224,13 +236,11 @@ describe("SettingsPage prompt fit with the real stores", () => {
     expect(patchPreferences).toHaveBeenCalledTimes(1);
     expect(patchPreferences).toHaveBeenCalledWith("your-feed", promptShare, null);
     expect(reopened.shadowRoot?.querySelector(".prompt-send-btn")?.textContent).toContain("Send");
-    expect(
-      reopened.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
-    ).toBe(false);
+    await expectRunAfterPause(createFeedPreview);
   });
 
   it("gives the prompt its share only once the user is back on Your Feed", async () => {
-    const { patchPreferences, finishFit } = await makeRoot();
+    const { patchPreferences, finishFit, createFeedPreview } = await makeRoot();
     const page = await openSettings();
     await sendPrompt(page, "hopeful science");
 
@@ -245,9 +255,7 @@ describe("SettingsPage prompt fit with the real stores", () => {
 
     expect(patchPreferences).toHaveBeenCalledTimes(1);
     expect(patchPreferences).toHaveBeenCalledWith("your-feed", promptShare, null);
-    expect(page.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled).toBe(
-      false,
-    );
+    await expectRunAfterPause(createFeedPreview);
   });
 
   it("shows the active prompt above an empty input and replaces it only on success", async () => {
@@ -388,7 +396,7 @@ describe("SettingsPage prompt fit with the real stores", () => {
   });
 
   it("removes the prompt, keeps the draft and clears obsolete history", async () => {
-    const { root, finishFit, finishRemoval, removeLlmPrompt } = await makeRoot();
+    const { root, finishFit, finishRemoval, removeLlmPrompt, createFeedPreview } = await makeRoot();
     const page = await openSettings();
     await sendPrompt(page, "saved prompt");
     finishFit();
@@ -432,9 +440,7 @@ describe("SettingsPage prompt fit with the real stores", () => {
         ?.disabled,
     ).toBe(true);
     expect(page.shadowRoot?.querySelector(".source-lock-btn")).toBeNull();
-    expect(page.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled).toBe(
-      false,
-    );
+    await expectRunAfterPause(createFeedPreview);
   });
 
   it("preserves prompt, draft and history when removal fails", async () => {
@@ -468,7 +474,7 @@ describe("SettingsPage prompt fit with the real stores", () => {
   });
 
   it("applies a removal to a reopened page even when the old page is gone", async () => {
-    const { root, finishRemoval } = await makeRoot({
+    const { root, finishRemoval, createFeedPreview } = await makeRoot({
       promptKey: "old",
       prompt: "saved",
       createdAt: "2026-09-17T10:00:00Z",
@@ -484,9 +490,7 @@ describe("SettingsPage prompt fit with the real stores", () => {
     await settle(reopened);
     expect(reopened.shadowRoot?.querySelector(".active-prompt")).toBeNull();
     expect(root.preferencesStore.llmPromptResetFresh).toBe(false);
-    expect(
-      reopened.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
-    ).toBe(false);
+    await expectRunAfterPause(createFeedPreview);
   });
 
   it("keeps automatic saving for short inputs without an interpretation or review step", async () => {

@@ -1,6 +1,7 @@
 import { html, type TemplateResult } from "lit";
 import { MobxLitElement } from "@adobe/lit-mobx";
 import { customElement, property, state } from "lit/decorators.js";
+import { repeat } from "lit/directives/repeat.js";
 import { getRootStore } from "../main";
 import type { AlgorithmId } from "../constants/algorithms";
 import type { IconRangeSlider } from "../components/icon-range-slider";
@@ -129,7 +130,7 @@ function sourceWeightsEqual(a: SourceWeights, b: SourceWeights): boolean {
   );
 }
 
-// At desktop width a preview run starts by itself this long after the last
+// A preview run starts by itself this long after the last
 // change. The longer pause is for changes that move which posts are picked.
 export const RANKING_PAUSE_MS = 250;
 export const SOURCING_PAUSE_MS = 600;
@@ -144,7 +145,6 @@ function changesSourcing(before: FeedPreferences, after: FeedPreferences): boole
   );
 }
 
-export const MOBILE_PREVIEW_SETTLE_DELAY_MS = 300;
 /** How long "Your feed as you last saw it in Bluesky…" stays after the feed is shown. */
 export const ARRIVAL_HINT_MS = 1100;
 const ARRIVAL_HINT = "Your feed as you last saw it in Bluesky…";
@@ -234,7 +234,6 @@ export class SettingsPage extends MobxLitElement {
   @state() private previewFreshness: number | null = null;
   @state() private previewAuthorPenalty: number | null = null;
   @state() private previewTopicPenalty: number | null = null;
-  @state() private mobilePreviewOpen = false;
   /** The post whose "Why? ›" screen is open in the preview, if any. */
   @state() private whyUri: string | null = null;
   /** Set when the open post went away while focus was inside its Why screen. */
@@ -250,7 +249,7 @@ export class SettingsPage extends MobxLitElement {
   @state() private settingsError = "";
   /** A preview run that failed outside the store; the store keeps the rest. */
   @state() private previewRunError = "";
-  /** The desktop loading state: the dimmed feed and "Updating preview". */
+  /** The loading state: the dimmed feed and "Updating preview". */
   @state() private updateLoading = false;
   /** An update ended with the movement line unchanged: the status line says so. */
   @state() private previewUpdated = false;
@@ -311,20 +310,10 @@ export class SettingsPage extends MobxLitElement {
     this.requestLifecycleBaselineSync();
   };
   private readonly handleDesktopLayoutChange = (): void => {
-    // Preview is an overlay-only state below the desktop breakpoint. Clear it
-    // whenever the layout crosses that boundary so a stale mobile overlay
-    // cannot reappear after resizing back down from desktop.
-    this.mobilePreviewOpen = false;
+    // The Why screen covers the whole page on a phone and only the posts on
+    // desktop, so it closes when the layout changes.
     this.whyUri = null;
     this.requestUpdate();
-    // Only desktop width updates by itself.
-    if (!this.desktopLayoutQuery?.matches) {
-      this.#clearPauseTimer();
-      this.runDue = false;
-    } else if (this.activeRun === null && this.#isPreviewDue()) {
-      this.#schedulePreview();
-      this.#awaitUpdateIfIdle();
-    }
   };
 
   static styles = settingsPageStyles;
@@ -482,7 +471,6 @@ export class SettingsPage extends MobxLitElement {
       this.nodeTrigger = null;
       this.varietyViewOpen = false;
       this.sourcesViewOpen = false;
-      this.mobilePreviewOpen = false;
       this.whyUri = null;
       this.#dropPreviewRun();
       this.#forgetPendingRun();
@@ -559,27 +547,13 @@ export class SettingsPage extends MobxLitElement {
     const previewReordering = this.previewPhase === "reordering";
     const previewBusy =
       previewGenerating || previewReordering || Boolean(previewStore?.isRetryingBlockCheck);
-    // Phones dim the feed while a run generates; desktop has its own rules.
     const isDesktop = Boolean(this.desktopLayoutQuery?.matches);
-    const showLoading = isDesktop ? this.updateLoading : previewGenerating;
-    // Only phones lock the feed during a run.
-    const feedLocked = previewBusy && !isDesktop;
     const previewFilteringCounts = previewStore?.displayedFilteringCounts ?? null;
     const incompleteBlockCheck = Boolean(previewFilteringCounts?.blockCheckUnavailableCount);
     const runError = this.previewRunError || (previewStore?.error ?? "");
     // Reading the same list again can't help an expired one, or one that was
     // read but never reached MySky: those need a new run.
     const blockRetryNeedsRun = Boolean(previewStore?.blockCheckExpired) || !incompleteBlockCheck;
-    const hasGeneratedPreview = (previewStore?.lastPreviewRequestId ?? null) !== null;
-    const previewLabel = previewGenerating
-      ? "Generating preview"
-      : previewReordering
-        ? "Reordering feed"
-        : this.previewPhase === "complete" && !this.previewNeeded
-          ? "New Feed"
-          : hasGeneratedPreview
-            ? "Update preview"
-            : "Preview";
     const historyBlocked = this.#settingsBusy() || this.isApplyingHistory;
     const canUndo = !historyBlocked && this.historyEntry?.mode === "undo";
     const canRedo = !historyBlocked && this.historyEntry?.mode === "redo";
@@ -588,38 +562,36 @@ export class SettingsPage extends MobxLitElement {
         ? "Tune your feed"
         : `Tune ${ALGORITHMS[this.selectedAlgorithm].label}`;
 
-    return html`
-      <div class="settings-layout ${this.mobilePreviewOpen ? "mobile-preview-open" : ""}">
-        <div class="controls-column">
+    const menuButton = html`
+      <button
+        class="hamburger-btn"
+        type="button"
+        aria-label="Open navigation"
+        @click=${() => {
+          this.onOpenMenu?.();
+        }}
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="3" y1="6" x2="21" y2="6"></line>
+          <line x1="3" y1="12" x2="21" y2="12"></line>
+          <line x1="3" y1="18" x2="21" y2="18"></line>
+        </svg>
+      </button>
+    `;
+    const updateStatus = html`<div class="preview-update-status" role="status">${
+      this.updateLoading
+        ? renderPreviewProgress("Updating preview")
+        : this.previewUpdated
+          ? "Preview updated"
+          : ""
+    }</div>`;
+
+    // Below the desktop breakpoint this column is the sheet over the preview.
+    const controls = html`
+        <div class="controls-column" ?inert=${whyCoversAll}>
           <div class="sticky-header">
             <div class="header-row">
-              <button
-                class="hamburger-btn"
-                type="button"
-                aria-label="Open navigation"
-                @click=${() => {
-                  this.onOpenMenu?.();
-                }}
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <line x1="3" y1="6" x2="21" y2="6"></line>
-                  <line x1="3" y1="12" x2="21" y2="12"></line>
-                  <line x1="3" y1="18" x2="21" y2="18"></line>
-                </svg>
-              </button>
-              <h1>${tuneTitle}</h1>
-              <div class="mobile-preview-row">
-                <button
-                  class="mobile-preview-btn"
-                  type="button"
-                  ?disabled=${this.#settingsBusy() || !this.previewNeeded || previewBusy}
-                  @click=${() => {
-                    void this.#previewChanges();
-                  }}
-                >
-                  Preview
-                </button>
-              </div>
+              ${isDesktop ? html`${menuButton}<h1>${tuneTitle}</h1>` : html`<h2>${tuneTitle}</h2>`}
               <div class="history-actions">
                 <button
                   class="history-btn"
@@ -692,44 +664,43 @@ export class SettingsPage extends MobxLitElement {
                   `
             }
           </div>
+          ${
+            isDesktop
+              ? ""
+              : html`<div class="sheet-footer">
+                  <a
+                    class="back-to-bluesky"
+                    href=${ALGORITHMS[this.selectedAlgorithm].blueskyUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Back to Bluesky (opens in a new tab)"
+                    >Back to Bluesky</a
+                  >
+                </div>`
+          }
         </div>
+    `;
 
+    const feed = html`
         <aside class="feed-column" aria-label="Feed preview">
           <div class="preview-header" ?inert=${whyCoversAll}>
-            <div class="preview-mobile-primary-actions">
-              <button
-                class="preview-close"
-                type="button"
-                aria-label="Back to settings"
-                title="Back to settings"
-                ?disabled=${previewBusy}
-                @click=${() => {
-                  this.#closeMobilePreview();
-                }}
-              >
-                <wa-icon library="app" name="chevron-left"></wa-icon>
-              </button>
-              ${html`<span class="mobile-preview-status" role="status" aria-live="polite">${previewGenerating ? renderPreviewProgress(previewLabel) : previewLabel}</span>`}
-            </div>
             ${
               isDesktop
-                ? html`<div class="preview-update-status" role="status">${
-                    this.updateLoading
-                      ? renderPreviewProgress("Updating preview")
-                      : this.previewUpdated
-                        ? "Preview updated"
-                        : ""
-                  }</div>`
-                : ""
+                ? updateStatus
+                : html`${menuButton}
+                    <div class="preview-title">
+                      <h1>Feed Preview</h1>
+                      ${updateStatus}
+                    </div>`
             }
           </div>
           ${this.#renderMovementLine(previewStore, whyCoversAll)}
           <div
-            class="preview-viewport ${showLoading ? "is-generating" : ""} ${feedLocked ? "is-busy" : ""}"
+            class="preview-viewport ${this.updateLoading ? "is-generating" : ""}"
             aria-busy=${previewBusy ? "true" : "false"}
           >
-            <div class="feed-scroll" ?inert=${feedLocked || whyItem !== null}>
-              <div class="preview-surface" ?inert=${feedLocked}>
+            <div class="feed-scroll" ?inert=${whyItem !== null}>
+              <div class="preview-surface">
                 <settings-feed-preview
                   .items=${previewStore?.displayedItems ?? []}
                   .baselineItems=${previewStore?.baselineItems ?? []}
@@ -778,7 +749,7 @@ export class SettingsPage extends MobxLitElement {
                 : ""
             }
             ${
-              showLoading
+              this.updateLoading
                 ? html`<div class="preview-generation-overlay" aria-hidden="true">
                     <wa-spinner></wa-spinner>
                   </div>`
@@ -827,6 +798,19 @@ export class SettingsPage extends MobxLitElement {
               : ""
           }
         </aside>
+    `;
+
+    // The order in the page is the order of focus and of a screen reader: the
+    // preview then its sheet on phones, the settings then the preview on
+    // desktop. `repeat` moves the columns when the width changes.
+    const columns = isDesktop ? ["controls", "feed"] : ["feed", "controls"];
+    return html`
+      <div class="settings-layout">
+        ${repeat(
+          columns,
+          (column) => column,
+          (column) => (column === "controls" ? controls : feed),
+        )}
       </div>
 
       ${this.#renderPromptToast()}
@@ -1295,8 +1279,8 @@ export class SettingsPage extends MobxLitElement {
   }
 
   // The posts on screen no longer match the settings, and a run under way is
-  // stale. At desktop width the next run starts by itself after a pause, longer
-  // for a `sourcing` change. Gives the change's number.
+  // stale. The next run starts by itself after a pause, longer for a
+  // `sourcing` change. Gives the change's number.
   #markSettingsChanged(sourcing: boolean): number {
     const change = ++this.changeSequence;
     this.unshownChanges.add(change);
@@ -1348,10 +1332,9 @@ export class SettingsPage extends MobxLitElement {
     return this.activeRun !== null || this.#isPreviewDue();
   }
 
-  // The pause counts from the latest call. Nothing is scheduled below desktop.
+  // The pause counts from the latest call.
   #schedulePreview(): void {
     this.#clearPauseTimer();
-    if (!this.desktopLayoutQuery?.matches) return;
     this.pauseTimer = setTimeout(
       () => {
         this.pauseTimer = null;
@@ -1390,8 +1373,8 @@ export class SettingsPage extends MobxLitElement {
     return this.isConnected && change > this.switchSequence;
   }
 
-  // The rejected settings are rolled back and no longer wait for a preview. At
-  // desktop width one run starts, once saves finish, if one is still needed.
+  // The rejected settings are rolled back and no longer wait for a preview. One
+  // run starts, once saves finish, if one is still needed.
   #dropFailedChange(change: number): void {
     this.unshownChanges.delete(change);
     this.unshownSourcing.delete(change);
@@ -1399,7 +1382,6 @@ export class SettingsPage extends MobxLitElement {
     // A rejected change no longer counts towards loading.
     const replacing = this.runOwed || (this.activeRun !== null && this.forcedRun);
     if (this.unshownChanges.size === 0 && !replacing) this.#endLoading();
-    if (!this.desktopLayoutQuery?.matches) return;
     if (this.unshownChanges.size > 0) this.#awaitUpdateIfIdle();
     // The values went back, so a run under way no longer matches them.
     this.settingsRevision++;
@@ -2240,11 +2222,9 @@ export class SettingsPage extends MobxLitElement {
     // Retry shows loading at once, whatever it replaces.
     if (force) this.#awaitUpdate(true);
     if (this.#settingsBusy()) {
-      // At desktop width the run waits: `updated` starts it.
-      if (this.desktopLayoutQuery?.matches) {
-        this.runDue = true;
-        this.runOwed ||= force;
-      }
+      // The run waits: `updated` starts it.
+      this.runDue = true;
+      this.runOwed ||= force;
       return;
     }
     // This run covers whatever was waiting for one.
@@ -2259,8 +2239,6 @@ export class SettingsPage extends MobxLitElement {
     const revision = this.settingsRevision;
     // Stale once the settings change, the feed is switched or the page is left.
     const isStale = (): boolean => this.activeRun !== run || this.settingsRevision !== revision;
-    const isMobilePreview = window.matchMedia("(max-width: 1023px)").matches;
-    if (isMobilePreview) this.mobilePreviewOpen = true;
     this.previewPhase = "generating";
     const accepted = await inTurn(store, async () => {
       if (isStale()) return null;
@@ -2282,7 +2260,7 @@ export class SettingsPage extends MobxLitElement {
       this.unshownSourcing.clear();
       this.previewNeeded = false;
       this.#commitMovement(store);
-      await this.#moveTo(store, accepted, isMobilePreview);
+      await this.#moveTo(store, accepted);
       return;
     }
     if (!stale) {
@@ -2297,7 +2275,7 @@ export class SettingsPage extends MobxLitElement {
     this.runOwed ||= forced;
     if (!this.#isPreviewDue()) this.#endLoading();
     // With a pause pending, its timer starts the next run instead.
-    if (this.desktopLayoutQuery?.matches && this.pauseTimer === null) void this.#previewChanges();
+    if (this.pauseTimer === null) void this.#previewChanges();
   }
 
   // The requests of one run. Gives the accepted preview, or null.
@@ -2357,11 +2335,7 @@ export class SettingsPage extends MobxLitElement {
 
   // Moves the posts to an accepted list, then gives it to the store. Not part
   // of the run: the next one can fetch while the posts are still moving.
-  async #moveTo(
-    store: SettingsPreviewStore,
-    next: GeneratedSettingsPreview,
-    isMobilePreview: boolean,
-  ): Promise<void> {
+  async #moveTo(store: SettingsPreviewStore, next: GeneratedSettingsPreview): Promise<void> {
     const operation = ++this.previewAnimationOperation;
     const isSuperseded = (): boolean => operation !== this.previewAnimationOperation;
     this.movement = next;
@@ -2372,14 +2346,6 @@ export class SettingsPage extends MobxLitElement {
       // The list may just have taken a committed movement: let it render first.
       await feed?.updateComplete;
       if (isSuperseded()) return;
-      if (isMobilePreview) {
-        // Let the overlay settle briefly before its contents begin moving so
-        // the transition to the Preview screen remains easy to follow.
-        await new Promise<void>((resolve) => {
-          window.setTimeout(resolve, MOBILE_PREVIEW_SETTLE_DELAY_MS);
-        });
-        if (isSuperseded()) return;
-      }
       // The posts start moving now, unless a newer change still waits.
       if (!this.#isUpdateWaiting()) this.#endLoading();
       // Behind an open Why screen nobody would see the posts move.
@@ -2511,13 +2477,6 @@ export class SettingsPage extends MobxLitElement {
     this.baselineSyncTimer = null;
   }
 
-  #closeMobilePreview(): void {
-    const store = getSettingsPreviewStore();
-    if (this.#isPreviewBusy(store)) return;
-    this.mobilePreviewOpen = false;
-    this.whyUri = null;
-  }
-
   // "Why? ›" on a preview post: the Why screen for that post, from the top,
   // with focus on its back button. The post list stays mounted underneath.
   // "Open in Bluesky" sends no analytics: preview posts send none today.
@@ -2551,14 +2510,11 @@ export class SettingsPage extends MobxLitElement {
   }
 
   // "Your setting ›" from the Why screen. On desktop the screen stays open and
-  // the control on the left gets focus; on phones the screen and the preview
-  // close first. The sliders are not in the page while the Variety or Sources
+  // the control on the left gets focus; on phones the screen closes first, so
+  // the sheet under it can take focus. The sliders are not in the page while the Variety or Sources
   // view is open, so those close first.
   async #showTuneControl(control: TuneControl): Promise<void> {
-    if (!this.desktopLayoutQuery?.matches) {
-      this.whyUri = null;
-      this.mobilePreviewOpen = false;
-    }
+    if (!this.desktopLayoutQuery?.matches) this.whyUri = null;
     if (control === "author" || control === "topic") {
       this.sourcesViewOpen = false;
     } else {

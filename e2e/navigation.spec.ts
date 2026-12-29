@@ -363,11 +363,12 @@ test.describe("feed-scoped navigation", () => {
         random: { freshness: 5 },
       });
 
-      // Desktop updates by itself; the hidden phone status says when it is done.
+      // Desktop updates by itself: done once accepted and the feed is still again.
       await expect
         .poll(() => page.evaluate(() => Reflect.get(window, "__politicsAccepted") as unknown))
         .toMatchObject({ patch: { politics: 1.5 } });
-      await expect(settings.locator(".mobile-preview-status")).toHaveText("New Feed", {
+      await expect(settings.locator(".preview-moves")).not.toBeEmpty({ timeout: 12_000 });
+      await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
         timeout: 12_000,
       });
       const payloads = await page.evaluate(() => ({

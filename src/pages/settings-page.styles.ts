@@ -34,7 +34,6 @@ export const settingsPageStyles = css`
     background: var(--color-bluesky-bg);
   }
 
-  .mobile-preview-btn,
   .history-btn {
     min-height: 36px;
     padding: 0.4rem 0.75rem;
@@ -78,18 +77,6 @@ export const settingsPageStyles = css`
     }
   }
 
-  .mobile-preview-btn {
-    display: inline-flex;
-    min-height: 42px;
-    align-items: center;
-    justify-content: center;
-    padding-inline: 1rem;
-    border-color: var(--color-border-action);
-    background: var(--color-background-action);
-    color: var(--color-text-on-action);
-    font-size: 0.8125rem;
-  }
-
   .history-actions {
     display: flex;
     flex: none;
@@ -130,33 +117,6 @@ export const settingsPageStyles = css`
     font-size: 0.9375rem;
   }
 
-  .preview-mobile-primary-actions {
-    display: grid;
-    grid-template-columns: 36px minmax(0, 1fr) 36px;
-    min-width: 0;
-    flex: 1;
-    align-items: center;
-    gap: 0.4rem;
-  }
-
-  .preview-mobile-primary-actions::after {
-    width: 36px;
-    height: 1px;
-    content: "";
-  }
-
-  .mobile-preview-status {
-    grid-column: 2;
-    justify-self: center;
-    color: var(--color-text-default);
-    font-size: 1.125rem;
-    font-weight: 700;
-    line-height: 1.1;
-    text-align: center;
-    white-space: nowrap;
-  }
-
-  /* Desktop only: the page doesn't render it below 1024 px. */
   .preview-update-status {
     margin: 0 auto;
     color: var(--color-text-default);
@@ -171,13 +131,11 @@ export const settingsPageStyles = css`
     background: var(--color-background-surface-hover);
   }
 
-  .mobile-preview-btn:focus-visible,
   .history-btn:focus-visible {
     outline: var(--focus-ring);
     outline-offset: var(--focus-ring-offset);
   }
 
-  .mobile-preview-btn:disabled,
   .history-btn:disabled {
     color: var(--color-text-muted);
     cursor: default;
@@ -186,12 +144,6 @@ export const settingsPageStyles = css`
 
   .history-btn:disabled {
     opacity: 0.4;
-  }
-
-  .mobile-preview-btn:disabled {
-    border-color: var(--color-border-default);
-    background: var(--color-background-surface);
-    box-shadow: none;
   }
 
   .preview-header h2 {
@@ -208,7 +160,6 @@ export const settingsPageStyles = css`
     text-transform: uppercase;
   }
 
-  .preview-close,
   .preview-error button {
     min-height: 36px;
     padding: 0.4rem 0.75rem;
@@ -222,40 +173,14 @@ export const settingsPageStyles = css`
     cursor: pointer;
   }
 
-  .preview-close:disabled {
-    cursor: wait;
-    opacity: 0.55;
-  }
-
-  .preview-close {
-    display: inline-grid;
-    width: 36px;
-    min-width: 36px;
-    padding: 0;
-    border-color: transparent;
-    background: transparent;
-    place-items: center;
-  }
-
-  .preview-close wa-icon {
-    width: 1.125rem;
-    height: 1.125rem;
-    font-size: 1.125rem;
-  }
-
-  .preview-close:focus-visible {
-    outline: var(--focus-ring);
-    outline-offset: var(--focus-ring-offset);
-  }
-
   .preview-viewport {
     position: relative;
     min-height: 0;
     flex: 1;
   }
 
-  /* "Why? ›" screen. On desktop it covers the post list only; the header, the
-     line and the Preview button stay usable. It scrolls by itself. */
+  /* "Why? ›" screen. On desktop it covers the post list only; the header and
+     the line stay usable. It scrolls by itself. */
   .why-layer {
     position: absolute;
     inset: 0;
@@ -283,12 +208,6 @@ export const settingsPageStyles = css`
 
   .preview-viewport.is-generating .preview-surface {
     opacity: 0.24;
-  }
-
-  .preview-viewport.is-busy .feed-scroll {
-    overflow: hidden;
-    overscroll-behavior: none;
-    touch-action: none;
   }
 
   .preview-generation-overlay {
@@ -376,7 +295,8 @@ export const settingsPageStyles = css`
     padding: 0.75rem 1.5rem;
   }
 
-  h1 {
+  h1,
+  .header-row h2 {
     flex: 1;
     margin: 0;
     color: var(--color-text-default);
@@ -385,15 +305,26 @@ export const settingsPageStyles = css`
     font-weight: 700;
   }
 
-  .mobile-preview-row {
+  .sheet-footer {
     display: flex;
-    min-width: 0;
-    max-width: 8.75rem;
-    flex: 1 1 0;
+    justify-content: center;
+    padding: 0 0.75rem 1rem;
   }
 
-  .mobile-preview-row .mobile-preview-btn {
-    width: 100%;
+  .back-to-bluesky {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    padding-inline: 0.75rem;
+    border-radius: 0.375rem;
+    color: var(--color-text-link);
+    font-size: 0.875rem;
+    font-weight: 700;
+  }
+
+  .back-to-bluesky:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .hamburger-btn {
@@ -1568,130 +1499,109 @@ export const settingsPageStyles = css`
     }
   }
 
+  /* Phones: the preview is the page and the settings are a sheet over the
+     bottom of it. Stacking: the sheet, then "Why?", then the menu drawer. */
   @media (max-width: 1023px) {
-    .hamburger-btn {
-      display: flex;
+    :host {
+      --sheet-height: 62dvh;
     }
 
-    .header-row {
-      gap: 0.25rem;
-      padding: 0.65rem 1rem;
-    }
-
-    h1 {
-      min-width: max-content;
-      overflow: visible;
-      font-size: 1.25rem;
-      line-height: 1.25;
-      text-overflow: clip;
-      white-space: nowrap;
-    }
-
-    .header-row > .mobile-preview-row {
-      width: auto;
-      min-width: 0;
-      max-width: 8.75rem;
-      min-height: 40px;
-      flex: 1 1 0;
-    }
-  }
-
-  @media (max-width: 767px) {
-    .header-row {
-      display: grid;
-      grid-template-columns: 36px max-content minmax(0, 1fr) minmax(0, 6.25rem) auto;
-      gap: 0.35rem;
-      padding: 0.6rem 0.5rem;
-    }
-
-    .hamburger-btn {
-      grid-row: 1;
-      grid-column: 1;
-    }
-
-    h1 {
-      grid-row: 1;
-      grid-column: 2;
-    }
-
-    .mobile-preview-row {
-      grid-row: 1;
-      grid-column: 4;
-    }
-
-    .history-actions {
-      grid-row: 1;
-      grid-column: 5;
-    }
-
-    .mobile-preview-row .mobile-preview-btn {
-      max-width: none;
-      min-height: 38px;
-      padding-inline: 0.45rem;
-      font-size: 0.75rem;
-    }
-
-    .preview-header {
-      gap: 0.25rem;
-      padding-inline: 0.5rem;
-    }
-  }
-
-  @media (max-width: 479px) {
-    .header-row {
-      grid-template-columns: 36px max-content minmax(0, 1fr) auto;
-    }
-
-    .hamburger-btn {
-      grid-column: 1;
-    }
-
-    h1 {
-      grid-column: 2;
-    }
-
-    .history-actions {
-      grid-row: 1;
-      grid-column: 4;
-      justify-self: end;
-    }
-
-    .header-row > .mobile-preview-row {
-      grid-row: 2;
-      grid-column: 1 / -1;
-      width: 100%;
-      max-width: none;
-      justify-content: center;
-      margin-top: 0.15rem;
-    }
-
-    .mobile-preview-row .mobile-preview-btn {
-      width: min(75%, 18rem);
-      min-height: 44px;
-      font-size: 0.8125rem;
-    }
-  }
-
-  @media (max-width: 1023px) {
-    /* On phones the Why screen is full screen, over the preview header too. */
-    .why-layer {
-      position: fixed;
-      z-index: 5;
+    :host,
+    .settings-layout {
       height: 100dvh;
+      min-height: 0;
+      overflow: hidden;
     }
 
-    .mobile-preview-open .controls-column {
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    .mobile-preview-open .feed-column {
-      position: fixed;
-      inset: 0;
-      z-index: 400;
+    /* The feed ends at the sheet's top edge. */
+    .feed-column {
       display: flex;
       flex-direction: column;
       height: 100dvh;
+      padding-bottom: var(--sheet-height);
+      box-sizing: border-box;
+    }
+
+    .preview-header {
+      height: 60px;
+      justify-content: flex-start;
+      flex: none;
+      gap: 0.25rem;
+      padding-block: 0;
+      padding-inline: 0.5rem;
+    }
+
+    .hamburger-btn {
+      display: flex;
+    }
+
+    .preview-title {
+      min-width: 0;
+      flex: 1;
+      margin-right: 36px;
+      text-align: center;
+    }
+
+    .preview-title h1 {
+      line-height: 1.25;
+    }
+
+    .preview-title .preview-update-status {
+      min-height: 1.1em;
+      color: var(--color-text-muted);
+      font-size: 0.75rem;
+      font-weight: 500;
+    }
+
+    .controls-column {
+      position: fixed;
+      z-index: 60;
+      right: 6px;
+      bottom: 0;
+      left: 6px;
+      height: var(--sheet-height);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding-bottom: env(safe-area-inset-bottom);
+      border: 1px solid var(--color-border-default);
+      border-bottom: 0;
+      border-radius: 20px 20px 0 0;
+      box-shadow: var(--shadow-menu);
+    }
+
+    .header-row,
+    .page-content,
+    .sheet-footer {
+      width: 100%;
+      max-width: 560px;
+      box-sizing: border-box;
+      margin-inline: auto;
+    }
+
+    .header-row {
+      gap: 0.25rem;
+      padding: 0.5rem 1rem;
+    }
+
+    .page-content {
+      min-height: 0;
+      padding-bottom: 0.75rem;
+    }
+
+    /* The loading spinner dims the feed but leaves it scrollable. */
+    .preview-generation-overlay {
+      pointer-events: none;
+      touch-action: auto;
+    }
+
+    .why-layer {
+      position: fixed;
+      z-index: 65;
+      height: 100dvh;
+    }
+
+    .prompt-toast {
+      bottom: calc(var(--sheet-height) + 0.5rem);
     }
   }
 
@@ -1719,26 +1629,12 @@ export const settingsPageStyles = css`
       min-height: 0;
       flex-direction: column;
     }
-
-    .preview-close {
-      display: none;
-    }
-
-    .preview-mobile-primary-actions,
-    .mobile-preview-row,
-    .mobile-preview-btn {
-      display: none;
-    }
   }
 
   @media (max-width: 340px) {
-    h1 {
+    h1,
+    .header-row h2 {
       font-size: 1.125rem;
-    }
-
-    .mobile-preview-btn {
-      padding-inline: 0.65rem;
-      font-size: 0.8125rem;
     }
 
     .page-content {
@@ -1763,33 +1659,21 @@ export const settingsPageStyles = css`
 
   @media (max-width: 300px) {
     .header-row {
-      grid-template-columns: 32px max-content minmax(0, 1fr) auto;
       gap: 0.125rem;
       padding: 0.4rem 0.375rem 0.5rem;
     }
 
-    h1 {
-      grid-row: 1;
-      grid-column: 2;
+    h1,
+    .header-row h2 {
       font-size: 1rem;
-      text-align: left;
-    }
-
-    .history-actions {
-      grid-row: 1;
-      grid-column: 4;
-      justify-self: end;
-    }
-
-    .mobile-preview-row .mobile-preview-btn {
-      width: 75%;
-      min-height: 42px;
-      padding-inline: 0.35rem;
-      font-size: 0.75rem;
     }
 
     .hamburger-btn {
       width: 32px;
+    }
+
+    .preview-title {
+      margin-right: 32px;
     }
   }
 `;

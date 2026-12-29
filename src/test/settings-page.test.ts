@@ -92,7 +92,6 @@ vi.mock("../main", () => ({
 import "../pages/settings-page";
 import type { IconRangeSlider } from "../components/icon-range-slider";
 import {
-  MOBILE_PREVIEW_SETTLE_DELAY_MS,
   RANKING_LOADING_DELAY_MS,
   RANKING_PAUSE_MS,
   SOURCING_PAUSE_MS,
@@ -240,6 +239,23 @@ function lastSavedWeights(): Record<string, number> {
 // Lets the pause before an automatic run pass. Needs fake timers.
 async function passPause(): Promise<void> {
   await vi.advanceTimersByTimeAsync(SOURCING_PAUSE_MS);
+}
+
+// A change still needs a preview: one request goes out after the pause.
+async function expectRunAfterPause(): Promise<void> {
+  await vi.waitFor(
+    () => {
+      expect(testState.rootStore.settingsPreviewStore.preview).toHaveBeenCalledOnce();
+    },
+    { timeout: 3 * SOURCING_PAUSE_MS },
+  );
+}
+
+// Nothing needs a preview, or one can't run: no request goes out, also after
+// the pause. With fake timers, use `passPause` instead.
+async function expectNoRunAfterPause(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, SOURCING_PAUSE_MS + 50));
+  expect(testState.rootStore.settingsPreviewStore.preview).not.toHaveBeenCalled();
 }
 
 const realMatchMedia = window.matchMedia;
@@ -534,9 +550,7 @@ describe("SettingsPage", () => {
         '[aria-label="Undo last settings change"]',
       )?.disabled,
     ).toBe(false);
-    expect(
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
-    ).toBe(false);
+    await expectRunAfterPause();
   });
 
   it("shows reset source defaults immediately while persistence is still pending", async () => {
@@ -870,9 +884,7 @@ describe("SettingsPage", () => {
     await element.updateComplete;
 
     expect(store.savePatch).not.toHaveBeenCalled();
-    expect(
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
-    ).toBe(true);
+    await expectNoRunAfterPause();
 
     element.selectedAlgorithm = "your-feed";
     await element.updateComplete;
@@ -886,9 +898,7 @@ describe("SettingsPage", () => {
       }),
       { source_weights: "llm" },
     );
-    expect(
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
-    ).toBe(false);
+    await expectRunAfterPause();
   });
 
   it("carries a running fit over to a reopened settings page", async () => {
@@ -942,9 +952,7 @@ describe("SettingsPage", () => {
       }),
       { source_weights: "llm" },
     );
-    expect(
-      reopened.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
-    ).toBe(false);
+    await expectRunAfterPause();
     expect(reopened.shadowRoot?.querySelector(".prompt-send-btn")?.textContent).toContain("Send");
   });
 
@@ -1050,8 +1058,7 @@ describe("SettingsPage", () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
-    const preview = element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn");
-    expect(preview?.disabled).toBe(true);
+    await expectNoRunAfterPause();
 
     const input = element.shadowRoot?.querySelector<HTMLTextAreaElement>(".prompt-input");
     if (!input) throw new Error("Expected prompt input");
@@ -1064,7 +1071,7 @@ describe("SettingsPage", () => {
     await element.updateComplete;
 
     expect(store.savePatch).not.toHaveBeenCalled();
-    expect(preview?.disabled).toBe(false);
+    await expectRunAfterPause();
   });
 
   describe("Source dial", () => {
@@ -1595,9 +1602,7 @@ describe("SettingsPage", () => {
         {},
       );
       expect(testState.values.politics).toBe(1);
-      expect(
-        element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
-      ).toBe(false);
+      await expectRunAfterPause();
     },
   );
 
@@ -1744,9 +1749,7 @@ describe("SettingsPage", () => {
           '[aria-label="Undo last settings change"]',
         )?.disabled,
       ).toBe(true);
-      expect(
-        element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
-      ).toBe(true);
+      await expectNoRunAfterPause();
     },
   );
 
@@ -1876,13 +1879,11 @@ describe("SettingsPage", () => {
       { purpose: 0.63 },
       {},
     );
-    expect(
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
-    ).toBe(false);
+    await expectRunAfterPause();
     expect(element.shadowRoot?.querySelector(".refresh-popup")).toBeNull();
   });
 
-  it("groups the header actions and wraps Preview at narrow mobile widths", async () => {
+  it("groups the header actions", async () => {
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
@@ -1899,49 +1900,14 @@ describe("SettingsPage", () => {
     expect(settingsPageStyles.cssText).toMatch(
       /\.history-btn\s*\{[^}]*border-color:\s*var\(--color-border-default\)/s,
     );
-    expect(settingsPageStyles.cssText).toMatch(
-      /\.mobile-preview-btn\s*\{[^}]*background:\s*var\(--color-background-action\)/s,
-    );
     expect(
       Array.from(element.shadowRoot?.querySelector(".header-row")?.children ?? [])
-        .filter((child) =>
-          ["mobile-preview-row", "history-actions", "reset-defaults-btn"].includes(child.className),
-        )
+        .filter((child) => ["history-actions", "reset-defaults-btn"].includes(child.className))
         .map((child) => child.className),
-    ).toEqual(["mobile-preview-row", "history-actions"]);
-    expect(
-      element.shadowRoot?.querySelector(".mobile-preview-row > .mobile-preview-btn"),
-    ).not.toBeNull();
-
-    const mobileActions = element.shadowRoot?.querySelector(".preview-mobile-primary-actions");
-    expect(Array.from(mobileActions?.children ?? []).map((child) => child.className)).toEqual([
-      "preview-close",
-      "mobile-preview-status",
-    ]);
-    const back = mobileActions?.firstElementChild as HTMLButtonElement | null;
-    expect(back?.getAttribute("aria-label")).toBe("Back to settings");
-    expect(back?.textContent.trim()).toBe("");
-    expect(back?.querySelector("wa-icon")?.getAttribute("name")).toBe("chevron-left");
-    expect(mobileActions?.querySelector(".mobile-preview-title")).toBeNull();
-    expect(mobileActions?.querySelector(".mobile-preview-status")?.textContent).toBe("Preview");
+    ).toEqual(["history-actions"]);
     expect(element.shadowRoot?.querySelector(".source-controls-help")).toBeNull();
     expect(element.shadowRoot?.querySelector(".percentage-suffix")).toBeNull();
     expect(element.shadowRoot?.textContent).not.toContain("Enter a whole percentage");
-    expect(settingsPageStyles.cssText).toMatch(
-      /@media \(max-width: 767px\)[\s\S]*grid-template-columns:\s*36px max-content minmax\(0, 1fr\) minmax\(0, 6\.25rem\) auto/s,
-    );
-    expect(settingsPageStyles.cssText).toMatch(
-      /@media \(max-width: 479px\)[\s\S]*\.mobile-preview-row\s*\{[^}]*grid-row:\s*2[^}]*grid-column:\s*1 \/ -1[^}]*justify-content:\s*center/s,
-    );
-    expect(settingsPageStyles.cssText).toMatch(
-      /@media \(max-width: 479px\)[\s\S]*\.mobile-preview-row \.mobile-preview-btn\s*\{[^}]*width:\s*min\(75%, 18rem\)/s,
-    );
-    expect(settingsPageStyles.cssText).toMatch(
-      /@media \(max-width: 1023px\)[\s\S]*h1\s*\{[^}]*overflow:\s*visible[^}]*text-overflow:\s*clip/s,
-    );
-    expect(settingsPageStyles.cssText).toMatch(
-      /\.mobile-preview-status\s*\{[^}]*font-size:\s*1\.125rem[^}]*font-weight:\s*700/s,
-    );
     expect(settingsPageStyles.cssText).toMatch(/\.component-title\s*\{[^}]*min-height:\s*32px/s);
   });
 
@@ -1960,7 +1926,7 @@ describe("SettingsPage", () => {
     ).toEqual(["Features in progress (visible to team only) i"]);
   });
 
-  it("keeps Preview available during baseline loading and background refresh", async () => {
+  it("still updates during baseline loading and background refresh", async () => {
     testState.rootStore.settingsPreviewStore.isLoadingBaseline = true;
     testState.rootStore.settingsPreviewStore.isRefreshingBaseline = true;
     const element = document.createElement("settings-page");
@@ -1973,32 +1939,41 @@ describe("SettingsPage", () => {
     await Promise.resolve();
     await element.updateComplete;
 
-    expect(
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
-    ).toBe(false);
+    await expectRunAfterPause();
   });
 
-  it("breathes the butterfly icon while generating a Preview", async () => {
-    testState.rootStore.settingsPreviewStore.isGenerating = true;
+  it("breathes the butterfly icon while updating on a phone, without locking the feed", async () => {
+    let finishPreview!: (value: null) => void;
+    testState.rootStore.settingsPreviewStore.preview.mockReturnValue(
+      new Promise((resolve) => {
+        finishPreview = resolve;
+      }),
+    );
     usePhoneWidth();
+    vi.useFakeTimers();
     const element = document.createElement("settings-page");
     document.body.appendChild(element);
     await element.updateComplete;
+    await openVarietyView(element);
+    changeSlider(slider(element, "Show posts from"), 2);
+    await Promise.resolve();
+    await passPause();
+    await element.updateComplete;
 
-    const status = element.shadowRoot?.querySelector<HTMLElement>(".mobile-preview-status");
+    const status = element.shadowRoot?.querySelector<HTMLElement>(".preview-update-status");
     const butterfly = status?.querySelector<HTMLImageElement>(".preview-butterfly");
 
     expect(element.shadowRoot?.querySelector(".preview-viewport")?.getAttribute("aria-busy")).toBe(
       "true",
     );
-    expect(status?.textContent.trim()).toBe("Generating preview");
+    expect(status?.textContent.trim()).toBe("Updating preview");
     expect(butterfly?.getAttribute("src")).toBe("/assets/slider/butterfly-slider.png");
     expect(butterfly?.getAttribute("aria-hidden")).toBe("true");
     expect(butterfly?.width).toBe(16);
     expect(butterfly?.height).toBe(16);
     expect(settingsPageStyles.cssText).toContain("@keyframes preview-butterfly-breathe");
     expect(settingsPageStyles.cssText).toMatch(
-      /\.mobile-preview-status\s*\{[^}]*white-space:\s*nowrap/s,
+      /\.preview-update-status\s*\{[^}]*white-space:\s*nowrap/s,
     );
     expect(settingsPageStyles.cssText).toMatch(
       /\.preview-butterfly\s*\{[^}]*position:\s*absolute/s,
@@ -2009,8 +1984,12 @@ describe("SettingsPage", () => {
     expect(
       element.shadowRoot?.querySelector(".preview-generation-overlay wa-spinner"),
     ).not.toBeNull();
-    expect(element.shadowRoot?.querySelector(".preview-viewport")?.classList).toContain("is-busy");
-    expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(true);
+    expect(element.shadowRoot?.querySelector(".feed-scroll")?.hasAttribute("inert")).toBe(false);
+    expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
+      false,
+    );
+    // Runs go out one at a time per store: don't leave this one hanging.
+    finishPreview(null);
   });
 
   it("restores preview interaction after an unexpected generation failure", async () => {
@@ -2028,16 +2007,18 @@ describe("SettingsPage", () => {
     await Promise.resolve();
     await element.updateComplete;
 
-    element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.click();
-    await vi.waitFor(() => {
-      expect(element.shadowRoot?.querySelector(".preview-error")?.textContent).toContain(
-        "Preview could not be generated",
-      );
-    });
+    await vi.waitFor(
+      () => {
+        expect(element.shadowRoot?.querySelector(".preview-error")?.textContent).toContain(
+          "Preview could not be generated",
+        );
+      },
+      { timeout: 3 * SOURCING_PAUSE_MS },
+    );
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelector(".mobile-preview-status")?.textContent.trim()).toBe(
-      "Preview",
+    expect(element.shadowRoot?.querySelector(".preview-update-status")?.textContent.trim()).toBe(
+      "",
     );
     expect(element.shadowRoot?.querySelector(".preview-generation-overlay")).toBeNull();
     expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
@@ -2082,25 +2063,26 @@ describe("SettingsPage", () => {
           finishAnimation = resolve;
         }),
     );
-    const previewButton =
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn");
-    previewButton?.click();
-    await vi.waitFor(() => {
-      expect(testState.rootStore.settingsPreviewStore.acceptGeneratedPreview).toHaveBeenCalledTimes(
-        1,
-      );
-    });
+    const status = () =>
+      element.shadowRoot?.querySelector(".preview-update-status")?.textContent.trim();
+    await vi.waitFor(
+      () => {
+        expect(
+          testState.rootStore.settingsPreviewStore.acceptGeneratedPreview,
+        ).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 3 * SOURCING_PAUSE_MS },
+    );
     await element.updateComplete;
     await feed.updateComplete;
 
-    expect(previewButton?.disabled).toBe(true);
-    expect(element.shadowRoot?.querySelector(".mobile-preview-status")?.textContent.trim()).toBe(
-      "Generating preview",
-    );
+    expect(status()).toBe("Updating preview");
     expect(
       element.shadowRoot?.querySelector(".preview-generation-overlay wa-spinner"),
     ).not.toBeNull();
-    expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(true);
+    expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
+      false,
+    );
     expect(feed.shadowRoot?.textContent).toContain("Loading your current feed");
     expect(feed.shadowRoot?.textContent).not.toContain("No posts are available");
 
@@ -2110,23 +2092,16 @@ describe("SettingsPage", () => {
     });
     expect(feed.animateTo).toHaveBeenCalledWith(generated.items, []);
     await element.updateComplete;
-    expect(previewButton?.disabled).toBe(true);
-    expect(element.shadowRoot?.querySelector(".mobile-preview-status")?.textContent.trim()).toBe(
-      "Reordering feed",
-    );
+    // Loading ends as the posts start to move.
     expect(element.shadowRoot?.querySelector(".preview-generation-overlay")).toBeNull();
-    expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(true);
 
     finishAnimation?.();
     await vi.waitFor(() => {
       expect(testState.rootStore.settingsPreviewStore.acceptPreview).toHaveBeenCalledTimes(1);
     });
     await element.updateComplete;
-    expect(element.shadowRoot?.querySelector(".mobile-preview-status")?.textContent.trim()).toBe(
-      "New Feed",
-    );
-    expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
-      false,
+    expect(element.shadowRoot?.querySelector(".preview-viewport")?.getAttribute("aria-busy")).toBe(
+      "false",
     );
     // The mocked store has no baseline, so there is still nothing to count.
     expect(element.shadowRoot?.querySelector(".preview-moves")?.textContent).toBe("");
@@ -2155,8 +2130,9 @@ describe("SettingsPage", () => {
     await passPause();
 
     await vi.waitFor(() => {
-      expect(element.shadowRoot?.querySelector(".mobile-preview-status")?.textContent.trim()).toBe(
-        "New Feed",
+      expect(store.acceptPreview).toHaveBeenCalledOnce();
+      expect(element.shadowRoot?.querySelector(".preview-viewport")?.getAttribute("aria-busy")).toBe(
+        "false",
       );
     });
     expect(store.fillInDetails).toHaveBeenCalledOnce();
@@ -2262,51 +2238,6 @@ describe("SettingsPage", () => {
       2,
     );
     expect(testState.rootStore.settingsPreviewStore.markPreviewSyncFailure).not.toHaveBeenCalled();
-  });
-
-  it("briefly settles the mobile Preview screen before starting its animation", async () => {
-    vi.useFakeTimers();
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockReturnValue({
-      matches: true,
-      media: "(max-width: 1023px)",
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    });
-    testState.rootStore.settingsPreviewStore.preview.mockResolvedValue({ items: [] });
-    const element = document.createElement("settings-page");
-    document.body.appendChild(element);
-    await element.updateComplete;
-
-    try {
-      await openVarietyView(element);
-      changeSlider(slider(element, "Show posts from"), 2);
-      await Promise.resolve();
-      await element.updateComplete;
-
-      const feed = element.shadowRoot?.querySelector("settings-feed-preview");
-      if (!feed) throw new Error("Settings feed preview was not rendered");
-      const animateTo = vi.spyOn(feed, "animateTo").mockResolvedValue(undefined);
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.click();
-      for (let index = 0; index < 4; index++) await Promise.resolve();
-      await element.updateComplete;
-
-      expect(element.shadowRoot?.querySelector(".settings-layout")?.classList).toContain(
-        "mobile-preview-open",
-      );
-      expect(animateTo).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(MOBILE_PREVIEW_SETTLE_DELAY_MS - 1);
-      expect(animateTo).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(animateTo).toHaveBeenCalledTimes(1);
-    } finally {
-      window.matchMedia = originalMatchMedia;
-      vi.useRealTimers();
-    }
   });
 
   it("keeps preview diagnostics hidden and announces no movement before a preview", async () => {
@@ -3062,16 +2993,14 @@ describe("SettingsPage", () => {
       expect(element.shadowRoot?.querySelector(".penalty-card")).toBeNull();
     });
 
-    it("enables Preview after a change and keeps value and Undo after going back", async () => {
+    it("updates after a change and keeps value and Undo after going back", async () => {
       const element = await mountSettings();
       await openVarietyView(element);
 
       changeSlider(slider(element, "Same person again"), 0.2);
       await Promise.resolve();
       await element.updateComplete;
-      expect(
-        element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
-      ).toBe(false);
+      await expectRunAfterPause();
 
       await closeVarietyView(element);
       expect(
@@ -4336,23 +4265,10 @@ describe("SettingsPage", () => {
       },
     );
 
-    it("closes the screen and the mobile preview on a phone before focusing the control", async () => {
+    it("closes the screen on a phone before focusing the control", async () => {
       const focused = watchFocus();
       vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
       const element = await mountWithPosts(false);
-      // The mobile preview is open once Preview has been pressed.
-      await openVarietyView(element);
-      changeSlider(slider(element, "Show posts from"), 2);
-      await settle(element);
-      store.preview.mockResolvedValue({ items: store.displayedItems });
-      vi.spyOn(feedOf(element), "animateTo").mockResolvedValue(undefined);
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.click();
-      await settle(element);
-      await vi.waitFor(() => {
-        expect(element.shadowRoot?.querySelector(".settings-layout")?.classList).toContain(
-          "mobile-preview-open",
-        );
-      });
       await openWhy(element, "a");
       expect(whyOf(element)).not.toBeNull();
 
@@ -4360,9 +4276,6 @@ describe("SettingsPage", () => {
       await settle(element);
 
       expect(whyOf(element)).toBeNull();
-      expect(element.shadowRoot?.querySelector(".settings-layout")?.classList).not.toContain(
-        "mobile-preview-open",
-      );
       expect(focused()).toEqual(["Tone"]);
     });
 
@@ -4487,8 +4400,7 @@ describe("SettingsPage", () => {
       store.preview.mockResolvedValueOnce({ items: store.displayedItems });
       await openWhy(element, "b");
 
-      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.click();
-      await vi.advanceTimersByTimeAsync(MOBILE_PREVIEW_SETTLE_DELAY_MS);
+      await passPause();
       await settle(element);
 
       expect(store.acceptPreview).toHaveBeenCalledOnce();
@@ -4802,25 +4714,22 @@ describe("SettingsPage", () => {
       expect(store.acceptPreview).toHaveBeenCalledExactlyOnceWith(generated);
     });
 
-    it("starts nothing by itself below 1024 px", async () => {
+    it("runs again by itself below 1024 px after a change during generation", async () => {
       await atPhoneWidth(async () => {
         const generation = deferred<typeof older>();
         store.preview.mockReturnValueOnce(generation.promise);
+        store.preview.mockResolvedValue(generated);
         const element = await mountSettings();
         await openVarietyView(element);
+        vi.spyOn(feedOf(element), "animateTo").mockResolvedValue(undefined);
         await change(element, 2);
-        click(element, ".mobile-preview-btn");
-        await drain();
 
         await change(element);
         generation.resolve(older);
         await drain();
 
-        expect(store.preview).toHaveBeenCalledOnce();
-        expect(store.acceptGeneratedPreview).not.toHaveBeenCalled();
-        expect(
-          element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.disabled,
-        ).toBe(false);
+        expect(store.preview).toHaveBeenCalledTimes(2);
+        expect(store.acceptGeneratedPreview).toHaveBeenCalledOnce();
       });
     });
 
@@ -4965,8 +4874,7 @@ describe("SettingsPage", () => {
       return feed;
     };
 
-    // Mounts, changes a setting, and starts the run: by the pause at desktop
-    // width, by the Preview button on a phone.
+    // Mounts, changes a setting, and lets the pause start the run.
     async function runOnce(animate = () => Promise.resolve()): Promise<SettingsElement> {
       const element = await mountSettings();
       await openVarietyView(element);
@@ -4974,11 +4882,7 @@ describe("SettingsPage", () => {
       await Promise.resolve();
       await element.updateComplete;
       vi.spyOn(feedOf(element), "animateTo").mockImplementation(animate);
-      if (window.matchMedia("(max-width: 1023px)").matches) {
-        element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.click();
-      } else {
-        await passPause();
-      }
+      await passPause();
       return element;
     }
 
@@ -5113,11 +5017,6 @@ describe("SettingsPage", () => {
           expect(barText(element)).toEqual([SAVE_FAILED]);
         });
         expect(element.shadowRoot?.querySelector(".settings-error")).toBeNull();
-        expect(
-          element.shadowRoot
-            ?.querySelector(".settings-layout")
-            ?.classList.contains("mobile-preview-open"),
-        ).toBe(phone);
         expect(store.preview).not.toHaveBeenCalled();
         // The values in effect by the time of the Retry, not those of the failed run.
         testState.values.freshness = 4;
@@ -5445,47 +5344,19 @@ describe("SettingsPage", () => {
       await after(5000);
 
       expect(runs()).toBe(1);
-      expect(find(element, ".mobile-preview-btn").disabled).toBe(true);
-    });
-
-    it.each([
-      ["a slider", ENTRY_POINTS[0]?.[1]],
-      ["Reset", ENTRY_POINTS[3]?.[1]],
-      ["a preset", ENTRY_POINTS[4]?.[1]],
-      ["a fitted prompt", ENTRY_POINTS[5]?.[1]],
-      ["a removed prompt", ENTRY_POINTS[6]?.[1]],
-    ])("starts nothing after %s below 1024 px", async (_name, change) => {
-      usePhoneWidth();
-      const element = await mount();
-
-      await change?.(element);
-      await after(5000);
-
-      expect(runs()).toBe(0);
-      expect(find(element, ".mobile-preview-btn").disabled).toBe(false);
-    });
-
-    // Undo and Redo start from a previewed list, so the button they enable was off.
-    it.each(["Undo", "Redo"])("starts nothing after %s below 1024 px", async (action) => {
-      usePhoneWidth();
-      const element = await mount();
-      await changeWindow(element, 2);
-      if (action === "Redo") {
-        undo(element);
-        await after(0);
-      }
-      find(element, ".mobile-preview-btn").click();
+      // Nothing is left to preview.
       await after(5000);
       expect(runs()).toBe(1);
-      expect(find(element, ".mobile-preview-btn").disabled).toBe(true);
-      store.preview.mockClear();
+    });
 
-      if (action === "Undo") undo(element);
-      else redo(element);
+    it.each(ENTRY_POINTS)("updates once after %s below 1024 px", async (_name, change) => {
+      usePhoneWidth();
+      const element = await mount();
+
+      await change(element);
       await after(5000);
 
-      expect(runs()).toBe(0);
-      expect(find(element, ".mobile-preview-btn").disabled).toBe(false);
+      expect(runs()).toBe(1);
     });
 
     it("counts the short pause from the last of several ranking changes", async () => {
@@ -5592,7 +5463,7 @@ describe("SettingsPage", () => {
       };
     }
 
-    it("schedules a waiting change when widened, and nothing without one", async () => {
+    it("runs once for a change made before widening, and nothing without one", async () => {
       const setDesktop = resizable(false);
       const element = await mount();
       await setDesktop(true);
@@ -5601,15 +5472,12 @@ describe("SettingsPage", () => {
 
       await setDesktop(false);
       await changeWindow(element, 2);
-      await after(5000);
-      expect(runs()).toBe(0);
-
       await setDesktop(true);
-      await after(SOURCING_PAUSE_MS);
+      await after(5000);
       expect(runs()).toBe(1);
     });
 
-    it("cancels the pause when narrowed", async () => {
+    it("keeps the pause when narrowed", async () => {
       const setDesktop = resizable(true);
       const element = await mount();
 
@@ -5617,7 +5485,7 @@ describe("SettingsPage", () => {
       await setDesktop(false);
       await after(5000);
 
-      expect(runs()).toBe(0);
+      expect(runs()).toBe(1);
     });
 
     it.each([
@@ -5691,8 +5559,9 @@ describe("SettingsPage", () => {
       expect(runs()).toBe(0);
       expect(settingsError(element)).toBe(UPDATE_FAILED);
       expect(previewErrors(element)).toBe(0);
-      expect(find(element, ".mobile-preview-btn").disabled).toBe(true);
       expect(find(element, ".preview-viewport").getAttribute("aria-busy")).toBe("false");
+      await after(5000);
+      expect(runs()).toBe(0);
     });
 
     it("runs for an earlier waiting change once saves finish", async () => {
@@ -5741,7 +5610,6 @@ describe("SettingsPage", () => {
       await after(5000);
 
       expect(runs()).toBe(0);
-      expect(find(element, ".mobile-preview-btn").disabled).toBe(true);
     });
 
     it("replaces a run dropped by a change that then fails to save", async () => {
@@ -6148,14 +6016,16 @@ describe("SettingsPage", () => {
         expectLoading(element, false);
       });
 
-      it("shows no status line and no early loading below 1024 px", async () => {
+      it("shows the status line and loading below 1024 px too", async () => {
         usePhoneWidth();
         const element = await mount();
 
         await changeWindow(element, 2);
 
-        expect(element.shadowRoot?.querySelector(".preview-update-status")).toBeNull();
-        expect(overlay(element)).toBe(false);
+        expect(
+          element.shadowRoot?.querySelector(".preview-update-status")?.textContent.trim(),
+        ).toBe("Updating preview");
+        expect(overlay(element)).toBe(true);
       });
 
       it("keeps the status line under no overlay, and the Why screen above it", () => {

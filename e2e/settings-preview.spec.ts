@@ -137,17 +137,13 @@ async function expectMoves(settings: Locator, expected: string): Promise<string>
 // post New, post4 up 1, post3 down 3, post5 unchanged, post2 left.
 const FRESHNESS_2_LINE = "Your top 10 posts: ✕ 1 left, ↑ 2 moved up, ↓ 2 moved down.";
 
-/**
- * Opens Tune at `width`, sets freshness to 2 and waits until the preview is done:
- * by itself at desktop width, after pressing Preview below it.
- */
+/** Opens Tune at `width`, sets freshness to 2 and waits until the preview is done. */
 async function runFreshness2Preview(page: Page, width: number, height = 800): Promise<Locator> {
   await page.setViewportSize({ width, height });
   await stubPostImages(page);
   await openSettings(page);
   const settings = page.locator("settings-page");
   await releaseFreshness(page, "2");
-  if (width < 1024) await settings.locator(".mobile-preview-btn").click();
   await expectMoves(settings, FRESHNESS_2_LINE);
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
@@ -260,14 +256,11 @@ for (const width of [1280, 320]) {
     await stubPostImages(page);
     await openSettings(page);
     const settings = page.locator("settings-page");
-    const preview = settings.locator(".mobile-preview-btn");
-    const status = settings.locator(".mobile-preview-status");
     const feed = settings.locator("settings-feed-preview .feed");
     const scroller = settings.locator(".feed-scroll");
 
     await releaseFreshness(page, "2");
-    if (isMobile) await preview.click();
-    await expect(status).toHaveText("New Feed", { timeout: 12_000 });
+    await expectMoves(settings, FRESHNESS_2_LINE);
     await expect(feed).toHaveClass(/idle/, { timeout: 12_000 });
     // At desktop width, a position the shorter list can also scroll to.
     await scroller.evaluate(
@@ -278,16 +271,9 @@ for (const width of [1280, 320]) {
     );
     const scrolled = await scroller.evaluate((element) => element.scrollTop);
     expect(scrolled).toBeGreaterThan(0);
-    if (isMobile) {
-      await settings.getByRole("button", { name: "Back to settings", exact: true }).click();
-    }
 
     await releaseFreshness(page, "5");
-    if (isMobile) {
-      await expect(preview).toBeEnabled();
-      await preview.click();
-    }
-    await expect(status).toHaveText("New Feed", { timeout: 12_000 });
+    await expectMoves(settings, "Your top 10 posts are the same as before.");
     await expect(feed).toHaveClass(/idle/, { timeout: 12_000 });
     await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
     // A shorter list can pull the view up: the browser can't scroll past its end.
@@ -518,9 +504,11 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   });
 
   const settings = page.locator("settings-page");
-  // Hidden at desktop width, but its text follows the run.
-  const status = settings.locator(".mobile-preview-status");
-  await expect(status).toHaveText("Preview");
+  const accepted = () =>
+    page.evaluate(
+      () => (window as Window & { acceptPreviewCalls?: unknown[] }).acceptPreviewCalls?.length ?? 0,
+    );
+  expect(await accepted()).toBe(0);
   const freshness = page.getByRole("slider", { name: "Show posts from" });
   await releaseFreshness(page, "2");
   await expect(freshness).toHaveValue("2");
@@ -531,7 +519,7 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   await expect(settings.getByRole("button", { name: "Redo last settings change" })).toHaveText("");
 
   await expect(settings.getByText(/shown of .* ranked/)).toHaveCount(0);
-  await expect(status).toHaveText("New Feed", { timeout: 12_000 });
+  await expect.poll(accepted, { timeout: 12_000 }).toBe(1);
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
   });
@@ -553,14 +541,17 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   // Freshness 5 gives the opening order back.
   await expectMoves(settings, "Your top 10 posts are the same as before.");
   await expect(settings.locator("settings-feed-preview .movement")).toHaveCount(0);
-  await expect(status).toHaveText("New Feed", { timeout: 12_000 });
+  await expect.poll(accepted, { timeout: 12_000 }).toBe(2);
 
   await settings.getByRole("button", { name: "Redo last settings change" }).click();
   await expect(freshness).toHaveValue("2");
   await expect(settings.getByRole("button", { name: "Undo last settings change" })).toBeEnabled();
   await expect(settings.getByRole("button", { name: "Redo last settings change" })).toBeDisabled();
   await expectMoves(settings, "Your top 10 posts: ✕ 1 left, ↑ 2 moved up, ↓ 2 moved down.");
-  await expect(status).toHaveText("New Feed", { timeout: 12_000 });
+  await expect.poll(accepted, { timeout: 12_000 }).toBe(3);
+  await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
+    timeout: 12_000,
+  });
   const acceptanceCalls = await page.evaluate(
     () =>
       (
@@ -711,46 +702,89 @@ test("preview pagination remains available and the baseline refreshes automatica
   await expect(settings.getByText("Served from Bluesky", { exact: true })).toBeVisible();
 });
 
-test("375px uses the compact Preview/Back overlay while keeping the feed mounted", async ({
-  page,
-}) => {
+for (const width of [320, 960]) {
+  test(`the preview is the page, with the settings in a sheet over it, at ${String(width)}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await openSettings(page);
+    const settings = page.locator("settings-page");
+    await expect(settings.getByRole("heading", { name: "Feed Preview", level: 1 })).toBeVisible();
+    await expect(
+      settings.getByRole("heading", { name: "Tune your feed", level: 2 }),
+    ).toBeVisible();
+    await expect(settings.getByRole("button", { name: "Preview", exact: true })).toHaveCount(0);
+
+    const layout = () =>
+      settings.evaluate((host) => {
+        const root = host.shadowRoot;
+        const rect = (selector: string) => root?.querySelector(selector)?.getBoundingClientRect();
+        const sheet = rect(".controls-column");
+        const content = rect(".page-content");
+        return {
+          columns: [...(root?.querySelectorAll(".settings-layout > *") ?? [])].map(
+            (column) => column.className,
+          ),
+          viewportWidth: document.documentElement.clientWidth,
+          viewportHeight: window.innerHeight,
+          sheetLeft: sheet?.left ?? 0,
+          sheetRight: sheet?.right ?? 0,
+          sheetTop: sheet?.top ?? 0,
+          sheetBottom: sheet?.bottom ?? 0,
+          sheetHeight: sheet?.height ?? 0,
+          contentLeft: content?.left ?? 0,
+          contentWidth: content?.width ?? 0,
+          feedBottom: rect(".preview-viewport")?.bottom ?? 0,
+          headerHeight: rect(".preview-header")?.height ?? 0,
+          pageOverflow:
+            document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+
+    const before = await layout();
+    // The page order is the focus order: the preview, then its sheet.
+    expect(before.columns).toEqual(["feed-column", "controls-column"]);
+    expect(before.sheetLeft).toBeCloseTo(6, 0);
+    expect(before.viewportWidth - before.sheetRight).toBeCloseTo(6, 0);
+    expect(before.sheetBottom).toBeCloseTo(before.viewportHeight, 0);
+    expect(before.sheetHeight).toBeCloseTo(before.viewportHeight * 0.62, 0);
+    expect(before.contentWidth).toBeLessThanOrEqual(560);
+    expect(
+      Math.abs(before.contentLeft + before.contentWidth / 2 - before.viewportWidth / 2),
+    ).toBeLessThanOrEqual(1);
+    // The feed ends at the sheet's top edge.
+    expect(before.feedBottom).toBeLessThanOrEqual(before.sheetTop + 1);
+    expect(before.pageOverflow).toBeLessThanOrEqual(0);
+
+    // A change updates by itself, and the header keeps its height.
+    await releaseFreshness(page, "2");
+    const status = settings.locator(".preview-update-status");
+    await expect(status).toHaveText("Updating preview");
+    expect((await layout()).headerHeight).toBe(before.headerHeight);
+    await expectMoves(settings, FRESHNESS_2_LINE);
+    await expect(status).not.toHaveText("Updating preview");
+    await expect(settings.locator(".feed-scroll")).not.toHaveAttribute("inert", "");
+
+    const back = settings.getByRole("link", { name: "Back to Bluesky (opens in a new tab)" });
+    await expect(back).toHaveAttribute("href", /^https:\/\/bsky\.app\//);
+    await expect(back).toHaveAttribute("target", "_blank");
+    await expect(back).toHaveAttribute("rel", "noopener noreferrer");
+
+    // Across the breakpoint the columns swap order and the sheet becomes a column.
+    await page.setViewportSize({ width: 1280, height: 700 });
+    await expect(back).toHaveCount(0);
+    expect((await layout()).columns).toEqual(["controls-column", "feed-column"]);
+    await page.setViewportSize({ width, height: 700 });
+    await expect(back).toBeAttached();
+    expect((await layout()).columns).toEqual(["feed-column", "controls-column"]);
+  });
+}
+
+test("the sheet's Undo and Redo keep their outline icons", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await openSettings(page);
   const settings = page.locator("settings-page");
-  const feed = settings.locator(".feed-column");
-  const preview = settings.getByRole("button", { name: "Preview", exact: true });
-
-  await expect(feed).toBeAttached();
-  await expect(feed).not.toBeVisible();
-  await expect(settings.getByRole("heading", { name: "Tune your feed" })).toBeVisible();
-  const actionOrder = await settings.locator(".header-row").evaluate((header) => {
-    const titleBox = header.querySelector("h1")?.getBoundingClientRect();
-    const previewBox = header.querySelector(".mobile-preview-btn")?.getBoundingClientRect();
-    const undoBox = header.querySelector(".history-btn")?.getBoundingClientRect();
-    const headerBox = header.getBoundingClientRect();
-    return {
-      titleCenter: titleBox ? titleBox.top + titleBox.height / 2 : 0,
-      previewCenter: previewBox ? previewBox.left + previewBox.width / 2 : 0,
-      undoCenter: undoBox ? undoBox.top + undoBox.height / 2 : 0,
-      headerCenter: headerBox.left + headerBox.width / 2,
-      topRowBottom: Math.max(titleBox?.bottom ?? 0, undoBox?.bottom ?? 0),
-      previewTop: previewBox?.top ?? 0,
-      previewWidth: previewBox?.width ?? 0,
-      undoWidth: undoBox?.width ?? 0,
-    };
-  });
-  expect(Math.abs(actionOrder.titleCenter - actionOrder.undoCenter)).toBeLessThan(1);
-  expect(actionOrder.previewTop).toBeGreaterThanOrEqual(actionOrder.topRowBottom);
-  expect(actionOrder.previewWidth).toBeGreaterThan(actionOrder.undoWidth * 2);
-  expect(Math.abs(actionOrder.previewCenter - actionOrder.headerCenter)).toBeLessThan(1);
-  const fullTitleGeometry = await settings.locator("h1").evaluate((title) => ({
-    clientWidth: title.clientWidth,
-    scrollWidth: title.scrollWidth,
-  }));
-  expect(fullTitleGeometry.scrollWidth).toBeLessThanOrEqual(fullTitleGeometry.clientWidth);
-  await expect(preview).toBeDisabled();
   await releaseFreshness(page, "2");
-  await expect(preview).toBeEnabled();
   const undoPaths = settings
     .getByRole("button", { name: "Undo last settings change" })
     .locator('wa-icon[name="undo"] path');
@@ -763,47 +797,9 @@ test("375px uses the compact Preview/Back overlay while keeping the feed mounted
   await expect(undoPaths).toHaveCount(2);
   await expect(undoPaths.nth(0)).toHaveAttribute("fill", "none");
   await expect(undoPaths.nth(1)).toHaveAttribute("fill", "none");
-  await preview.click();
-
-  await expect(feed).toBeVisible();
-  await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/);
-  const mobileActions = settings.locator(".preview-mobile-primary-actions");
-  const back = settings.getByRole("button", { name: "Back to settings", exact: true });
-  await expect(back).toBeVisible();
-  await expect(back.locator('wa-icon[name="chevron-left"]')).toBeVisible();
-  await expect(mobileActions.locator("button").first()).toHaveAttribute(
-    "aria-label",
-    "Back to settings",
-  );
-  await expect(mobileActions.locator("button")).toHaveCount(1);
-  await expect(mobileActions.getByRole("heading", { name: "Tune your feed" })).toHaveCount(0);
-  await expect(mobileActions.locator(".mobile-preview-status")).toHaveText("New Feed", {
-    timeout: 12_000,
-  });
-  const previewHeaderAlignment = await settings.locator(".preview-header").evaluate((header) => {
-    const headerRect = header.getBoundingClientRect();
-    const statusRect = header.querySelector(".mobile-preview-status")?.getBoundingClientRect();
-    return {
-      headerCenter: headerRect.left + headerRect.width / 2,
-      statusCenter: statusRect ? statusRect.left + statusRect.width / 2 : 0,
-    };
-  });
-  expect(
-    Math.abs(previewHeaderAlignment.headerCenter - previewHeaderAlignment.statusCenter),
-  ).toBeLessThan(1);
-  await expect(mobileActions.locator(".history-btn, .reset-link")).toHaveCount(0);
-  await expect(settings.getByRole("button", { name: "Show post color legend" })).toHaveCount(0);
-  await expect(settings.locator("settings-feed-preview .card")).not.toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Save|Discard/ })).toHaveCount(0);
-  await expect(page.getByRole("dialog", { name: /Review|Save your settings/ })).toHaveCount(0);
-  await back.click();
-  await expect(feed).not.toBeVisible();
-  await expect(page.getByRole("slider", { name: "Show posts from" })).toHaveValue("2");
 });
 
-test("mobile opens Preview on the first tap and keeps generation status in the Settings header", async ({
-  page,
-}) => {
+test("a phone keeps the update status when the layout widens during a run", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await openSettings(page);
   await page.evaluate(async () => {
@@ -827,29 +823,27 @@ test("mobile opens Preview on the first tap and keeps generation status in the S
 
   const settings = page.locator("settings-page");
   await releaseFreshness(page, "2");
-  await settings.getByRole("button", { name: "Preview", exact: true }).click();
 
-  await expect(settings.locator(".feed-column")).toBeVisible();
-  await expect(settings.locator(".mobile-preview-title")).toHaveCount(0);
-  await expect(settings.locator(".mobile-preview-status")).toHaveText("Generating preview");
+  const status = settings.locator(".preview-update-status");
+  await expect(status).toHaveText("Updating preview");
   await expect(settings.locator(".preview-generating")).toHaveCount(0);
 
-  const mobileGeometry = await settings.locator(".mobile-preview-status").evaluate((status) => {
-    const header = status.closest(".preview-header");
-    const back = header?.querySelector(".preview-close")?.getBoundingClientRect();
-    const progress = status.querySelector(".preview-progress")?.getBoundingClientRect();
-    const butterfly = status.querySelector(".preview-butterfly")?.getBoundingClientRect();
+  const mobileGeometry = await status.evaluate((element) => {
+    const header = element.closest(".preview-header");
+    const menu = header?.querySelector(".hamburger-btn")?.getBoundingClientRect();
+    const progress = element.querySelector(".preview-progress")?.getBoundingClientRect();
+    const butterfly = element.querySelector(".preview-butterfly")?.getBoundingClientRect();
     return {
-      statusHeight: status.getBoundingClientRect().height,
+      statusHeight: element.getBoundingClientRect().height,
       progressRight: progress?.right ?? 0,
       butterflyLeft: butterfly?.left ?? 0,
-      backRight: back?.right ?? 0,
+      menuRight: menu?.right ?? 0,
       headerOverflow: (header?.scrollWidth ?? 0) - (header?.clientWidth ?? 0),
     };
   });
   expect(mobileGeometry.statusHeight).toBeLessThanOrEqual(24);
   expect(mobileGeometry.butterflyLeft).toBeGreaterThanOrEqual(mobileGeometry.progressRight);
-  expect(mobileGeometry.butterflyLeft).toBeGreaterThan(mobileGeometry.backRight);
+  expect(mobileGeometry.butterflyLeft).toBeGreaterThan(mobileGeometry.menuRight);
   expect(mobileGeometry.headerOverflow).toBeLessThanOrEqual(0);
 
   // At desktop width the run still shows as generating, over the post list.
@@ -858,138 +852,28 @@ test("mobile opens Preview on the first tap and keeps generation status in the S
   await expect(settings.locator(".preview-viewport")).toHaveAttribute("aria-busy", "true");
 });
 
-test("320px keeps the full title and wraps header controls cleanly", async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 640 });
-  await openSettings(page);
-  const settings = page.locator("settings-page");
-  await expect(settings.getByRole("heading", { name: "Tune your feed" })).toBeVisible();
-  await expect(settings.locator("h1")).toHaveText("Tune your feed");
-  // Two icon buttons, no text inside them.
-  await expect(settings.locator(".history-btn")).toHaveCount(2);
-  await expect(settings.locator(".history-btn span")).toHaveCount(0);
-
-  const headerGeometry = await settings.locator(".header-row").evaluate((header) => {
-    const title = header.querySelector("h1");
-    const preview = header.querySelector(".mobile-preview-btn")?.getBoundingClientRect();
-    const undo = header.querySelector(".history-btn")?.getBoundingClientRect();
-    const titleRect = title?.getBoundingClientRect();
-    return {
-      height: header.getBoundingClientRect().height,
-      topRowBottom: Math.max(titleRect?.bottom ?? 0, undo?.bottom ?? 0),
-      previewTop: preview?.top ?? 0,
-      previewWidth: preview?.width ?? 0,
-      undoWidth: undo?.width ?? 0,
-      previewCenter: preview ? preview.left + preview.width / 2 : 0,
-      headerCenter: header.getBoundingClientRect().left + header.getBoundingClientRect().width / 2,
-      scrollWidth: header.scrollWidth,
-      clientWidth: header.clientWidth,
-      titleScrollWidth: title?.scrollWidth ?? 0,
-      titleClientWidth: title?.clientWidth ?? 0,
-      titleOverflow: title ? getComputedStyle(title).textOverflow : "",
-      titleCenter: titleRect ? titleRect.top + titleRect.height / 2 : 0,
-      undoCenter: undo ? undo.top + undo.height / 2 : 0,
-    };
-  });
-  expect(headerGeometry.previewTop).toBeGreaterThanOrEqual(headerGeometry.topRowBottom);
-  expect(headerGeometry.previewWidth).toBeGreaterThan(headerGeometry.undoWidth * 2);
-  expect(Math.abs(headerGeometry.previewCenter - headerGeometry.headerCenter)).toBeLessThan(1);
-  expect(Math.abs(headerGeometry.titleCenter - headerGeometry.undoCenter)).toBeLessThan(1);
-  expect(headerGeometry.scrollWidth).toBeLessThanOrEqual(headerGeometry.clientWidth);
-  expect(headerGeometry.titleScrollWidth).toBeLessThanOrEqual(headerGeometry.titleClientWidth);
-  expect(headerGeometry.titleOverflow).not.toBe("ellipsis");
-  expect(headerGeometry.height).toBeGreaterThan(60);
-  expect(headerGeometry.height).toBeLessThanOrEqual(128);
-});
-
-test("crossing the desktop breakpoint returns a stale mobile preview to Tune your feed", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 375, height: 667 });
-  await openSettings(page);
-  const settings = page.locator("settings-page");
-  const feed = settings.locator(".feed-column");
-  await releaseFreshness(page, "2");
-  await settings.getByRole("button", { name: "Preview", exact: true }).click();
-  await expect(feed).toBeVisible();
-
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(feed).toBeVisible();
-  await page.setViewportSize({ width: 375, height: 667 });
-
-  await expect(feed).not.toBeVisible();
-  await expect(page.getByRole("slider", { name: "Show posts from" })).toBeVisible();
-});
-
-test("Settings centers wrapped Preview and never ellipsizes its title", async ({ page }) => {
-  for (const width of [280, 300, 320, 374, 375, 430, 479]) {
+test("Settings never ellipsizes its titles", async ({ page }) => {
+  for (const width of [280, 300, 320, 374, 375, 430, 479, 480, 600, 767, 768, 1023]) {
     await page.setViewportSize({ width, height: 720 });
     await openSettings(page);
     const settings = page.locator("settings-page");
-    await expect(settings.getByRole("heading", { name: "Tune your feed" })).toBeVisible();
-    await expect(settings.locator("h1")).toHaveText("Tune your feed");
-    const geometry = await settings.locator("h1").evaluate((element) => {
-      const header = element.closest(".header-row");
-      const undo = header?.querySelector(".history-btn");
-      const preview = header?.querySelector(".mobile-preview-btn");
-      const titleRect = element.getBoundingClientRect();
-      const undoRect = undo?.getBoundingClientRect();
-      const previewRect = preview?.getBoundingClientRect();
-      const headerRect = header?.getBoundingClientRect();
-      const center = (rect: DOMRect | undefined) => (rect ? rect.top + rect.height / 2 : 0);
-      return {
+    await expect(settings.locator("h1")).toHaveText("Feed Preview");
+    await expect(settings.locator(".header-row h2")).toHaveText("Tune your feed");
+    for (const selector of ["h1", ".header-row h2"]) {
+      const geometry = await settings.locator(selector).evaluate((element) => ({
         clientWidth: element.clientWidth,
         scrollWidth: element.scrollWidth,
         titleOverflow: getComputedStyle(element).textOverflow,
-        topRowCenters: [center(titleRect), center(undoRect)],
-        topRowBottom: Math.max(titleRect.bottom, undoRect?.bottom ?? 0),
-        previewTop: previewRect?.top ?? 0,
-        previewWidth: previewRect?.width ?? 0,
-        undoWidth: undoRect?.width ?? 0,
-        previewCenter: previewRect ? previewRect.left + previewRect.width / 2 : 0,
-        headerCenter: headerRect ? headerRect.left + headerRect.width / 2 : 0,
-        headerOverflow: (header?.scrollWidth ?? 0) - (header?.clientWidth ?? 0),
-      };
-    });
-    expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth);
-    expect(geometry.titleOverflow).not.toBe("ellipsis");
-    expect(Math.max(...geometry.topRowCenters) - Math.min(...geometry.topRowCenters)).toBeLessThan(
-      1,
-    );
-    expect(geometry.previewTop).toBeGreaterThanOrEqual(geometry.topRowBottom);
-    expect(geometry.previewWidth).toBeGreaterThan(geometry.undoWidth * 2);
-    expect(Math.abs(geometry.previewCenter - geometry.headerCenter)).toBeLessThan(1);
-    expect(geometry.headerOverflow).toBeLessThanOrEqual(0);
+        headerOverflow:
+          (element.parentElement?.scrollWidth ?? 0) - (element.parentElement?.clientWidth ?? 0),
+      }));
+      expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth);
+      expect(geometry.titleOverflow).not.toBe("ellipsis");
+      expect(geometry.headerOverflow).toBeLessThanOrEqual(0);
+    }
   }
 
-  for (const width of [480, 600, 767]) {
-    await page.setViewportSize({ width, height: 720 });
-    await openSettings(page);
-    const settings = page.locator("settings-page");
-    await expect(settings.getByRole("heading", { name: "Tune your feed" })).toBeVisible();
-    await expect(settings.locator("h1")).toHaveText("Tune your feed");
-    const geometry = await settings.locator("h1").evaluate((element) => {
-      const header = element.closest(".header-row");
-      const rects = [
-        element,
-        header?.querySelector(".mobile-preview-btn"),
-        header?.querySelector(".history-btn"),
-      ].map((node) => node?.getBoundingClientRect());
-      const centers = rects.map((rect) => (rect ? rect.top + rect.height / 2 : 0));
-      return {
-        clientWidth: element.clientWidth,
-        scrollWidth: element.scrollWidth,
-        titleOverflow: getComputedStyle(element).textOverflow,
-        centers,
-        headerOverflow: (header?.scrollWidth ?? 0) - (header?.clientWidth ?? 0),
-      };
-    });
-    expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth);
-    expect(geometry.titleOverflow).not.toBe("ellipsis");
-    expect(Math.max(...geometry.centers) - Math.min(...geometry.centers)).toBeLessThan(1);
-    expect(geometry.headerOverflow).toBeLessThanOrEqual(0);
-  }
-
-  for (const width of [768, 1023, 1024, 1280]) {
+  for (const width of [1024, 1280]) {
     await page.setViewportSize({ width, height: 720 });
     await openSettings(page);
     const settings = page.locator("settings-page");
@@ -1022,12 +906,13 @@ test("the feed settings header keeps every action visible without overlap", asyn
 
     for (const width of widths) {
       await page.setViewportSize({ width, height: 720 });
-      const issues = await settings.locator(".header-row").evaluate((header) => {
+      const issues = await settings.evaluate((host) => {
+        const root = host.shadowRoot;
+        const header = root?.querySelector<HTMLElement>(".header-row");
+        if (!header) return ["no header"];
         const viewportWidth = document.documentElement.clientWidth;
         const visibleElements = Array.from(
-          header.querySelectorAll<HTMLElement>(
-            ".hamburger-btn, h1, .mobile-preview-btn, .history-btn",
-          ),
+          root?.querySelectorAll<HTMLElement>(".hamburger-btn, h1, h2, .history-btn") ?? [],
         ).filter((element) => {
           const style = getComputedStyle(element);
           const rect = element.getBoundingClientRect();
@@ -1057,7 +942,7 @@ test("the feed settings header keeps every action visible without overlap", asyn
           }
         }
 
-        const title = header.querySelector<HTMLElement>("h1");
+        const title = header.querySelector<HTMLElement>("h1, h2");
         if (title && title.scrollWidth > title.clientWidth) found.push("title clipped");
         if (title && title.textContent.trim() !== "Tune your feed") found.push("wrong title");
         return found;
@@ -1076,13 +961,15 @@ for (const width of [320, 960, 1600]) {
     await page.setViewportSize({ width, height: 800 });
     await openSettings(page);
     const settings = page.locator("settings-page");
-    await expect(settings.getByRole("heading", { name: "Tune your feed", level: 1 })).toBeVisible();
+    await expect(
+      settings.getByRole("heading", { name: "Tune your feed", level: width >= 1024 ? 1 : 2 }),
+    ).toBeVisible();
     await expect(settings.locator(".page-title-full, .page-title-short")).toHaveCount(0);
 
     const geometry = await settings.evaluate((host) => {
       const root = host.shadowRoot;
       const header = root?.querySelector(".header-row");
-      const title = header?.querySelector("h1");
+      const title = header?.querySelector("h1, h2");
       const buttons = Array.from(header?.querySelectorAll<HTMLElement>(".history-btn") ?? []);
       const hamburger = header?.querySelector<HTMLElement>(".hamburger-btn");
       const visible = (element: Element | null | undefined) =>
@@ -1153,7 +1040,9 @@ for (const width of [320, 960, 1600]) {
       expect(geometry.feedLeft).toBeGreaterThanOrEqual(geometry.controlsRight - 1);
       expect(Math.abs(geometry.feedTop - geometry.controlsTop)).toBeLessThan(1);
     } else {
-      await expect(settings.locator(".feed-column")).not.toBeVisible();
+      // The feed is the page, with the controls in a sheet over its lower part.
+      await expect(settings.locator(".feed-column")).toBeVisible();
+      expect(geometry.controlsTop).toBeGreaterThan(geometry.feedTop);
     }
   });
 }
@@ -1165,11 +1054,21 @@ for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 720 });
     await openSettings(page);
     const settings = page.locator("settings-page");
-    // Below desktop width the Preview button shows a change is waiting. At
-    // desktop width the change updates by itself, which the status text shows.
-    const isMobile = width < 1024;
-    const preview = settings.locator(".mobile-preview-btn");
-    const status = settings.locator(".mobile-preview-status");
+    // Empty until a preview run has finished.
+    const moves = settings.locator(".preview-moves");
+    await page.evaluate(async () => {
+      const modulePath = "/src/main.ts";
+      const { getRootStore } = (await import(modulePath)) as { getRootStore(): RootStore };
+      const service = getRootStore().services.feedApiService;
+      const create = service.createFeedPreview.bind(service);
+      Reflect.set(window, "__previewRequests", 0);
+      service.createFeedPreview = (...args) => {
+        Reflect.set(window, "__previewRequests", Number(Reflect.get(window, "__previewRequests")) + 1);
+        return create(...args);
+      };
+    });
+    const requests = () =>
+      page.evaluate(() => Number(Reflect.get(window, "__previewRequests")));
     const edit = settings.getByRole("button", { name: "Edit Variety & time window" });
     const back = settings.getByRole("button", {
       name: "Back to settings from Variety & time window",
@@ -1200,16 +1099,18 @@ for (const width of [1280, 320]) {
     await expect(
       settings.getByText("How far back to look, and how much variety.", { exact: true }),
     ).toBeVisible();
-    if (isMobile) await expect(preview).toBeDisabled();
-    else await expect(status).toHaveText("Preview");
+    // Nothing to preview yet: no request goes out, also after the pause.
+    await page.waitForTimeout(900);
+    expect(await requests()).toBe(0);
+    await expect(moves).toBeEmpty();
 
     await samePerson.focus();
     // Right means "more often", so the slider runs opposite to the saved value.
     await samePerson.press("ArrowRight");
     await expect(samePerson).toHaveValue("0.4");
     await expect(samePerson).toHaveAttribute("aria-valuetext", "Sometimes");
-    if (isMobile) await expect(preview).toBeEnabled();
-    else await expect(status).toHaveText("New Feed", { timeout: 12_000 });
+    await expect(moves).not.toBeEmpty({ timeout: 12_000 });
+    expect(await requests()).toBe(1);
     expect(await horizontalOverflow()).toBeLessThanOrEqual(0);
 
     await back.focus();
@@ -1813,7 +1714,7 @@ test("Why? covers the whole screen at 390px; Back returns to the preview and You
   await openPreviewWhy(settings, "post1");
   await settings.locator('why-this-post .setting-link[data-control="source"]').click();
   await expect(settings.locator("why-this-post")).toHaveCount(0);
-  await expect(settings.locator(".feed-column")).not.toBeVisible();
+  await expect(settings.locator(".feed-column")).toBeVisible();
   await expect(page.getByRole("slider", { name: "Source", exact: true })).toBeFocused();
 });
 
