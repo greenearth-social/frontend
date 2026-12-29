@@ -731,7 +731,6 @@ export class SettingsPage extends MobxLitElement {
             <div class="feed-scroll" ?inert=${feedLocked || whyItem !== null}>
               <div class="preview-surface" ?inert=${feedLocked}>
                 <settings-feed-preview
-                  .keepsPlace=${isDesktop}
                   .items=${previewStore?.displayedItems ?? []}
                   .baselineItems=${previewStore?.baselineItems ?? []}
                   .loading=${
@@ -2255,8 +2254,6 @@ export class SettingsPage extends MobxLitElement {
     this.activeRun = run;
     this.forcedRun = forced;
     this.previewRunError = "";
-    // On phones the post list is about to change: the Why screen closes first.
-    if (!this.desktopLayoutQuery?.matches) this.whyUri = null;
     if (store.isRefreshingBaseline) this.baselineSyncPending = true;
     const feedName = this.selectedAlgorithm;
     const revision = this.settingsRevision;
@@ -2375,9 +2372,6 @@ export class SettingsPage extends MobxLitElement {
       // The list may just have taken a committed movement: let it render first.
       await feed?.updateComplete;
       if (isSuperseded()) return;
-      const keepPlace = Boolean(this.desktopLayoutQuery?.matches);
-      const feedScroll = this.renderRoot.querySelector<HTMLElement>(".feed-scroll");
-      if (feedScroll && !keepPlace) feedScroll.scrollTop = 0;
       if (isMobilePreview) {
         // Let the overlay settle briefly before its contents begin moving so
         // the transition to the Preview screen remains easy to follow.
@@ -2389,8 +2383,8 @@ export class SettingsPage extends MobxLitElement {
       // The posts start moving now, unless a newer change still waits.
       if (!this.#isUpdateWaiting()) this.#endLoading();
       // Behind an open Why screen nobody would see the posts move.
-      if (feed && !(keepPlace && this.whyUri !== null)) {
-        await feed.animateTo(next.items, [...store.displayedItems], { keepPlace });
+      if (feed && this.whyUri === null) {
+        await feed.animateTo(next.items, [...store.displayedItems]);
       }
       if (isSuperseded()) return;
       await this.#landMovement(store, next);
@@ -2530,7 +2524,7 @@ export class SettingsPage extends MobxLitElement {
   async #openWhy(uri: string): Promise<void> {
     const store = getSettingsPreviewStore();
     if (!store) return;
-    if (this.desktopLayoutQuery?.matches) this.#finishMovement(store);
+    this.#finishMovement(store);
     if (!store.displayedItems.some((item) => item.atUri === uri)) return;
     this.whyUri = uri;
     await this.updateComplete;

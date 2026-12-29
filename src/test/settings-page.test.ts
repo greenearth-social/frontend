@@ -2108,7 +2108,7 @@ describe("SettingsPage", () => {
     await vi.waitFor(() => {
       expect(feed.animateTo).toHaveBeenCalledTimes(1);
     });
-    expect(feed.animateTo).toHaveBeenCalledWith(generated.items, [], { keepPlace: false });
+    expect(feed.animateTo).toHaveBeenCalledWith(generated.items, []);
     await element.updateComplete;
     expect(previewButton?.disabled).toBe(true);
     expect(element.shadowRoot?.querySelector(".mobile-preview-status")?.textContent.trim()).toBe(
@@ -4466,9 +4466,7 @@ describe("SettingsPage", () => {
       await passPause();
       await settle(element);
 
-      expect(animateTo).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), {
-        keepPlace: true,
-      });
+      expect(animateTo).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything());
       expect(viewportOf(element)?.getAttribute("aria-busy")).toBe("true");
       expect(viewportOf(element)?.classList).not.toContain("is-busy");
       expect(scroller.hasAttribute("inert")).toBe(false);
@@ -4478,6 +4476,23 @@ describe("SettingsPage", () => {
       finish();
       await settle(element);
       expect(scroller.scrollTop).toBe(120);
+    });
+
+    it("stays open through a run on a phone", async () => {
+      vi.useFakeTimers();
+      const element = await mountWithPosts(false);
+      await openVarietyView(element);
+      changeSlider(slider(element, "Show posts from"), 2);
+      await settle(element);
+      store.preview.mockResolvedValueOnce({ items: store.displayedItems });
+      await openWhy(element, "b");
+
+      element.shadowRoot?.querySelector<HTMLButtonElement>(".mobile-preview-btn")?.click();
+      await vi.advanceTimersByTimeAsync(MOBILE_PREVIEW_SETTLE_DELAY_MS);
+      await settle(element);
+
+      expect(store.acceptPreview).toHaveBeenCalledOnce();
+      expect(whyOf(element)?.item?.atUri).toBe("at://b");
     });
 
     it("closes when the feed is switched", async () => {
@@ -4653,9 +4668,7 @@ describe("SettingsPage", () => {
     // only that result shown.
     function expectOnlyNewestShown(element: SettingsElement): void {
       expect(store.preview).toHaveBeenLastCalledWith(expect.objectContaining({ freshness: 3 }));
-      expect(feedOf(element).animateTo).toHaveBeenCalledExactlyOnceWith(generated.items, [], {
-        keepPlace: true,
-      });
+      expect(feedOf(element).animateTo).toHaveBeenCalledExactlyOnceWith(generated.items, []);
       expect(store.acceptPreview).toHaveBeenCalledExactlyOnceWith(generated);
     }
 

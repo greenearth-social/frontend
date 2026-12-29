@@ -252,8 +252,7 @@ test("preview cards show images, both video variants, a link card and counts", a
 });
 
 for (const width of [1280, 320]) {
-  const scrolls = width < 1024 ? "returns to the top" : "keeps the scroll position";
-  test(`a new preview of tall cards ${scrolls} and settles at ${String(width)}px`, async ({
+  test(`a new preview of tall cards keeps the scroll position and settles at ${String(width)}px`, async ({
     page,
   }) => {
     const isMobile = width < 1024;
@@ -277,7 +276,8 @@ for (const width of [1280, 320]) {
       },
       isMobile,
     );
-    expect(await scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    const scrolled = await scroller.evaluate((element) => element.scrollTop);
+    expect(scrolled).toBeGreaterThan(0);
     if (isMobile) {
       await settings.getByRole("button", { name: "Back to settings", exact: true }).click();
     }
@@ -290,7 +290,13 @@ for (const width of [1280, 320]) {
     await expect(status).toHaveText("New Feed", { timeout: 12_000 });
     await expect(feed).toHaveClass(/idle/, { timeout: 12_000 });
     await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
-    expect(await scroller.evaluate((element) => element.scrollTop)).toBe(isMobile ? 0 : 150);
+    // A shorter list can pull the view up: the browser can't scroll past its end.
+    const reachable = await scroller.evaluate(
+      (element) => element.scrollHeight - element.clientHeight,
+    );
+    expect(await scroller.evaluate((element) => element.scrollTop)).toBe(
+      isMobile ? Math.min(scrolled, reachable) : 150,
+    );
 
     const overflowing = await settings
       .locator("settings-feed-preview .card")

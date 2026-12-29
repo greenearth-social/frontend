@@ -270,6 +270,9 @@ export const settingsPageStyles = css`
     height: 100%;
     overflow-y: auto;
     overscroll-behavior: contain;
+    /* Updates leave the scroll position alone: scroll anchoring would follow a
+       card that moves. */
+    overflow-anchor: none;
   }
 
   .preview-surface {
@@ -280,14 +283,6 @@ export const settingsPageStyles = css`
 
   .preview-viewport.is-generating .preview-surface {
     opacity: 0.24;
-  }
-
-  /* Updates leave the scroll position alone: scroll anchoring would follow a
-     card that moves. */
-  @media (min-width: 1024px) {
-    .feed-scroll {
-      overflow-anchor: none;
-    }
   }
 
   .preview-viewport.is-busy .feed-scroll {
