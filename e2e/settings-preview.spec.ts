@@ -521,17 +521,14 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
   });
-  const movesText = await expectMoves(
-    settings,
-    "Your top 10 posts: ✕ 1 left, ↑ 2 moved up, ↓ 2 moved down.",
-  );
+  await expectMoves(settings, "Your top 10 posts: ✕ 1 left, ↑ 2 moved up, ↓ 2 moved down.");
 
   await settings.getByRole("button", { name: "Undo last settings change" }).click();
   await expect(freshness).toHaveValue("5");
   await expect(settings.getByRole("button", { name: "Redo last settings change" })).toBeEnabled();
   await expect(settings.getByRole("button", { name: "Undo last settings change" })).toBeDisabled();
-  // Undo updates by itself; until that run lands, the line stays as it was.
-  await expect(settings.locator(".preview-moves")).toHaveText(movesText);
+  // Undo updates by itself; until that run lands, the header says it is building.
+  await expect(settings.locator(".preview-message")).toHaveText("Building your new feed…");
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/fade-out/);
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
@@ -707,10 +704,10 @@ test("preview pagination remains available and the baseline refreshes automatica
   await expect(settings.getByText("Page 2 of 3", { exact: true })).toBeVisible();
 
   // The update leaves the person on their page.
-  const status = settings.locator(".preview-update-status");
+  const status = settings.locator(".preview-message");
   await releaseFreshness(page, "4");
-  await expect(status).toHaveText("Updating preview");
-  await expect(status).not.toHaveText("Updating preview", { timeout: 12_000 });
+  await expect(status).toHaveText("Building your new feed…");
+  await expect(status).not.toHaveText("Building your new feed…", { timeout: 12_000 });
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
   });
@@ -782,11 +779,11 @@ for (const width of [320, 960]) {
 
     // A change updates by itself, and the header keeps its height.
     await releaseFreshness(page, "2");
-    const status = settings.locator(".preview-update-status");
-    await expect(status).toHaveText("Updating preview");
+    const status = settings.locator(".preview-message");
+    await expect(status).toHaveText("Building your new feed…");
     expect((await layout()).headerHeight).toBe(before.headerHeight);
     await expectMoves(settings, FRESHNESS_2_LINE);
-    await expect(status).not.toHaveText("Updating preview");
+    await expect(status).not.toHaveText("Building your new feed…");
     await expect(settings.locator(".feed-scroll")).not.toHaveAttribute("inert", "");
 
     const back = settings.getByRole("link", { name: "Back to Bluesky (opens in a new tab)" });
@@ -932,8 +929,8 @@ test("a phone keeps the update status when the layout widens during a run", asyn
   const settings = page.locator("settings-page");
   await releaseFreshness(page, "2");
 
-  const status = settings.locator(".preview-update-status");
-  await expect(status).toHaveText("Updating preview");
+  const status = settings.locator(".preview-message");
+  await expect(status).toHaveText("Building your new feed…");
   await expect(settings.locator(".preview-generating")).toHaveCount(0);
 
   const mobileGeometry = await status.evaluate((element) => {
@@ -1524,7 +1521,7 @@ test("the movement line matches the chips after a preview at 1280px", async ({ p
   expect(line).toContain("✕ 1 left");
 });
 
-test("only the movement line is announced: empty before a preview, polite, no hint after", async ({
+test("only building and the result are announced, never the opening hint", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -1532,27 +1529,25 @@ test("only the movement line is announced: empty before a preview, polite, no hi
   await openSettings(page);
   const settings = page.locator("settings-page");
   const moves = settings.locator(".preview-moves");
-  await expect(moves).toHaveAttribute("aria-live", "polite");
+  await expect(moves).not.toHaveAttribute("aria-live", /.*/);
   await expect(moves).toBeEmpty();
   await expect(settings.locator(".preview-moves-hint")).toBeVisible();
-  await expect(settings.locator(".preview-moves-hint")).not.toHaveAttribute("aria-live", /.*/);
   await expect(settings.locator("settings-feed-preview .feed")).not.toHaveAttribute(
     "aria-live",
     /.*/,
   );
 
-  // The status line, where the button was, is the other live region.
-  const status = settings.getByRole("status").and(settings.locator(".preview-update-status"));
-  await expect(status).toBeEmpty();
+  // The hidden announcer is the header's one live region.
+  const announcer = settings.getByRole("status").and(settings.locator(".preview-announcer"));
+  await expect(announcer).toBeEmpty();
 
   await releaseFreshness(page, "2");
-  // While the run is in progress nothing is announced yet.
-  await expect(status).toHaveText("Updating preview");
+  await expect(announcer).toHaveText("Building your new feed…");
   await expect(moves).toBeEmpty();
   await expectMoves(settings, FRESHNESS_2_LINE);
-  // The movement line changed, so it is the only thing announced.
-  await expect(status).toBeEmpty();
-  await expect(moves).toHaveAttribute("aria-live", "polite");
+  await expect
+    .poll(async () => normalise(await announcer.textContent()))
+    .toBe(FRESHNESS_2_LINE);
   await expect(settings.locator(".preview-moves-hint")).toHaveCount(0);
   await expect(settings.locator("settings-feed-preview .feed")).not.toHaveAttribute(
     "aria-live",
@@ -1574,9 +1569,6 @@ for (const width of [320, 390, 1600]) {
       const cards = Array.from(feedRoot?.querySelectorAll(".card") ?? []);
       const moves = root?.querySelector(".preview-moves");
       const header = root?.querySelector(".preview-header");
-      const movesRect = moves?.getBoundingClientRect();
-      const headerRect = header?.getBoundingClientRect();
-
       const lines = (element: Element): number => {
         const range = document.createRange();
         range.selectNodeContents(element);
@@ -1612,11 +1604,7 @@ for (const width of [320, 390, 1600]) {
         moves: over(moves),
         cards: cards.map(over).filter((value) => value > 0).length,
         cardCount: cards.length,
-        directlyUnderHeader:
-          moves?.previousElementSibling === header &&
-          !!movesRect &&
-          !!headerRect &&
-          Math.abs(movesRect.top - headerRect.bottom) <= 1,
+        insideHeader: !!header && moves?.closest(".preview-header") === header,
         partLines: Array.from(moves?.querySelectorAll(".move-part") ?? []).map(lines),
         pills,
       };
@@ -1628,7 +1616,7 @@ for (const width of [320, 390, 1600]) {
     expect(geometry.moves).toBeLessThanOrEqual(0);
     expect(geometry.cards).toBe(0);
     expect(geometry.cardCount).toBeGreaterThan(0);
-    expect(geometry.directlyUnderHeader).toBe(true);
+    expect(geometry.insideHeader).toBe(true);
     expect(geometry.partLines).toEqual([1, 1, 1]);
     for (const pill of geometry.pills) {
       expect(pill.inside).toBe(true);
@@ -1641,6 +1629,132 @@ for (const width of [320, 390, 1600]) {
         expect(Math.abs(pill.tapHeight - pill.cardHeight)).toBeLessThanOrEqual(1);
       }
     }
+  });
+}
+
+/** Holds the next preview request until `window.__releasePreview()`. */
+async function holdPreview(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const modulePath = "/src/main.ts";
+    const appModule = (await import(modulePath)) as {
+      getRootStore(): {
+        services: {
+          feedApiService: { createFeedPreview: (...args: unknown[]) => Promise<unknown> };
+        };
+      } | null;
+    };
+    const service = appModule.getRootStore()?.services.feedApiService;
+    if (!service) throw new Error("Mock feed service unavailable");
+    const original = service.createFeedPreview.bind(service);
+    service.createFeedPreview = async (...args) => {
+      await new Promise<void>((resolve) => {
+        Reflect.set(window, "__releasePreview", resolve);
+      });
+      return original(...args);
+    };
+  });
+}
+
+/** The preview header's boxes, measured from its top left corner. */
+function headerLayout(settings: Locator) {
+  return settings.evaluate((host) => {
+    const root = host.shadowRoot;
+    const get = (selector: string) => root?.querySelector<HTMLElement>(selector) ?? null;
+    const header = get(".preview-header");
+    const title = get(".preview-title");
+    const message = get(".preview-message");
+    if (!header || !title || !message) throw new Error("Expected the preview header");
+    const box = header.getBoundingClientRect();
+    const titleBox = title.getBoundingClientRect();
+    const messageBox = message.getBoundingClientRect();
+    const buttons = Array.from(
+      header.querySelectorAll<HTMLElement>(".hamburger-btn, .settings-toggle"),
+    ).map((button) => {
+      const rect = button.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      return {
+        centerOffset: rect.top + rect.height / 2 - (titleBox.top + titleBox.height / 2),
+        clearOfTitle: rect.right <= titleBox.left || rect.left >= titleBox.right,
+        inside: rect.top >= box.top && rect.left >= box.left && rect.right <= box.right,
+        // The corners of a 44px square from the top of the header answer a tap.
+        tappable: [-21.5, 21.5].every((x) =>
+          [0.5, 43.5].every((y) => root?.elementFromPoint(centerX + x, box.top + y) === button),
+        ),
+      };
+    });
+    const sheetHeader = get(".controls-column .sticky-header")?.getBoundingClientRect();
+    return {
+      headers: root?.querySelectorAll(".preview-header").length ?? 0,
+      height: box.height,
+      gapToPosts: (get(".preview-viewport")?.getBoundingClientRect().top ?? 0) - box.bottom,
+      titleTop: titleBox.top - box.top,
+      titleInside:
+        titleBox.top >= box.top && titleBox.left >= box.left && titleBox.right <= box.right,
+      // The 1px bottom border is inside the header.
+      messageInside:
+        messageBox.bottom <= box.bottom - 1 &&
+        messageBox.left >= box.left &&
+        messageBox.right <= box.right,
+      messageLines: Math.round(
+        messageBox.height / Number.parseFloat(getComputedStyle(message).lineHeight),
+      ),
+      overflow: header.scrollWidth - header.clientWidth,
+      bottomLines: sheetHeader ? box.bottom - sheetHeader.bottom : Number.NaN,
+      buttons,
+    };
+  });
+}
+
+for (const [width, resultLines] of [
+  [320, 2],
+  [360, 1],
+  [390, 1],
+  [1024, 2],
+  [1440, 1],
+] as const) {
+  test(`one preview header holds the title and each message at ${String(width)}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await stubPostImages(page);
+    await openSettings(page);
+    const settings = page.locator("settings-page");
+    const message = settings.locator(".preview-message");
+    await expect(settings.locator(".preview-moves-hint")).toBeVisible();
+    await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
+    const opening = await headerLayout(settings);
+
+    await holdPreview(page);
+    await releaseFreshness(page, "2");
+    await expect(message).toHaveText("Building your new feed…");
+    const building = await headerLayout(settings);
+
+    await page.waitForFunction(() => Reflect.has(window, "__releasePreview"));
+    await page.evaluate(() => {
+      (Reflect.get(window, "__releasePreview") as () => void)();
+    });
+    await expectMoves(settings, FRESHNESS_2_LINE);
+    const result = await headerLayout(settings);
+
+    for (const layout of [opening, building, result]) {
+      expect(layout.headers).toBe(1);
+      expect(layout.height).toBe(60);
+      expect(Math.abs(layout.gapToPosts)).toBeLessThanOrEqual(0.5);
+      expect(layout.titleTop).toBe(opening.titleTop);
+      expect(layout.titleInside).toBe(true);
+      expect(layout.messageInside).toBe(true);
+      expect(layout.overflow).toBeLessThanOrEqual(0);
+      expect(layout.buttons).toHaveLength(width < 1024 ? 2 : 0);
+      for (const button of layout.buttons) {
+        expect(Math.abs(button.centerOffset)).toBeLessThanOrEqual(1);
+        expect(button.clearOfTitle).toBe(true);
+        expect(button.inside).toBe(true);
+        expect(button.tappable).toBe(true);
+      }
+      if (width >= 1024) expect(Math.abs(layout.bottomLines)).toBeLessThanOrEqual(0.5);
+    }
+    expect(building.messageLines).toBe(1);
+    expect(result.messageLines).toBe(resultLines);
   });
 }
 
@@ -1716,9 +1830,9 @@ test("an update moves a scrolled feed without scrolling it: each card starts fro
 
   // The new order puts a post above the one at the top of what is shown.
   await releaseFreshness(page, "2");
-  const status = settings.locator(".preview-update-status");
-  await expect(status).toHaveText("Updating preview");
-  await expect(status).not.toHaveText("Updating preview", { timeout: 12_000 });
+  const status = settings.locator(".preview-message");
+  await expect(status).toHaveText("Building your new feed…");
+  await expect(status).not.toHaveText("Building your new feed…", { timeout: 12_000 });
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
   });

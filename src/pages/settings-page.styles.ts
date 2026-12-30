@@ -21,17 +21,18 @@ export const settingsPageStyles = css`
     background: var(--color-bluesky-bg);
   }
 
+  /* The title and one message, the same in both layouts. Its size follows its
+     own width, never the message, so the title stays put. */
   .preview-header {
     position: relative;
-    display: flex;
-    min-height: 60px;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.65rem 1rem;
+    flex: none;
+    height: 60px;
+    padding: 0 0.5rem;
     border-bottom: 1px solid var(--color-bluesky-line);
     box-sizing: border-box;
     background: var(--color-bluesky-bg);
+    text-align: center;
+    container-type: inline-size;
   }
 
   .history-btn {
@@ -117,15 +118,6 @@ export const settingsPageStyles = css`
     font-size: 0.9375rem;
   }
 
-  .preview-update-status {
-    margin: 0 auto;
-    color: var(--color-text-default);
-    font-size: 0.875rem;
-    font-weight: 700;
-    line-height: 1.1;
-    white-space: nowrap;
-  }
-
   .history-btn:hover:not(:disabled) {
     border-color: var(--color-border-action);
     background: var(--color-background-surface-hover);
@@ -144,12 +136,6 @@ export const settingsPageStyles = css`
 
   .history-btn:disabled {
     opacity: 0.4;
-  }
-
-  .preview-header h2 {
-    margin: 0.1rem 0 0;
-    color: var(--color-text-default);
-    font-size: 0.9375rem;
   }
 
   .preview-eyebrow {
@@ -228,19 +214,15 @@ export const settingsPageStyles = css`
     font-size: 2.5rem;
   }
 
-  .preview-moves-hint,
-  .preview-moves:not(:empty) {
-    margin: 0;
-    padding: 0.6rem 0.9rem;
-    border-bottom: 1px solid var(--color-border-default);
+  .preview-message {
+    margin-top: 2px;
     color: var(--color-bluesky-text-secondary);
     font-size: 0.75rem;
-    line-height: 1.35;
-    text-align: center;
+    line-height: 17px;
   }
 
-  /* The empty live region stays in the page without the paragraph's margins. */
-  .preview-moves:empty {
+  .preview-moves-hint,
+  .preview-moves {
     margin: 0;
   }
 
@@ -296,13 +278,21 @@ export const settingsPageStyles = css`
   }
 
   h1,
-  .header-row h2 {
+  .header-row h2,
+  h2.preview-title {
     flex: 1;
     margin: 0;
     color: var(--color-text-default);
     font-family: var(--font-display);
     font-size: 1.25rem;
     font-weight: 700;
+  }
+
+  /* As wide as its words, so it never lies under a header button. */
+  .preview-header .preview-title {
+    width: fit-content;
+    margin: 5px auto 0;
+    line-height: 27px;
   }
 
   .sheet-footer {
@@ -1033,7 +1023,8 @@ export const settingsPageStyles = css`
     font-size: 0.75rem;
   }
 
-  .prompt-status {
+  .prompt-status,
+  .preview-announcer {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1526,23 +1517,24 @@ export const settingsPageStyles = css`
       box-sizing: border-box;
     }
 
-    .preview-header {
-      height: 60px;
-      justify-content: flex-start;
-      flex: none;
-      gap: 0.25rem;
-      padding-block: 0;
-      padding-inline: 0.5rem;
-    }
-
     .hamburger-btn {
       display: flex;
     }
 
-    .preview-title {
-      min-width: 0;
-      flex: 1;
-      text-align: center;
+    /* Level with the title; the message runs the full width under them. */
+    .preview-header .hamburger-btn,
+    .preview-header .settings-toggle {
+      position: absolute;
+      top: 0;
+      height: 37px;
+    }
+
+    .preview-header .hamburger-btn {
+      left: 0.5rem;
+    }
+
+    .preview-header .settings-toggle {
+      right: 0.5rem;
     }
 
     .settings-toggle {
@@ -1561,11 +1553,16 @@ export const settingsPageStyles = css`
       cursor: pointer;
     }
 
-    /* 44px tap area around the 36px button. */
-    .settings-toggle::before {
+    /* A 44px tap area from the top of the header, around either button. */
+    .preview-header .hamburger-btn::before,
+    .preview-header .settings-toggle::before {
       position: absolute;
-      inset: -4px;
+      top: 0;
+      left: 50%;
+      width: 44px;
+      height: 44px;
       content: "";
+      transform: translateX(-50%);
     }
 
     .settings-toggle wa-icon {
@@ -1574,20 +1571,11 @@ export const settingsPageStyles = css`
       font-size: 1.375rem;
     }
 
-    .settings-toggle:focus-visible {
+    /* Inside the button: outside it, the top of the screen would cut the ring. */
+    .preview-header .hamburger-btn:focus-visible,
+    .preview-header .settings-toggle:focus-visible {
       outline: var(--focus-ring);
-      outline-offset: var(--focus-ring-offset);
-    }
-
-    .preview-title h1 {
-      line-height: 1.25;
-    }
-
-    .preview-title .preview-update-status {
-      min-height: 1.1em;
-      color: var(--color-text-muted);
-      font-size: 0.75rem;
-      font-weight: 500;
+      outline-offset: -3px;
     }
 
     .controls-column {
@@ -1681,6 +1669,13 @@ export const settingsPageStyles = css`
       overscroll-behavior: contain;
     }
 
+    /* With its 1px border, as high as the preview header beside it. */
+    .header-row {
+      box-sizing: border-box;
+      min-height: 59px;
+      padding-block: 0;
+    }
+
     .feed-column {
       position: relative;
       display: flex;
@@ -1728,6 +1723,26 @@ export const settingsPageStyles = css`
 
     .hamburger-btn {
       width: 32px;
+    }
+  }
+
+  /* A preview header under 356px (its 340px of content): the longest message
+     takes two lines, so the lines are tighter. Last, to win over the rules
+     above. */
+  @container (max-width: 339.98px) {
+    .preview-header .preview-title {
+      margin-top: 2px;
+      line-height: 26px;
+    }
+
+    .preview-message {
+      margin-top: 0;
+      line-height: 15px;
+    }
+
+    .preview-header .hamburger-btn,
+    .preview-header .settings-toggle {
+      height: 30px;
     }
   }
 `;

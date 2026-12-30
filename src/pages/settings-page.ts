@@ -151,6 +151,7 @@ function changesSourcing(before: FeedPreferences, after: FeedPreferences): boole
 export const ARRIVAL_HINT_MS = 1100;
 const ARRIVAL_HINT = "Your feed as you last saw it in Bluesky…";
 const CHANGE_HINT = "Change a setting and watch it move.";
+const BUILDING_MESSAGE = "Building your new feed…";
 type PreviewPhase = "idle" | "generating" | "reordering" | "complete";
 
 function renderPreviewProgress(label: string): TemplateResult {
@@ -253,10 +254,12 @@ export class SettingsPage extends MobxLitElement {
   @state() private settingsError = "";
   /** A preview run that failed outside the store; the store keeps the rest. */
   @state() private previewRunError = "";
-  /** The loading state: the dimmed feed and "Updating preview". */
+  /** The loading state: the dimmed feed and the spinner. */
   @state() private updateLoading = false;
-  /** An update ended with the movement line unchanged: the status line says so. */
-  @state() private previewUpdated = false;
+  /** The header says a feed is being built: from loading until the posts land. */
+  @state() private buildingShown = false;
+  /** An update has landed since the last change: its result is announced. */
+  @state() private announceResult = false;
   private loadingTimer: ReturnType<typeof setTimeout> | null = null;
   /** The run under way was asked for by Retry, so a replacement follows. */
   private forcedRun = false;
@@ -415,14 +418,12 @@ export class SettingsPage extends MobxLitElement {
     }, ARRIVAL_HINT_MS);
   }
 
-  // Two elements share one slot under the preview header. The hint is plain
-  // text and never announced. The live region stays empty until a preview has
-  // finished, so only the counts are announced. Both come from the feed shown
-  // now compared with the opening feed, so a run in progress changes nothing.
-  #renderMovementLine(
-    store: SettingsPreviewStore | undefined,
-    covered = false,
-  ): TemplateResult {
+  // The one message under the preview title, and what a screen reader is told.
+  // The message is not a live region: the hidden announcer is. A change empties
+  // it and the posts landing fill it, so the same result is announced again.
+  // The opening hints never go in it. The counts come from the feed shown now
+  // compared with the opening feed.
+  #renderPreviewMessage(store: SettingsPreviewStore | undefined): TemplateResult {
     const loaded = Boolean(store) && !store?.isLoadingBaseline;
     // With nothing to compare with, the hint stays and nothing is announced.
     const showCounts =
@@ -455,9 +456,19 @@ export class SettingsPage extends MobxLitElement {
       }
     }
     const hint = this.arrivalActive && !this.previewNeeded ? ARRIVAL_HINT : CHANGE_HINT;
-    return html`${
-      loaded && !showCounts ? html`<p class="preview-moves-hint" ?inert=${covered}>${hint}</p>` : ""
-    }<p class="preview-moves" aria-live="polite" ?inert=${covered}>${summary}</p>`;
+    const announced = this.buildingShown ? BUILDING_MESSAGE : this.announceResult ? summary : "";
+    // While the announcer holds the message, the visible copy is not read too.
+    return html`<div class="preview-message" aria-hidden=${announced === "" ? "false" : "true"}>
+        ${
+          this.buildingShown
+            ? renderPreviewProgress(BUILDING_MESSAGE)
+            : loaded && !showCounts
+              ? html`<p class="preview-moves-hint">${hint}</p>`
+              : ""
+        }
+        <p class="preview-moves">${this.buildingShown ? "" : summary}</p>
+      </div>
+      <div class="preview-announcer" role="status">${announced}</div>`;
   }
 
   firstUpdated(): void {
@@ -500,8 +511,8 @@ export class SettingsPage extends MobxLitElement {
       this.sheet = "open";
       this.#dropPreviewRun();
       this.#forgetPendingRun();
-      this.#endLoading();
-      this.previewUpdated = false;
+      this.#endUpdate();
+      this.announceResult = false;
       this.switchSequence = this.changeSequence;
       this.unshownChanges.clear();
       this.unshownSourcing.clear();
@@ -604,14 +615,6 @@ export class SettingsPage extends MobxLitElement {
         </svg>
       </button>
     `;
-    const updateStatus = html`<div class="preview-update-status" role="status">${
-      this.updateLoading
-        ? renderPreviewProgress("Updating preview")
-        : this.previewUpdated
-          ? "Preview updated"
-          : ""
-    }</div>`;
-
     // Below the desktop breakpoint this column is the sheet over the preview.
     const controls = html`
         <div class="controls-column" ?inert=${whyCoversAll}>
@@ -729,15 +732,17 @@ export class SettingsPage extends MobxLitElement {
           }}
         >
           <div class="preview-header" ?inert=${whyCoversAll}>
+            ${isDesktop ? "" : menuButton}
             ${
               isDesktop
-                ? updateStatus
-                : html`${menuButton}
-                    <div class="preview-title">
-                      <h1>Feed Preview</h1>
-                      ${updateStatus}
-                    </div>
-                    <button
+                ? html`<h2 class="preview-title">Feed Preview</h2>`
+                : html`<h1 class="preview-title">Feed Preview</h1>`
+            }
+            ${this.#renderPreviewMessage(previewStore)}
+            ${
+              isDesktop
+                ? ""
+                : html`<button
                       class="settings-toggle"
                       type="button"
                       aria-label=${this.sheet === "tucked" ? "Show settings" : "Hide settings"}
@@ -751,7 +756,6 @@ export class SettingsPage extends MobxLitElement {
                     </button>`
             }
           </div>
-          ${this.#renderMovementLine(previewStore, whyCoversAll)}
           <div
             class="preview-viewport ${this.updateLoading ? "is-generating" : ""}"
             aria-busy=${previewBusy ? "true" : "false"}
@@ -1356,16 +1360,21 @@ export class SettingsPage extends MobxLitElement {
   // Loading counts from the latest change: at once for a sourcing one, else
   // only if the posts haven't started moving in time. Once shown it stays.
   #awaitUpdate(atOnce: boolean): void {
-    this.previewUpdated = false;
+    this.announceResult = false;
     this.#clearLoadingTimer();
     if (atOnce || this.updateLoading) {
-      this.updateLoading = true;
+      this.#showLoading();
       return;
     }
     this.loadingTimer = setTimeout(() => {
       this.loadingTimer = null;
-      this.updateLoading = true;
+      this.#showLoading();
     }, RANKING_LOADING_DELAY_MS);
+  }
+
+  #showLoading(): void {
+    this.updateLoading = true;
+    this.buildingShown = true;
   }
 
   // For a run that starts for changes whose loading already ended.
@@ -1380,9 +1389,22 @@ export class SettingsPage extends MobxLitElement {
     this.loadingTimer = null;
   }
 
+  // The dim and the spinner only: the message holds while posts move.
   #endLoading(): void {
     this.#clearLoadingTimer();
     this.updateLoading = false;
+  }
+
+  // Nothing is left to land.
+  #endUpdate(): void {
+    this.#endLoading();
+    this.buildingShown = false;
+  }
+
+  // Nothing is left to run. Posts still moving keep the message until they land.
+  #endLoadingUnlessMoving(): void {
+    if (this.movement) this.#endLoading();
+    else this.#endUpdate();
   }
 
   // A run is fetching or one is still to come.
@@ -1439,7 +1461,7 @@ export class SettingsPage extends MobxLitElement {
     this.previewNeeded = this.unshownChanges.size > 0;
     // A rejected change no longer counts towards loading.
     const replacing = this.runOwed || (this.activeRun !== null && this.forcedRun);
-    if (this.unshownChanges.size === 0 && !replacing) this.#endLoading();
+    if (this.unshownChanges.size === 0 && !replacing) this.#endLoadingUnlessMoving();
     if (this.unshownChanges.size > 0) this.#awaitUpdateIfIdle();
     // The values went back, so a run under way no longer matches them.
     this.settingsRevision++;
@@ -1462,7 +1484,7 @@ export class SettingsPage extends MobxLitElement {
     const store = getSettingsPreviewStore();
     this.#dropPreviewRun();
     this.#forgetPendingRun();
-    this.#endLoading();
+    this.#endUpdate();
     if (store && this.movement && isOnMySky(this.movement)) store.acceptPreview(this.movement);
     this.movement = null;
     this.previewAnimationOperation++;
@@ -2341,13 +2363,13 @@ export class SettingsPage extends MobxLitElement {
       // The list on screen is one MySky accepted, whatever happened after it.
       this.#commitMovement(store, { keepError: true });
       void store.fillInDetails();
-      this.#endLoading();
+      this.#endUpdate();
     }
     this.previewPhase = this.movement ? "reordering" : this.settledPhase;
     this.#drainBaselineSyncQueue();
     if (!stale) return;
     this.runOwed ||= forced;
-    if (!this.#isPreviewDue()) this.#endLoading();
+    if (!this.#isPreviewDue()) this.#endLoadingUnlessMoving();
     // With a pause pending, its timer starts the next run instead.
     if (this.pauseTimer === null) void this.#previewChanges();
   }
@@ -2427,11 +2449,11 @@ export class SettingsPage extends MobxLitElement {
         await feed.animateTo(next.items, [...store.displayedItems]);
       }
       if (isSuperseded()) return;
-      await this.#landMovement(store, next);
+      this.#landMovement(store, next);
     } catch {
       if (isSuperseded()) return;
       this.movement = null;
-      if (!this.#isUpdateWaiting()) this.#endLoading();
+      if (!this.#isUpdateWaiting()) this.#endUpdate();
       if (this.activeRun === null) this.previewRunError = REORDER_FAILED;
       this.previewPhase = this.activeRun === null ? this.settledPhase : "generating";
     } finally {
@@ -2440,19 +2462,18 @@ export class SettingsPage extends MobxLitElement {
   }
 
   // The store takes the list the posts were moving to, and the page settles.
-  async #landMovement(store: SettingsPreviewStore, next: GeneratedSettingsPreview): Promise<void> {
-    const operation = this.previewAnimationOperation;
+  #landMovement(store: SettingsPreviewStore, next: GeneratedSettingsPreview): void {
     this.movement = null;
-    const movementLine = this.#movementText();
     store.acceptPreview(next);
     this.settledPhase = "complete";
     // With a newer run under way, its movement must not be cut short by
     // details arriving for this list.
     if (this.activeRun === null) void store.fillInDetails();
     this.previewPhase = this.activeRun === null ? "complete" : "generating";
-    await this.updateComplete;
-    if (operation !== this.previewAnimationOperation || this.#isUpdateWaiting()) return;
-    this.previewUpdated = this.#movementText() === movementLine;
+    // A newer change still waiting keeps the message, with no result in between.
+    if (this.#isUpdateWaiting()) return;
+    this.buildingShown = false;
+    this.announceResult = true;
   }
 
   // Cuts a movement short: the posts take their final order at once.
@@ -2461,12 +2482,8 @@ export class SettingsPage extends MobxLitElement {
     if (!next) return;
     this.previewAnimationOperation++;
     if (!this.#isUpdateWaiting()) this.#endLoading();
-    void this.#landMovement(store, next);
+    this.#landMovement(store, next);
     this.#drainBaselineSyncQueue();
-  }
-
-  #movementText(): string {
-    return this.renderRoot.querySelector(".preview-moves")?.textContent ?? "";
   }
 
   async #refreshCurrentFeed(): Promise<BaselineRefreshOutcome> {
