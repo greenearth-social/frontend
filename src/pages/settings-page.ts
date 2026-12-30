@@ -36,7 +36,6 @@ import type { SheetHeight } from "../components/sheet-handle";
 import type { SettingsFeedPreview } from "../components/settings-feed-preview";
 import { renderSettingsDetailDialog } from "./settings-detail-dialog";
 import { BLOCK_CHECK_WARNING } from "../models/feed-empty-state";
-import { previewMovement } from "../models/preview-movement";
 import { topRecordedRankScore } from "../models/feed-debug-snapshot";
 import { inTurn, isOnMySky } from "./preview-run-queue";
 import {
@@ -46,6 +45,7 @@ import {
   type SettingsHistoryEntry,
 } from "./settings-patch";
 import { renderLabelRow, type OpenHelp } from "./settings-page-labels";
+import { renderMovementLine, renderPreviewProgress } from "./settings-page-movement-line";
 import { renderPresetTiles } from "./settings-page-presets";
 import { renderRankingRows } from "./settings-page-ranking";
 import { renderCandidateSection, renderSourcesView } from "./settings-page-sources";
@@ -75,25 +75,7 @@ export const RANKING_LOADING_DELAY_MS = 1000;
 
 /** How long "Your feed as you last saw it in Bluesky…" stays after the feed is shown. */
 export const ARRIVAL_HINT_MS = 1100;
-const ARRIVAL_HINT = "Your feed as you last saw it in Bluesky…";
-const CHANGE_HINT = "Change a setting and watch it move.";
 type PreviewPhase = "idle" | "generating" | "reordering" | "complete";
-
-function renderPreviewProgress(label: string): TemplateResult {
-  return html`
-    <span class="preview-progress">
-      <img
-        class="preview-butterfly"
-        src="/assets/slider/butterfly-slider.png"
-        alt=""
-        width="16"
-        height="16"
-        aria-hidden="true"
-      />
-      <span>${label}</span>
-    </span>
-  `;
-}
 
 @customElement("settings-page")
 export class SettingsPage extends MobxLitElement {
@@ -302,51 +284,6 @@ export class SettingsPage extends MobxLitElement {
       this.arrivalTimer = null;
       this.arrivalActive = false;
     }, ARRIVAL_HINT_MS);
-  }
-
-  // Two elements share one slot under the preview header. The hint is plain
-  // text and never announced. The live region stays empty until a preview has
-  // finished, so only the counts are announced. Both come from the feed shown
-  // now compared with the opening feed, so a run in progress changes nothing.
-  #renderMovementLine(
-    store: SettingsPreviewStore | undefined,
-    covered = false,
-  ): TemplateResult {
-    const loaded = Boolean(store) && !store?.isLoadingBaseline;
-    // With nothing to compare with, the hint stays and nothing is announced.
-    const showCounts =
-      store !== undefined &&
-      loaded &&
-      store.lastPreviewRequestId !== null &&
-      store.baselineItems.length > 0;
-    let summary: TemplateResult | string = "";
-    if (store && showCounts) {
-      const { left, up, down, same } = previewMovement(
-        store.baselineItems,
-        store.displayedItems,
-      ).top;
-      if (same) {
-        summary = "Your top 10 posts are the same as before.";
-      } else {
-        const parts = [
-          { count: left, glyph: "✕", tone: "down", text: "left" },
-          { count: up, glyph: "↑", tone: "up", text: "moved up" },
-          { count: down, glyph: "↓", tone: "down", text: "moved down" },
-        ].filter((part) => part.count > 0);
-        summary = html`Your top 10 posts:
-        ${parts.map(
-          (part, index) =>
-            html`<span class="move-part"
-                ><span class="glyph ${part.tone}" aria-hidden="true">${part.glyph}</span>
-                ${String(part.count)} ${part.text}${index < parts.length - 1 ? "," : "."}</span
-              >${index < parts.length - 1 ? " " : ""}`,
-        )}`;
-      }
-    }
-    const hint = this.arrivalActive && !this.previewNeeded ? ARRIVAL_HINT : CHANGE_HINT;
-    return html`${
-      loaded && !showCounts ? html`<p class="preview-moves-hint" ?inert=${covered}>${hint}</p>` : ""
-    }<p class="preview-moves" aria-live="polite" ?inert=${covered}>${summary}</p>`;
   }
 
   firstUpdated(): void {
@@ -621,7 +558,11 @@ export class SettingsPage extends MobxLitElement {
                     </button>`
             }
           </div>
-          ${this.#renderMovementLine(previewStore, whyCoversAll)}
+          ${renderMovementLine(
+            previewStore,
+            this.arrivalActive && !this.previewNeeded,
+            whyCoversAll,
+          )}
           <div
             class="preview-viewport ${this.updateLoading ? "is-generating" : ""}"
             aria-busy=${previewBusy ? "true" : "false"}
