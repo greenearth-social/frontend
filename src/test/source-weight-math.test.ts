@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   applySourceLocks,
-  blendSourceWeightsToRank,
   redistributeSourceWeights,
   SOURCE_RANK_PRESETS,
   sourceDialPosition,
@@ -169,12 +168,9 @@ describe("source-weight math", () => {
     });
   });
 
-  it("places Network Likes in the middle and blends custom mixes without jumping", () => {
+  it("places Network Likes in the middle", () => {
     const networkOnly = { following: 0, networkLikes: 1, authorsTopics: 0, popular: 0, llm: 0 };
     expect(sourceRankPosition(networkOnly)).toBeCloseTo(2.5, 6);
-    expect(blendSourceWeightsToRank(networkOnly, 2.5)).toEqual(networkOnly);
-    expect(sourceRankPosition(blendSourceWeightsToRank(networkOnly, 2.75))).toBeCloseTo(2.75, 1);
-    expect(blendSourceWeightsToRank(networkOnly, 4)).toEqual(SOURCE_RANK_PRESETS[4]);
   });
 
   it("reads each preset back as its own dial position", () => {

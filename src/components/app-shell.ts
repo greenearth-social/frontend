@@ -22,7 +22,6 @@ import {
 import "../pages/feed-page";
 import "../pages/settings-page";
 import "../pages/feedback-page";
-import "../pages/not-found-page";
 import { appShellStyles } from "./app-shell.styles";
 
 // The menu is one flat list for your feed; the panel never lists another feed.

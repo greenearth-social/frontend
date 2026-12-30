@@ -4,9 +4,3 @@ export interface BlueskyAccount {
   displayName?: string;
   avatar?: string;
 }
-
-export interface UserDocument {
-  userDid: string;
-  username: string | null;
-  debugFeeds: boolean;
-}
