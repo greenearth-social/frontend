@@ -424,14 +424,7 @@ export class SettingsPage extends MobxLitElement {
       this.#endArrival();
       this.#cancelScheduledBaselineSync();
       this.baselineSyncPending = false;
-      this.previewSourceWeights = null;
-      this.previewPurpose = null;
-      this.previewPolitics = null;
-      this.previewFreshness = null;
-      this.previewAuthorPenalty = null;
-      this.previewTopicPenalty = null;
-      this.sourceStartWeights = null;
-      this.previewDialPosition = null;
+      this.#clearSliderPreviews();
       this.selectedNode = null;
       this.nodeTrigger = null;
       this.varietyViewOpen = false;
@@ -479,20 +472,8 @@ export class SettingsPage extends MobxLitElement {
 
   render() {
     const root = getRootStore();
-    const preferences = root?.preferencesStore.valuesFor(this.selectedAlgorithm) ?? {
-      sourceWeights: {
-        following: 0.3,
-        networkLikes: 0.2,
-        authorsTopics: 0.25,
-        popular: 0.25,
-        llm: 0,
-      },
-      freshness: 5,
-      purpose: 0.5,
-      politics: 0.5,
-      authorPenalty: 0.7,
-      topicPenalty: 0.7,
-    };
+    const preferences =
+      root?.preferencesStore.valuesFor(this.selectedAlgorithm) ?? DEFAULT_PREFERENCES;
     const weights = this.previewSourceWeights ?? preferences.sourceWeights;
     const purpose = this.previewPurpose ?? preferences.purpose;
     const politics = this.previewPolitics ?? preferences.politics;
@@ -1263,16 +1244,9 @@ export class SettingsPage extends MobxLitElement {
     )
       return;
     store.markLlmPromptResetApplied();
-    this.previewDialPosition = null;
+    this.#clearSliderPreviews();
     this.historyEntry = null;
     this.presetStatus = "";
-    this.previewSourceWeights = null;
-    this.previewPurpose = null;
-    this.previewPolitics = null;
-    this.previewFreshness = null;
-    this.previewAuthorPenalty = null;
-    this.previewTopicPenalty = null;
-    this.sourceStartWeights = null;
     this.#markSettingsChanged(true);
   }
 
@@ -1557,7 +1531,7 @@ export class SettingsPage extends MobxLitElement {
           }}
         ></icon-range-slider>
       </div>
-      ${this.#supportsPolitics() ? this.#renderPolitics(politics) : ""}
+      ${this.#supportsControl("politics") ? this.#renderPolitics(politics) : ""}
     `;
   }
 
@@ -1731,12 +1705,6 @@ export class SettingsPage extends MobxLitElement {
   #supportsControl(control: FeedControlName): boolean {
     return (
       getRootStore()?.preferencesStore.supportsControl(this.selectedAlgorithm, control) ?? false
-    );
-  }
-
-  #supportsPolitics(): boolean {
-    return (
-      getRootStore()?.preferencesStore.supportsControl(this.selectedAlgorithm, "politics") ?? false
     );
   }
 
@@ -1938,7 +1906,10 @@ export class SettingsPage extends MobxLitElement {
   }
 
   #isAtDefaults(preferences: Preferences): boolean {
-    if (this.#supportsPolitics() && preferences.politics !== DEFAULT_PREFERENCES.politics) {
+    if (
+      this.#supportsControl("politics") &&
+      preferences.politics !== DEFAULT_PREFERENCES.politics
+    ) {
       return false;
     }
     if (preferences.freshness !== DEFAULT_PREFERENCES.freshness) return false;
@@ -2056,7 +2027,7 @@ export class SettingsPage extends MobxLitElement {
 
   #commitPolitics(value: number): void {
     this.previewPolitics = null;
-    if (!this.#supportsPolitics()) return;
+    if (!this.#supportsControl("politics")) return;
     const current = getRootStore()?.preferencesStore.valuesFor(this.selectedAlgorithm).politics;
     if (current === undefined || current === value) return;
     void this.#applyImmediateChange({ politics: current }, { politics: value });
@@ -2084,7 +2055,7 @@ export class SettingsPage extends MobxLitElement {
     const patch: FeedPreferences = { freshness: values.freshness };
     if (this.#supportsControl("author_penalty")) patch.authorPenalty = values.authorPenalty;
     if (this.#supportsControl("topic_penalty")) patch.topicPenalty = values.topicPenalty;
-    if (this.#supportsPolitics()) patch.politics = values.politics;
+    if (this.#supportsControl("politics")) patch.politics = values.politics;
     if (this.selectedAlgorithm !== "random") patch.purpose = values.purpose;
     if (this.selectedAlgorithm === "your-feed") {
       patch.sourceWeights = { ...values.sourceWeights };
