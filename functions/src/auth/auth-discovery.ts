@@ -39,12 +39,15 @@ export interface AuthServerMetadata {
   client_id_metadata_document_supported: boolean;
 }
 
-export interface DiscoveredIdentity {
-  handle: string;
-  did: string;
+interface DiscoveredAuthServer {
   pds: string;
   issuer: string;
   authServerMetadata: AuthServerMetadata;
+}
+
+export interface DiscoveredIdentity extends DiscoveredAuthServer {
+  handle: string;
+  did: string;
 }
 
 export const BLUESKY_AUTH_SERVER = "https://bsky.social";
@@ -227,6 +230,28 @@ export async function fetchAuthServerMetadata(
   return raw as unknown as AuthServerMetadata;
 }
 
+// The account's PDS names exactly one authorization server; its metadata is
+// checked before anything is sent to it.
+async function authorizationServerForDocument(
+  document: DidDocument,
+): Promise<DiscoveredAuthServer> {
+  const pds = getPdsEndpoint(document);
+  const resourceMetadata = await hardenedFetchJson<Record<string, unknown>>(
+    `${pds}/.well-known/oauth-protected-resource`,
+  );
+  const authorizationServers = resourceMetadata["authorization_servers"];
+  if (
+    !Array.isArray(authorizationServers) ||
+    authorizationServers.length !== 1 ||
+    typeof authorizationServers[0] !== "string"
+  ) {
+    throw new Error("PDS metadata does not declare one authorization server");
+  }
+  const issuer = parsePublicHttpsUrl(authorizationServers[0], true).origin;
+  const authServerMetadata = await fetchAuthServerMetadata(issuer);
+  return { pds, issuer, authServerMetadata };
+}
+
 export async function discoverIdentity(rawHandle: string): Promise<DiscoveredIdentity> {
   const handle = normalizeHandle(rawHandle);
   if (!isValidHandle(handle)) {
@@ -243,26 +268,12 @@ export async function discoverIdentity(rawHandle: string): Promise<DiscoveredIde
   if (!claimedHandles.includes(handle)) {
     throw new Error("The account DID document does not claim this handle");
   }
-  const pds = getPdsEndpoint(document);
-  const resourceMetadata = await hardenedFetchJson<Record<string, unknown>>(
-    `${pds}/.well-known/oauth-protected-resource`,
-  );
-  const authorizationServers = resourceMetadata["authorization_servers"];
-  if (
-    !Array.isArray(authorizationServers) ||
-    authorizationServers.length !== 1 ||
-    typeof authorizationServers[0] !== "string"
-  ) {
-    throw new Error("PDS metadata does not declare one authorization server");
-  }
-  const issuer = parsePublicHttpsUrl(authorizationServers[0], true).origin;
-  const authServerMetadata = await fetchAuthServerMetadata(issuer);
-  return { handle, did, pds, issuer, authServerMetadata };
+  return { handle, did, ...(await authorizationServerForDocument(document)) };
 }
 
 export async function discoverAuthorizationServerForDid(
   did: string,
-): Promise<{ pds: string; issuer: string; authServerMetadata: AuthServerMetadata }> {
+): Promise<DiscoveredAuthServer> {
   if (!DID_RE.test(did)) {
     throw new Error("Authorization server returned an invalid account DID");
   }
@@ -270,21 +281,7 @@ export async function discoverAuthorizationServerForDid(
   if (document.id && document.id !== did) {
     throw new Error("Resolved DID document does not match the authenticated account");
   }
-  const pds = getPdsEndpoint(document);
-  const resourceMetadata = await hardenedFetchJson<Record<string, unknown>>(
-    `${pds}/.well-known/oauth-protected-resource`,
-  );
-  const authorizationServers = resourceMetadata["authorization_servers"];
-  if (
-    !Array.isArray(authorizationServers) ||
-    authorizationServers.length !== 1 ||
-    typeof authorizationServers[0] !== "string"
-  ) {
-    throw new Error("PDS metadata does not declare one authorization server");
-  }
-  const issuer = parsePublicHttpsUrl(authorizationServers[0], true).origin;
-  const authServerMetadata = await fetchAuthServerMetadata(issuer);
-  return { pds, issuer, authServerMetadata };
+  return authorizationServerForDocument(document);
 }
 
 export function assertOAuthIdentityMatch(
