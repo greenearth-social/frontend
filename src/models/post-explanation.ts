@@ -2,7 +2,7 @@ import type { AlgorithmId } from "../constants/algorithms";
 import { generatorPresentation } from "../components/generator-presentation";
 import type { SourceWeights } from "../services/types";
 import type { TuneControl } from "../utils/app-route";
-import { DEFAULT_SOURCE_WEIGHTS } from "../stores/preferences-store";
+import { DEFAULT_SOURCE_WEIGHTS } from "./feed-preferences";
 import {
   recordedRankScore,
   type FeedItemView,

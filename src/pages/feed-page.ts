@@ -3,7 +3,7 @@ import "@awesome.me/webawesome/dist/components/spinner/spinner.js";
 import "@awesome.me/webawesome/dist/components/callout/callout.js";
 
 import { MobxLitElement } from "@adobe/lit-mobx";
-import { html, css, nothing } from "lit";
+import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { getRootStore } from "../main";
 import { ALGORITHMS, ALGORITHM_FEED_NAME_SET, type AlgorithmId } from "../constants/algorithms";
@@ -13,12 +13,14 @@ import "../components/source-mix-card";
 import "../components/pagination-control";
 import "../components/why-this-post";
 import type { FeedTabs } from "../components/feed-tabs";
-import type { FeedItemView } from "../models/feed-debug-snapshot";
+import { latestFeedSummary, type FeedItemView } from "../models/feed-debug-snapshot";
 import { BLOCK_CHECK_WARNING } from "../models/feed-empty-state";
 import type { ExplainContext } from "../models/post-explanation";
 import { sourceMix } from "../models/source-mix";
 import type { RootStore } from "../stores/root-store";
 import { feedScopedPath, tunePath, whyPath, type TuneControl } from "../utils/app-route";
+import { renderSignIn } from "./feed-page-sign-in";
+import { feedPageStyles } from "./feed-page.styles";
 
 const PULL_REFRESH_THRESHOLD = 56;
 const PULL_REFRESH_MAX_DISTANCE = 88;
@@ -58,241 +60,7 @@ export class FeedPage extends MobxLitElement {
   // Set by Back: the post whose "Full explanation ›" button gets focus on the list.
   private _restoreFocusUri: string | null = null;
 
-  static styles = css`
-    :host {
-      display: block;
-      overscroll-behavior-y: contain;
-    }
-    .pull-refresh {
-      display: none;
-      align-items: center;
-      justify-content: center;
-      gap: 0.5rem;
-      box-sizing: border-box;
-      height: 0;
-      overflow: hidden;
-      color: var(--bluesky-text-secondary);
-      font-size: 0.75rem;
-      font-weight: 700;
-      transition: height 180ms ease;
-    }
-    .pull-refresh.tracking {
-      transition: none;
-    }
-    .pull-refresh svg,
-    .pull-refresh wa-spinner {
-      width: 1rem;
-      height: 1rem;
-      flex-shrink: 0;
-    }
-    .pull-refresh svg {
-      fill: currentColor;
-      transform: rotate(var(--pull-rotation, 0deg));
-    }
-    @media (max-width: 1023px) {
-      .pull-refresh {
-        display: flex;
-      }
-    }
-    .loader-container {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      min-height: 400px;
-    }
-    .block-check-warning {
-      margin: 0.75rem 1rem 0;
-    }
-    .block-check-warning button {
-      margin-inline-start: 0.5rem;
-      padding: 0.25rem 0.55rem;
-      border: 1px solid var(--bluesky-border);
-      border-radius: 0.375rem;
-      background: var(--bluesky-bg-card);
-      color: var(--bluesky-text);
-      font: inherit;
-      cursor: pointer;
-    }
-    .block-check-warning button:disabled {
-      opacity: 0.6;
-      cursor: default;
-    }
-    .empty-state {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      min-height: 400px;
-      color: var(--bluesky-text-secondary);
-    }
-    .sticky-header-wrapper {
-      position: sticky;
-      top: 0;
-      z-index: 30;
-      background: var(--color-background-header);
-    }
-    /* One centred column holds the title, subtitle, tabs, mix card and list. */
-    .column {
-      box-sizing: border-box;
-      width: 100%;
-      max-width: 720px;
-      min-width: 0;
-      margin-inline: auto;
-    }
-    .header-subtitle {
-      margin: 0;
-      padding: 0 1rem 0.5rem;
-      color: var(--color-text-muted);
-      font-size: 0.875rem;
-      line-height: 1.4;
-      overflow-wrap: anywhere;
-    }
-    @media (max-width: 480px) {
-      .header-subtitle {
-        padding-inline: 0.75rem;
-      }
-    }
-    @media (min-width: 640px) {
-      .header-title {
-        font-size: 1.875rem;
-        line-height: 1.1;
-      }
-    }
-    @media (max-width: 1023px) {
-      /* Centre the first line on the 36px menu button; a second line hangs below. */
-      .header-title {
-        padding-top: max(0px, calc((2.25rem - 1lh) / 2));
-      }
-    }
-    .header-row {
-      display: flex;
-      align-items: flex-start;
-      gap: 0.75rem;
-      padding: 0.75rem 1rem 0.5rem;
-    }
-    .source-breakdown-button {
-      display: inline-grid;
-      place-items: center;
-      width: 2.5rem;
-      height: 2.5rem;
-      min-height: 2.5rem;
-      padding: 0;
-      border: 1px solid var(--bluesky-border);
-      border-radius: 9999px;
-      color: var(--bluesky-text);
-      background: var(--color-background-surface);
-      font: inherit;
-      font-size: 0.8125rem;
-      font-weight: 700;
-      line-height: 1;
-      cursor: pointer;
-      flex-shrink: 0;
-      white-space: nowrap;
-    }
-    .source-breakdown-button wa-icon {
-      font-size: 1.25rem;
-    }
-    .source-breakdown-button:hover,
-    .source-breakdown-button:focus-visible {
-      border-color: var(--bluesky-brand);
-      background: var(--color-background-surface-hover);
-    }
-    .source-breakdown-button:focus-visible {
-      outline: var(--focus-ring);
-      outline-offset: var(--focus-ring-offset);
-    }
-    .source-breakdown-button:disabled {
-      opacity: 0.5;
-      cursor: default;
-    }
-    .header-title {
-      font-family: var(--font-display);
-      font-size: clamp(0.9375rem, 3.5vw, 1.25rem);
-      font-weight: 700;
-      color: var(--bluesky-text);
-      margin: 0;
-      /* Wrap onto at most two lines. */
-      display: -webkit-box;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 2;
-      line-clamp: 2;
-      overflow: hidden;
-      overflow-wrap: anywhere;
-    }
-    .why-missing {
-      display: flex;
-      flex-direction: column;
-      gap: 0.75rem;
-      min-width: 0;
-      padding: 0.5rem 0.75rem 2rem;
-    }
-    .why-title {
-      /* The full width of the note, so the title wraps only when it can't fit. */
-      align-self: stretch;
-      min-width: 0;
-      margin: 0;
-      font-size: inherit;
-      font-weight: inherit;
-      line-height: inherit;
-    }
-    .why-back-btn {
-      display: inline-flex;
-      align-items: center;
-      align-self: flex-start;
-      gap: 0.35rem;
-      max-width: 100%;
-      min-height: 44px;
-      margin-inline: -0.5rem 0;
-      padding: 0.4rem 0.5rem;
-      border: 0;
-      border-radius: 0.5rem;
-      background: transparent;
-      color: var(--color-text-default);
-      font: inherit;
-      font-family: var(--font-display);
-      font-size: 1.125rem;
-      font-weight: 700;
-      text-align: left;
-      cursor: pointer;
-    }
-    .why-back-btn wa-icon {
-      flex: none;
-      font-size: 1rem;
-    }
-    .why-back-btn span {
-      min-width: 0;
-      overflow-wrap: anywhere;
-    }
-    .why-back-btn:hover {
-      background: var(--color-background-surface-hover);
-    }
-    .why-back-btn:focus-visible {
-      outline: var(--focus-ring);
-      outline-offset: var(--focus-ring-offset);
-    }
-    .why-missing-text {
-      margin: 0;
-      padding: 1rem;
-      border: 1px solid var(--color-border-default);
-      border-radius: 1rem;
-      background: var(--color-background-surface);
-      color: var(--color-text-default);
-      font-size: 0.9375rem;
-      line-height: 1.45;
-    }
-    @media (max-width: 480px) {
-      .header-row {
-        gap: 0.5rem;
-        padding-inline: 0.75rem;
-      }
-      .source-breakdown-button {
-        width: 2.5rem;
-        height: 2.5rem;
-        min-height: 2.5rem;
-      }
-    }
-  `;
+  static styles = feedPageStyles;
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -346,168 +114,19 @@ export class FeedPage extends MobxLitElement {
     const { feedStore, uiStore, accountStore, authStore, preferencesStore } = store;
     const signInError = this._signInError || this.authFailureMessage;
     if (!authStore.isSignedIn || !accountStore.activeAccount) {
-      return html`
-        <div class="logged-out-page">
-          <div class="logged-out-content">
-            <img
-              src="/assets/mysky-large.png"
-              alt="MySky"
-              class="logged-out-logo"
-              width="764"
-              height="764"
-            />
-            <h1 class="logged-out-title">Sign in to tune your feed</h1>
-            <p class="logged-out-subtitle">
-              Use your Bluesky account. You'll confirm on Bluesky, and MySky never sees your
-              password.
-            </p>
-            <form class="sign-in-form" @submit=${this.#signIn}>
-              <label class="handle-label" for="account-handle">Your Bluesky handle</label>
-              <input
-                id="account-handle"
-                class="handle-input"
-                name="handle"
-                type="text"
-                inputmode="url"
-                autocomplete="username"
-                autocapitalize="none"
-                spellcheck="false"
-                placeholder="alice.bsky.social"
-                .value=${this._handle}
-                ?disabled=${this._signInPending}
-                aria-describedby=${signInError ? "sign-in-error" : undefined}
-                @input=${(event: InputEvent) => {
-                  this._handle = (event.currentTarget as HTMLInputElement).value;
-                  this._signInError = "";
-                  this.#dismissAuthFailure();
-                }}
-              />
-              ${
-                signInError
-                  ? html`<p id="sign-in-error" class="sign-in-error" role="alert">
-                      ${signInError}
-                    </p>`
-                  : ""
-              }
-              <button class="logged-out-btn" type="submit" ?disabled=${this._signInPending}>
-                ${this._signInPending ? "Starting sign in..." : "Continue with Bluesky"}
-              </button>
-            </form>
-          </div>
-        </div>
-        <style>
-          .logged-out-page {
-            display: flex;
-            align-items: flex-start;
-            justify-content: center;
-            min-height: 100dvh;
-            width: 100%;
-            box-sizing: border-box;
-            padding: 40px 18px 1.5rem;
-          }
-          .logged-out-content {
-            box-sizing: border-box;
-            display: flex;
-            flex-direction: column;
-            align-items: flex-start;
-            gap: 1.25rem;
-            width: 100%;
-          }
-          .logged-out-logo {
-            width: 56px;
-            height: auto;
-          }
-          .logged-out-title {
-            font-size: 1.625rem;
-            font-weight: 700;
-            line-height: 1.15;
-            color: var(--bluesky-text);
-            margin: 0;
-            font-family: var(--font-display);
-          }
-          .logged-out-subtitle {
-            font-size: 0.875rem;
-            line-height: 1.5;
-            color: var(--bluesky-text-secondary);
-            margin: 0;
-          }
-          .logged-out-btn {
-            width: 100%;
-            padding: 0.8125rem 1.5rem;
-            background: var(--color-background-action);
-            color: var(--color-text-on-action);
-            border: none;
-            border-radius: 9999px;
-            font-family: inherit;
-            font-size: 1rem;
-            font-weight: 700;
-            cursor: pointer;
-          }
-          .logged-out-btn:disabled {
-            cursor: wait;
-            opacity: 0.7;
-          }
-          .sign-in-form {
-            width: 100%;
-            display: flex;
-            flex-direction: column;
-            align-items: stretch;
-          }
-          .handle-label {
-            color: var(--bluesky-text);
-            font-size: 0.8125rem;
-            font-weight: 700;
-            margin: 0 0 0.375rem;
-          }
-          .handle-input {
-            box-sizing: border-box;
-            width: 100%;
-            border: 1px solid var(--bluesky-border);
-            border-radius: 0.625rem;
-            padding: 0.6875rem 0.75rem;
-            background: var(--color-background-input);
-            color: var(--bluesky-text);
-            font: inherit;
-            font-size: 1rem;
-            margin-bottom: 1.25rem;
-          }
-          .handle-input:focus {
-            outline: var(--focus-ring);
-            outline-offset: var(--focus-ring-offset);
-          }
-          .sign-in-error {
-            margin: -0.75rem 0 1.25rem;
-            font-size: 0.8125rem;
-            line-height: 1.35;
-            color: var(--color-text-danger);
-          }
-          @media (min-width: 768px) {
-            .logged-out-page {
-              padding: 56px 18px 40px;
-            }
-            .logged-out-content {
-              max-width: 440px;
-              gap: 1.125rem;
-              padding: 2rem 2rem 1.75rem;
-              border: 1px solid var(--color-border-default);
-              border-radius: 22px;
-              background: var(--color-background-surface);
-            }
-            .logged-out-logo {
-              width: 52px;
-            }
-            .logged-out-title {
-              font-size: 1.75rem;
-            }
-            .logged-out-subtitle {
-              font-size: 0.9375rem;
-            }
-            .handle-input {
-              margin-bottom: 1.125rem;
-            }
-          }
-        </style>
-      `;
+      return renderSignIn({
+        handle: this._handle,
+        pending: this._signInPending,
+        error: signInError,
+        onInput: (handle) => {
+          this._handle = handle;
+          this._signInError = "";
+          this.#dismissAuthFailure();
+        },
+        onSubmit: (event) => {
+          void this.#signIn(event);
+        },
+      });
     }
 
     const selectedAlgorithm = uiStore.selectedAlgorithm ?? "your-feed";
@@ -992,12 +611,7 @@ export class FeedPage extends MobxLitElement {
 
     const feedName = store.uiStore.selectedAlgorithm ?? "your-feed";
     const feedList = Array.isArray(store.feedStore.feedList) ? store.feedStore.feedList : [];
-    const latestKnown = feedList
-      .filter((feed) => feed.feedName === feedName)
-      .reduce<(typeof feedList)[number] | undefined>(
-        (best, feed) => (!best || feed.generatedAt > best.generatedAt ? feed : best),
-        undefined,
-      );
+    const latestKnown = latestFeedSummary(feedList, feedName);
     this._lifecycleSyncPending = false;
     const sync = store.feedStore
       .refreshFeedIfNew(feedName, latestKnown?.requestId ?? null)

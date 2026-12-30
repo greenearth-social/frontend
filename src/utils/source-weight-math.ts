@@ -229,29 +229,3 @@ export function sourceWeightsAtRank(requestedRank: number): SourceWeights {
     ) as unknown as SourceWeights,
   );
 }
-
-export function blendSourceWeightsToRank(
-  current: SourceWeights,
-  requestedRank: number,
-): SourceWeights {
-  const startRank = sourceRankPosition(current);
-  const target = clamp(requestedRank, SOURCE_RANK_MIN, SOURCE_RANK_MAX);
-  if (Math.abs(target - startRank) < 1e-9) return quantizeWeights(current);
-
-  const movingTowardFriends = target < startRank;
-  const boundary = movingTowardFriends
-    ? Math.max(SOURCE_RANK_MIN, Math.ceil(startRank - 1e-9) - 1)
-    : Math.min(SOURCE_RANK_MAX, Math.floor(startRank + 1e-9) + 1);
-  const betweenStartAndBoundary = movingTowardFriends ? target >= boundary : target <= boundary;
-  if (!betweenStartAndBoundary || boundary === startRank) {
-    return sourceWeightsAtRank(target);
-  }
-
-  const endpoint = SOURCE_RANK_PRESETS[boundary] ?? FRIENDS_PRESET;
-  const blend = (target - startRank) / (boundary - startRank);
-  return quantizeWeights(
-    Object.fromEntries(
-      SOURCE_KEYS.map((key) => [key, current[key] + (endpoint[key] - current[key]) * blend]),
-    ) as unknown as SourceWeights,
-  );
-}

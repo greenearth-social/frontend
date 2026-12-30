@@ -139,6 +139,19 @@ export function recordedRankScore(
   );
 }
 
+/** The newest load of one feed. On equal times, the first in the list. */
+export function latestFeedSummary(
+  feeds: readonly FeedSummary[],
+  feedName: string,
+): FeedSummary | undefined {
+  return feeds
+    .filter((feed) => feed.feedName === feedName)
+    .reduce<FeedSummary | undefined>(
+      (best, feed) => (!best || feed.generatedAt > best.generatedAt ? feed : best),
+      undefined,
+    );
+}
+
 /** The highest recorded rank score among `items`, or null when none has one. */
 export function topRecordedRankScore(
   items: readonly Pick<FeedItemView, "rankScore" | "politicsAdjustment" | "modelScores">[],

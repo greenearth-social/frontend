@@ -75,12 +75,6 @@ const testState = vi.hoisted(() => ({
         if (control === "purpose" || control === "politics") return feedName !== "random";
         return true;
       },
-      engagingWeightFor() {
-        return 1 - this.values.purpose;
-      },
-      constructiveWeightFor() {
-        return this.values.purpose;
-      },
       load: vi.fn().mockResolvedValue(undefined),
       presetsFor: () => [],
       presetFor: () => null,

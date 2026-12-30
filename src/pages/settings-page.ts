@@ -12,10 +12,10 @@ import type { FeedControlName } from "../services/analytics/types";
 import {
   DEFAULT_PREFERENCES,
   LLM_PROMPT_FEED,
-  PROPERTY_CONTROLS,
   resetPresetFor,
-} from "../stores/preferences-store";
-import type { SourceWeightChangeOrigin } from "../stores/preferences-store";
+  sourceWeightsEqual,
+} from "../models/feed-preferences";
+import type { SourceWeightChangeOrigin } from "../models/feed-preferences";
 import type {
   BaselineRefreshOutcome,
   GeneratedSettingsPreview,
@@ -24,7 +24,6 @@ import type {
 import type { RootStore } from "../stores/root-store";
 import {
   redistributeSourceWeights,
-  sourceDialPosition,
   sourceWeightRange,
   sourceWeightsForDial,
   type SourceWeightKey,
@@ -37,20 +36,22 @@ import type { SheetHeight } from "../components/sheet-handle";
 import type { SettingsFeedPreview } from "../components/settings-feed-preview";
 import { renderSettingsDetailDialog } from "./settings-detail-dialog";
 import { BLOCK_CHECK_WARNING } from "../models/feed-empty-state";
-import { previewMovement } from "../models/preview-movement";
 import { topRecordedRankScore } from "../models/feed-debug-snapshot";
-import { settingsPageStyles } from "./settings-page.styles";
+import { inTurn, isOnMySky } from "./preview-run-queue";
 import {
-  MAX_PROMPT_CHARS,
-  SETTINGS_NODES,
-  flipPenalty,
-  formatFreshness,
-  formatPenalty,
-  formatPolitics,
-  formatSourceDial,
-  formatSourceShare,
-  formatTone,
-} from "./settings-page-config";
+  changesSourcing,
+  clonePatch,
+  originsFor,
+  type SettingsHistoryEntry,
+} from "./settings-patch";
+import { renderLabelRow, type OpenHelp } from "./settings-page-labels";
+import { renderMovementLine, renderPreviewProgress } from "./settings-page-movement-line";
+import { renderPresetTiles } from "./settings-page-presets";
+import { renderRankingRows } from "./settings-page-ranking";
+import { renderCandidateSection, renderSourcesView } from "./settings-page-sources";
+import { renderVarietyRow, renderVarietyView } from "./settings-page-variety";
+import { settingsPageStyles } from "./settings-page.styles";
+import { MAX_PROMPT_CHARS, SETTINGS_NODES } from "./settings-page-config";
 
 function getSettingsPreviewStore(): SettingsPreviewStore | undefined {
   const root = getRootStore() as
@@ -61,76 +62,9 @@ function getSettingsPreviewStore(): SettingsPreviewStore | undefined {
   return root?.settingsPreviewStore;
 }
 
-interface SettingsHistoryEntry {
-  id: number;
-  before: FeedPreferences;
-  after: FeedPreferences;
-  presetBefore: PresetKey | null;
-  presetAfter: PresetKey | null;
-  mode: "undo" | "redo";
-}
-
-// Tile copy and icons live here; the values come from the api.
-const PRESET_TILES: Record<PresetKey, { name: string; line: string; icon: string }> = {
-  calmer: { name: "Calmer", line: "Less heat, fewer repeats", icon: "preset-calmer" },
-  people: { name: "My people", line: "Mostly who you follow", icon: "preset-people" },
-  ideas: { name: "New ideas", line: "Fresh voices, thoughtful", icon: "preset-ideas" },
-  balanced: { name: "Balanced", line: "MySky's default", icon: "preset-balanced" },
-};
-
 const REORDER_FAILED = "Preview could not be reordered. Please try again.";
 
-// Preview requests go out one run at a time. Kept per store, not per page, so
-// a run waits for one that an earlier visit to Settings left behind.
-const runQueues = new WeakMap<SettingsPreviewStore, Promise<unknown>>();
-
-function inTurn<T>(store: SettingsPreviewStore, task: () => Promise<T>): Promise<T> {
-  const turn = (runQueues.get(store) ?? Promise.resolve()).then(task);
-  runQueues.set(
-    store,
-    turn.catch(() => undefined),
-  );
-  return turn;
-}
-
-// False for a preview whose block check was unavailable: it is shown, but
-// MySky was never asked to accept it.
-function isOnMySky(preview: GeneratedSettingsPreview): boolean {
-  const { filteringCounts } = preview as Partial<GeneratedSettingsPreview>;
-  return !filteringCounts?.blockCheckUnavailableCount;
-}
-
 const PROMPT_DROPPED_STATUS = "Your prompt's share is now 0%. Undo brings it back.";
-
-// The same origin on every control a save carries.
-function originsFor(
-  patch: FeedPreferences,
-  origin: SourceWeightChangeOrigin,
-): Partial<Record<FeedControlName, SourceWeightChangeOrigin>> {
-  return Object.fromEntries(
-    Object.keys(patch).flatMap((property) => {
-      const control = PROPERTY_CONTROLS[property as keyof Preferences];
-      return control ? [[control, origin]] : [];
-    }),
-  );
-}
-
-function clonePatch(patch: FeedPreferences): FeedPreferences {
-  return {
-    ...patch,
-    ...(patch.sourceWeights ? { sourceWeights: { ...patch.sourceWeights } } : {}),
-  };
-}
-
-function sourceWeightsEqual(a: SourceWeights, b: SourceWeights): boolean {
-  return (
-    a.following === b.following &&
-    a.networkLikes === b.networkLikes &&
-    a.authorsTopics === b.authorsTopics &&
-    a.popular === b.popular &&
-    a.llm === b.llm
-  );
-}
 
 // A preview run starts by itself this long after the last
 // change. The longer pause is for changes that move which posts are picked.
@@ -139,75 +73,9 @@ export const SOURCING_PAUSE_MS = 600;
 // A ranking-only change shows loading only if the posts haven't moved by then.
 export const RANKING_LOADING_DELAY_MS = 1000;
 
-// Whether two patches differ in the sources or the time window.
-function changesSourcing(before: FeedPreferences, after: FeedPreferences): boolean {
-  return (
-    before.freshness !== after.freshness ||
-    JSON.stringify(before.sourceWeights) !== JSON.stringify(after.sourceWeights)
-  );
-}
-
 /** How long "Your feed as you last saw it in Bluesky…" stays after the feed is shown. */
 export const ARRIVAL_HINT_MS = 1100;
-const ARRIVAL_HINT = "Your feed as you last saw it in Bluesky…";
-const CHANGE_HINT = "Change a setting and watch it move.";
 type PreviewPhase = "idle" | "generating" | "reordering" | "complete";
-
-function renderPreviewProgress(label: string): TemplateResult {
-  return html`
-    <span class="preview-progress">
-      <img
-        class="preview-butterfly"
-        src="/assets/slider/butterfly-slider.png"
-        alt=""
-        width="16"
-        height="16"
-        aria-hidden="true"
-      />
-      <span>${label}</span>
-    </span>
-  `;
-}
-
-// The four sources on the "Where posts come from" screen, in feed order. The
-// colours are the same data tokens the source badges use.
-const SOURCE_ROWS: readonly {
-  key: SourceWeightKey;
-  origin: "following" | "network_likes" | "authors_topics" | "popular";
-  name: string;
-  description: string;
-  color: string;
-}[] = [
-  {
-    key: "following",
-    origin: "following",
-    name: "People you follow",
-    description: "Posts from accounts you follow",
-    color: "var(--bluesky-brand)",
-  },
-  {
-    key: "networkLikes",
-    origin: "network_likes",
-    name: "Liked by them",
-    description: "Posts the people you follow liked",
-    color: "var(--color-data-liked)",
-  },
-  {
-    key: "authorsTopics",
-    origin: "authors_topics",
-    name: "Your interests",
-    description: "Authors and topics you've liked before",
-    color: "var(--color-data-interests)",
-  },
-  {
-    key: "popular",
-    origin: "popular",
-    name: "Popular",
-    description: "Trending across all of Bluesky",
-    color: "var(--color-data-popular)",
-  },
-];
-const PROMPT_SOURCE_COLOR = "var(--color-data-prompt)";
 
 @customElement("settings-page")
 export class SettingsPage extends MobxLitElement {
@@ -299,6 +167,9 @@ export class SettingsPage extends MobxLitElement {
   private settledPhase: "idle" | "complete" = "idle";
   private arrivalStarted = false;
   private arrivalTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly openHelp: OpenHelp = (nodeId, trigger) => {
+    this.#openNode(nodeId, trigger);
+  };
   private readonly handleFrontendLeft = (): void => {
     this.#cancelScheduledBaselineSync();
   };
@@ -415,51 +286,6 @@ export class SettingsPage extends MobxLitElement {
     }, ARRIVAL_HINT_MS);
   }
 
-  // Two elements share one slot under the preview header. The hint is plain
-  // text and never announced. The live region stays empty until a preview has
-  // finished, so only the counts are announced. Both come from the feed shown
-  // now compared with the opening feed, so a run in progress changes nothing.
-  #renderMovementLine(
-    store: SettingsPreviewStore | undefined,
-    covered = false,
-  ): TemplateResult {
-    const loaded = Boolean(store) && !store?.isLoadingBaseline;
-    // With nothing to compare with, the hint stays and nothing is announced.
-    const showCounts =
-      store !== undefined &&
-      loaded &&
-      store.lastPreviewRequestId !== null &&
-      store.baselineItems.length > 0;
-    let summary: TemplateResult | string = "";
-    if (store && showCounts) {
-      const { left, up, down, same } = previewMovement(
-        store.baselineItems,
-        store.displayedItems,
-      ).top;
-      if (same) {
-        summary = "Your top 10 posts are the same as before.";
-      } else {
-        const parts = [
-          { count: left, glyph: "✕", tone: "down", text: "left" },
-          { count: up, glyph: "↑", tone: "up", text: "moved up" },
-          { count: down, glyph: "↓", tone: "down", text: "moved down" },
-        ].filter((part) => part.count > 0);
-        summary = html`Your top 10 posts:
-        ${parts.map(
-          (part, index) =>
-            html`<span class="move-part"
-                ><span class="glyph ${part.tone}" aria-hidden="true">${part.glyph}</span>
-                ${String(part.count)} ${part.text}${index < parts.length - 1 ? "," : "."}</span
-              >${index < parts.length - 1 ? " " : ""}`,
-        )}`;
-      }
-    }
-    const hint = this.arrivalActive && !this.previewNeeded ? ARRIVAL_HINT : CHANGE_HINT;
-    return html`${
-      loaded && !showCounts ? html`<p class="preview-moves-hint" ?inert=${covered}>${hint}</p>` : ""
-    }<p class="preview-moves" aria-live="polite" ?inert=${covered}>${summary}</p>`;
-  }
-
   firstUpdated(): void {
     const root = getRootStore();
     if (!root) {
@@ -484,14 +310,7 @@ export class SettingsPage extends MobxLitElement {
       this.#endArrival();
       this.#cancelScheduledBaselineSync();
       this.baselineSyncPending = false;
-      this.previewSourceWeights = null;
-      this.previewPurpose = null;
-      this.previewPolitics = null;
-      this.previewFreshness = null;
-      this.previewAuthorPenalty = null;
-      this.previewTopicPenalty = null;
-      this.sourceStartWeights = null;
-      this.previewDialPosition = null;
+      this.#clearSliderPreviews();
       this.selectedNode = null;
       this.nodeTrigger = null;
       this.varietyViewOpen = false;
@@ -539,20 +358,8 @@ export class SettingsPage extends MobxLitElement {
 
   render() {
     const root = getRootStore();
-    const preferences = root?.preferencesStore.valuesFor(this.selectedAlgorithm) ?? {
-      sourceWeights: {
-        following: 0.3,
-        networkLikes: 0.2,
-        authorsTopics: 0.25,
-        popular: 0.25,
-        llm: 0,
-      },
-      freshness: 5,
-      purpose: 0.5,
-      politics: 0.5,
-      authorPenalty: 0.7,
-      topicPenalty: 0.7,
-    };
+    const preferences =
+      root?.preferencesStore.valuesFor(this.selectedAlgorithm) ?? DEFAULT_PREFERENCES;
     const weights = this.previewSourceWeights ?? preferences.sourceWeights;
     const purpose = this.previewPurpose ?? preferences.purpose;
     const politics = this.previewPolitics ?? preferences.politics;
@@ -751,7 +558,11 @@ export class SettingsPage extends MobxLitElement {
                     </button>`
             }
           </div>
-          ${this.#renderMovementLine(previewStore, whyCoversAll)}
+          ${renderMovementLine(
+            previewStore,
+            this.arrivalActive && !this.previewNeeded,
+            whyCoversAll,
+          )}
           <div
             class="preview-viewport ${this.updateLoading ? "is-generating" : ""}"
             aria-busy=${previewBusy ? "true" : "false"}
@@ -896,33 +707,15 @@ export class SettingsPage extends MobxLitElement {
     const presets = store?.presetsFor(this.selectedAlgorithm) ?? [];
     if (!store || presets.length === 0) return "";
     const selected = store.presetFor(this.selectedAlgorithm);
-    return html`
-      <div class="preset-section">
-        <h2 class="preset-heading" id="preset-heading">What do you want more of?</h2>
-        <div class="preset-grid" role="group" aria-labelledby="preset-heading">
-          ${presets.map(({ key }) => {
-            const tile = PRESET_TILES[key];
-            return html`
-              <button
-                class="preset-tile"
-                type="button"
-                data-preset=${key}
-                aria-pressed=${selected === key ? "true" : "false"}
-                ?disabled=${this.#settingsBusy()}
-                @click=${() => {
-                  void this.#applyPreset(key, "preset");
-                }}
-              >
-                <wa-icon library="app" name=${tile.icon} aria-hidden="true"></wa-icon>
-                <span>${tile.name}</span>
-                <span class="preset-tile-line">${tile.line}</span>
-              </button>
-            `;
-          })}
-        </div>
-        <p class="preset-status" role="status">${this.presetStatus}</p>
-      </div>
-    `;
+    return renderPresetTiles({
+      presets,
+      selected,
+      busy: this.#settingsBusy(),
+      status: this.presetStatus,
+      onPick: (key) => {
+        void this.#applyPreset(key, "preset");
+      },
+    });
   }
 
   // Sends the api's definition unchanged, so a Prompt share goes to 0.
@@ -1001,141 +794,39 @@ export class SettingsPage extends MobxLitElement {
   }
 
   #renderCandidateSection(weights: SourceWeights): TemplateResult {
-    if (this.selectedAlgorithm === "your-feed") return this.#renderSourceDial(weights);
-    return html`
-      <div class="control-card source-card fixed-source">
-        ${this.#titleButton(
-          this.selectedAlgorithm === "random" ? "random" : "following",
-          this.selectedAlgorithm === "random" ? "Random" : "Following",
-        )}
-      </div>
-    `;
+    return renderCandidateSection({
+      selectedAlgorithm: this.selectedAlgorithm,
+      weights,
+      dialPosition: this.previewDialPosition,
+      busy: this.#settingsBusy(),
+      onOpenHelp: this.openHelp,
+      onOpenSources: () => {
+        void this.#openSourcesView();
+      },
+      onPreviewDial: (position) => {
+        this.#previewSourceDial(weights, position);
+      },
+      onCommitDial: (position) => {
+        this.#commitSourceDial(weights, position);
+      },
+    });
   }
 
-  #renderSourceDial(weights: SourceWeights): TemplateResult {
-    const position = this.previewDialPosition ?? sourceDialPosition(weights);
-    const label = formatSourceDial(position);
-    return html`
-      <div class="tune-row source-dial-card">
-        <div class="control-label-row">
-          ${this.#titleButton("source", "Source")}
-          <span class="control-value">
-            <button
-              class="source-value-link"
-              type="button"
-              aria-label=${`Where posts come from, currently ${label}`}
-              @click=${() => {
-                void this.#openSourcesView();
-              }}
-            >
-              <span class="source-value-text">${label}</span>
-              <span class="source-value-chevron" aria-hidden="true">›</span>
-            </button>
-          </span>
-        </div>
-        <icon-range-slider
-          min="0"
-          max="4"
-          step="1"
-          .value=${position}
-          .valueText=${label}
-          ariaLabel="Source"
-          ?disabled=${this.#settingsBusy()}
-          @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-            this.#previewSourceDial(weights, event.detail.value);
-          }}
-          @slider-change=${(event: CustomEvent<{ value: number }>) => {
-            this.#commitSourceDial(weights, event.detail.value);
-          }}
-        ></icon-range-slider>
-      </div>
-    `;
-  }
-
-  // `weights` follows the preview while a slider is being dragged, so the bar
-  // and the words move with the thumb.
   #renderSourcesView(weights: SourceWeights): TemplateResult {
-    const segments = [
-      ...SOURCE_ROWS.map((row) => ({ name: row.name, key: row.key, color: row.color })),
-      ...(weights.llm > 0
-        ? [{ name: "Prompt", key: "llm" as const, color: PROMPT_SOURCE_COLOR }]
-        : []),
-    ];
-    const barLabel = `In your feed now: ${segments
-      .map((segment) => `${segment.name} ${String(Math.round(weights[segment.key] * 100))}%`)
-      .join(", ")}`;
-    return html`
-      <section
-        class="sources-view"
-        aria-label="Where posts come from"
-        aria-describedby="sources-subtitle"
-      >
-        <button
-          class="variety-back-btn"
-          type="button"
-          aria-label="Back to settings from Where posts come from"
-          @click=${() => {
-            void this.#closeSourcesView();
-          }}
-        >
-          <wa-icon library="app" name="chevron-left" aria-hidden="true"></wa-icon>
-          <span>Where posts come from</span>
-        </button>
-        <p class="variety-subtitle" id="sources-subtitle">
-          Move one and the others make room. The bar shows what your feed holds now.
-        </p>
-        <div class="mix-panel">
-          <h2 class="mix-panel-title">In your feed now</h2>
-          <div class="mix-bar" role="img" aria-label=${barLabel}>
-            ${segments.map(
-              (segment) =>
-                html`<span
-                  class="mix-segment"
-                  style=${`flex-grow: ${String(Number((weights[segment.key] * 100).toFixed(4)))}; background: ${segment.color};`}
-                ></span>`,
-            )}
-          </div>
-        </div>
-        <div class="source-rows">
-          ${SOURCE_ROWS.map((row) => this.#renderSourceRow(row, weights))}
-        </div>
-      </section>
-    `;
-  }
-
-  #renderSourceRow(row: (typeof SOURCE_ROWS)[number], weights: SourceWeights): TemplateResult {
-    const share = weights[row.key];
-    const words = formatSourceShare(share);
-    const bounds = sourceWeightRange(weights, row.key, this.#frozenSources());
-    return html`
-      <div class="source-row" style=${`--source-color: ${row.color};`}>
-        <div class="control-label-row">
-          <span class="source-row-name">
-            <span class="source-dot" aria-hidden="true"></span>
-            <span>${row.name}</span>
-          </span>
-          <span class="control-value" aria-hidden="true">${words}</span>
-        </div>
-        <p class="source-row-description">${row.description}</p>
-        <icon-range-slider
-          min="0"
-          .max=${bounds.max}
-          .scaleMin=${0}
-          .scaleMax=${1}
-          step="0.01"
-          .value=${share}
-          .valueText=${`${words}, ${String(Math.round(share * 100))}%`}
-          .ariaLabel=${`${row.name} amount`}
-          ?disabled=${this.#settingsBusy()}
-          @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-            this.#previewSourceWeight(weights, row.key, event.detail.value);
-          }}
-          @slider-change=${(event: CustomEvent<{ value: number }>) => {
-            this.#commitSourceWeight(weights, row.key, row.origin, event.detail.value);
-          }}
-        ></icon-range-slider>
-      </div>
-    `;
+    return renderSourcesView({
+      weights,
+      frozenSources: this.#frozenSources(),
+      busy: this.#settingsBusy(),
+      onBack: () => {
+        void this.#closeSourcesView();
+      },
+      onPreviewSource: (key, value) => {
+        this.#previewSourceWeight(weights, key, value);
+      },
+      onCommitSource: (key, origin, value) => {
+        this.#commitSourceWeight(weights, key, origin, value);
+      },
+    });
   }
 
   // The llm-cg cohort flag gates the whole box, so the people who have the
@@ -1323,16 +1014,9 @@ export class SettingsPage extends MobxLitElement {
     )
       return;
     store.markLlmPromptResetApplied();
-    this.previewDialPosition = null;
+    this.#clearSliderPreviews();
     this.historyEntry = null;
     this.presetStatus = "";
-    this.previewSourceWeights = null;
-    this.previewPurpose = null;
-    this.previewPolitics = null;
-    this.previewFreshness = null;
-    this.previewAuthorPenalty = null;
-    this.previewTopicPenalty = null;
-    this.sourceStartWeights = null;
     this.#markSettingsChanged(true);
   }
 
@@ -1569,7 +1253,12 @@ export class SettingsPage extends MobxLitElement {
         class="control-card source-card source-slider-card ${key === "llm" ? "prompt-card" : ""} ${inactive ? "inactive" : ""} ${thinking ? "thinking" : ""}"
         aria-busy=${thinking ? "true" : "false"}
       >
-        ${this.#labelRow(nodeId, label, `${String(Math.round(weights[key] * 100))}%`)}
+        ${renderLabelRow(
+          nodeId,
+          label,
+          `${String(Math.round(weights[key] * 100))}%`,
+          this.openHelp,
+        )}
         ${key === "llm" ? this.#renderPromptEditor() : ""}
         <div class="source-slider-main">
           <icon-range-slider
@@ -1596,48 +1285,37 @@ export class SettingsPage extends MobxLitElement {
     `;
   }
 
-  // Tone and Politics sit in the flat list as two plain rows, no box or heading.
   #renderRankingRows(purpose: number, politics: number): TemplateResult {
-    return html`
-      <div class="tune-row tone-card">
-        ${this.#labelRow("tone", "Tone", formatTone(purpose))}
-        <icon-range-slider
-          min="0"
-          max="1"
-          step="0.01"
-          .value=${purpose}
-          .valueText=${formatTone(purpose)}
-          ariaLabel="Tone"
-          ?disabled=${this.#settingsBusy()}
-          @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-            this.previewPurpose = event.detail.value;
-          }}
-          @slider-change=${(event: CustomEvent<{ value: number }>) => {
-            this.#commitPurpose(event.detail.value);
-          }}
-        ></icon-range-slider>
-      </div>
-      ${this.#supportsPolitics() ? this.#renderPolitics(politics) : ""}
-    `;
+    return renderRankingRows({
+      purpose: {
+        value: purpose,
+        onPreview: (value) => {
+          this.previewPurpose = value;
+        },
+        onCommit: (value) => {
+          this.#commitPurpose(value);
+        },
+      },
+      politics: this.#supportsControl("politics")
+        ? {
+            value: politics,
+            onPreview: (value) => {
+              this.previewPolitics = value;
+            },
+            onCommit: (value) => {
+              this.#commitPolitics(value);
+            },
+          }
+        : null,
+      busy: this.#settingsBusy(),
+      onOpenHelp: this.openHelp,
+    });
   }
 
   #renderVarietyRow(): TemplateResult {
-    return html`
-      <div class="tune-row variety-row">
-        <span class="variety-row-label">Variety &amp; time window</span>
-        <button
-          class="variety-edit-btn"
-          type="button"
-          aria-label="Edit Variety & time window"
-          @click=${() => {
-            void this.#openVarietyView();
-          }}
-        >
-          <span>Edit</span>
-          <wa-icon library="app" name="chevron-right" aria-hidden="true"></wa-icon>
-        </button>
-      </div>
-    `;
+    return renderVarietyRow(() => {
+      void this.#openVarietyView();
+    });
   }
 
   #renderVarietyView(
@@ -1646,210 +1324,55 @@ export class SettingsPage extends MobxLitElement {
     topicPenalty: number,
     isAtDefaults: boolean,
   ): TemplateResult {
-    const isRandom = this.selectedAlgorithm === "random";
-    return html`
-      <section
-        class="variety-view"
-        aria-label="Variety & time window"
-        aria-describedby="variety-subtitle"
-      >
-        <button
-          class="variety-back-btn"
-          type="button"
-          aria-label="Back to settings from Variety & time window"
-          @click=${() => {
-            void this.#closeVarietyView();
-          }}
-        >
-          <wa-icon library="app" name="chevron-left" aria-hidden="true"></wa-icon>
-          <span>Variety &amp; time window</span>
-        </button>
-        <p class="variety-subtitle" id="variety-subtitle">
-          ${
-            isRandom
-              ? "For Random, only the time window applies."
-              : "How far back to look, and how much variety."
+    return renderVarietyView({
+      isRandom: this.selectedAlgorithm === "random",
+      freshness: {
+        value: freshness,
+        onPreview: (value) => {
+          this.previewFreshness = value;
+        },
+        onCommit: (value) => {
+          this.#commitFreshness(value);
+        },
+      },
+      authorPenalty: this.#supportsControl("author_penalty")
+        ? {
+            value: authorPenalty,
+            onPreview: (value) => {
+              this.previewAuthorPenalty = value;
+            },
+            onCommit: (value) => {
+              this.#commitAuthorPenalty(value);
+            },
           }
-        </p>
-        ${this.#renderTimeWindowSection(freshness)}
-        ${isRandom ? "" : this.#renderVarietySection(authorPenalty, topicPenalty)}
-        <button
-          class="reset-link"
-          type="button"
-          ?disabled=${this.#settingsBusy() || this.isResetting || isAtDefaults}
-          @click=${() => {
-            void this.#restoreDefaults();
-          }}
-        >
-          Reset everything to defaults
-        </button>
-      </section>
-    `;
-  }
-
-  #renderTimeWindowSection(freshness: number): TemplateResult {
-    const valueText = formatFreshness(freshness);
-    return html`
-      <section class="section section-time-window">
-        <h2 class="section-title">Time window</h2>
-        <div class="control-card">
-          ${this.#labelRow("time_window", "Show posts from", valueText)}
-          <icon-range-slider
-            min="0"
-            max="5"
-            step="1"
-            .value=${freshness}
-            .valueText=${valueText}
-            ariaLabel="Show posts from"
-            ?disabled=${this.#settingsBusy()}
-            @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-              this.previewFreshness = event.detail.value;
-            }}
-            @slider-change=${(event: CustomEvent<{ value: number }>) => {
-              this.#commitFreshness(event.detail.value);
-            }}
-          ></icon-range-slider>
-        </div>
-      </section>
-    `;
-  }
-
-  #renderVarietySection(authorPenalty: number, topicPenalty: number): TemplateResult {
-    return html`
-      <section class="section section-variety">
-        <h2 class="section-title">Variety</h2>
-        <div class="penalties">
-          ${
-            this.#supportsControl("author_penalty")
-              ? html`<div class="control-card penalty-card">
-                  ${this.#labelRow(
-                    "repeated_author",
-                    "Same person again",
-                    formatPenalty(authorPenalty),
-                  )}
-                  <icon-range-slider
-                    min="0"
-                    max="1"
-                    step="0.1"
-                    .value=${flipPenalty(authorPenalty)}
-                    .valueText=${formatPenalty(authorPenalty)}
-                    ariaLabel="Same person again"
-                    ?disabled=${this.#settingsBusy()}
-                    @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-                      this.previewAuthorPenalty = flipPenalty(event.detail.value);
-                    }}
-                    @slider-change=${(event: CustomEvent<{ value: number }>) => {
-                      this.#commitAuthorPenalty(flipPenalty(event.detail.value));
-                    }}
-                  ></icon-range-slider>
-                </div>`
-              : this.#renderStaticPenalty("repeated_author", "Same person again")
+        : null,
+      topicPenalty: this.#supportsControl("topic_penalty")
+        ? {
+            value: topicPenalty,
+            onPreview: (value) => {
+              this.previewTopicPenalty = value;
+            },
+            onCommit: (value) => {
+              this.#commitTopicPenalty(value);
+            },
           }
-          ${
-            this.#supportsControl("topic_penalty")
-              ? html`<div class="control-card penalty-card">
-                  ${this.#labelRow(
-                    "repeated_topic",
-                    "Same topic again",
-                    formatPenalty(topicPenalty),
-                  )}
-                  <icon-range-slider
-                    min="0"
-                    max="1"
-                    step="0.1"
-                    .value=${flipPenalty(topicPenalty)}
-                    .valueText=${formatPenalty(topicPenalty)}
-                    ariaLabel="Same topic again"
-                    ?disabled=${this.#settingsBusy()}
-                    @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-                      this.previewTopicPenalty = flipPenalty(event.detail.value);
-                    }}
-                    @slider-change=${(event: CustomEvent<{ value: number }>) => {
-                      this.#commitTopicPenalty(flipPenalty(event.detail.value));
-                    }}
-                  ></icon-range-slider>
-                </div>`
-              : this.#renderStaticPenalty("repeated_topic", "Same topic again")
-          }
-        </div>
-      </section>
-    `;
-  }
-
-  #renderStaticPenalty(nodeId: string, label: string): TemplateResult {
-    return html`<button
-      class="penalty-pill"
-      type="button"
-      @click=${(event: Event) => {
-        this.#openNode(nodeId, event.currentTarget as HTMLElement);
-      }}
-    >
-      <span>${label}</span><span class="info-icon" aria-hidden="true">i</span>
-    </button>`;
+        : null,
+      busy: this.#settingsBusy(),
+      resetDisabled: this.#settingsBusy() || this.isResetting || isAtDefaults,
+      onOpenHelp: this.openHelp,
+      onBack: () => {
+        void this.#closeVarietyView();
+      },
+      onReset: () => {
+        void this.#restoreDefaults();
+      },
+    });
   }
 
   #supportsControl(control: FeedControlName): boolean {
     return (
       getRootStore()?.preferencesStore.supportsControl(this.selectedAlgorithm, control) ?? false
     );
-  }
-
-  #supportsPolitics(): boolean {
-    return (
-      getRootStore()?.preferencesStore.supportsControl(this.selectedAlgorithm, "politics") ?? false
-    );
-  }
-
-  #renderPolitics(politics: number): TemplateResult {
-    return html`
-      <div class="tune-row politics-card">
-        ${this.#labelRow("politics", "Politics", formatPolitics(politics))}
-        <div class="politics-control">
-          <icon-range-slider
-            min="0"
-            max="2"
-            step="0.5"
-            .value=${politics}
-            .valueText=${formatPolitics(politics)}
-            ariaLabel="Politics multiplier"
-            ?disabled=${this.#settingsBusy()}
-            @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-              this.previewPolitics = event.detail.value;
-            }}
-            @slider-change=${(event: CustomEvent<{ value: number }>) => {
-              this.#commitPolitics(event.detail.value);
-            }}
-          ></icon-range-slider>
-        </div>
-      </div>
-    `;
-  }
-
-  // The slider announces its value itself, so the visible copy is hidden from
-  // screen readers.
-  #labelRow(nodeId: string, label: string, valueText: string): TemplateResult {
-    return html`
-      <div class="control-label-row">
-        ${this.#titleButton(nodeId, label)}
-        <span class="control-value" aria-hidden="true">${valueText}</span>
-      </div>
-    `;
-  }
-
-  #titleButton(nodeId: string, label: string): TemplateResult {
-    return html`
-      <button
-        class="component-title"
-        type="button"
-        aria-label=${`Learn more about ${label}`}
-        @click=${(event: Event) => {
-          this.#openNode(nodeId, event.currentTarget as HTMLElement);
-        }}
-      >
-        <span class="component-title-text">${label}</span>
-        <span class="info-icon" aria-hidden="true">i</span>
-      </button>
-    `;
   }
 
   // Drops one query param from the hash without adding a history entry, so a
@@ -1998,7 +1521,10 @@ export class SettingsPage extends MobxLitElement {
   }
 
   #isAtDefaults(preferences: Preferences): boolean {
-    if (this.#supportsPolitics() && preferences.politics !== DEFAULT_PREFERENCES.politics) {
+    if (
+      this.#supportsControl("politics") &&
+      preferences.politics !== DEFAULT_PREFERENCES.politics
+    ) {
       return false;
     }
     if (preferences.freshness !== DEFAULT_PREFERENCES.freshness) return false;
@@ -2116,7 +1642,7 @@ export class SettingsPage extends MobxLitElement {
 
   #commitPolitics(value: number): void {
     this.previewPolitics = null;
-    if (!this.#supportsPolitics()) return;
+    if (!this.#supportsControl("politics")) return;
     const current = getRootStore()?.preferencesStore.valuesFor(this.selectedAlgorithm).politics;
     if (current === undefined || current === value) return;
     void this.#applyImmediateChange({ politics: current }, { politics: value });
@@ -2144,7 +1670,7 @@ export class SettingsPage extends MobxLitElement {
     const patch: FeedPreferences = { freshness: values.freshness };
     if (this.#supportsControl("author_penalty")) patch.authorPenalty = values.authorPenalty;
     if (this.#supportsControl("topic_penalty")) patch.topicPenalty = values.topicPenalty;
-    if (this.#supportsPolitics()) patch.politics = values.politics;
+    if (this.#supportsControl("politics")) patch.politics = values.politics;
     if (this.selectedAlgorithm !== "random") patch.purpose = values.purpose;
     if (this.selectedAlgorithm === "your-feed") {
       patch.sourceWeights = { ...values.sourceWeights };

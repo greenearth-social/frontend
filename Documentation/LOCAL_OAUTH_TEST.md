@@ -12,16 +12,19 @@ During local testing, three services run together:
 Tunnel (HTTPS) → Vite dev server :3000
                     ├── /auth/bluesky        → proxy → Functions emulator :5001
                     ├── /oauth/callback       → proxy → Functions emulator :5001
-                    ├── /.well-known/*        → proxy → Functions emulator :5001
-                    └── everything else       → SPA (mock mode)
+                    ├── /.well-known/oauth-client-metadata, jwks.json
+                    │                         → proxy → Functions emulator :5001
+                    ├── /api/*                → proxy → api :8000
+                    └── everything else       → SPA
 ```
 
-The `vite.config.ts` proxy rules forward the OAuth and metadata paths to the Functions emulator. Everything else is served as the SPA.
+The `vite.config.ts` proxy rules forward the OAuth and metadata paths to the Functions emulator. Everything else is served as the SPA. Sign-in works without an api on port 8000, but the feed and
+settings can't load.
 
 ## What you need
 
 - A Bluesky-hosted account and, when testing federation, an account on a custom PDS
-- Node.js 20+
+- Node.js 24, the version CI and the Cloud Functions use
 - Firebase CLI (`npm install -g firebase-tools`)
 - Tailscale Funnel or ngrok for a public HTTPS URL
 - Firebase web app config (apiKey, authDomain, appId, messagingSenderId)
@@ -29,10 +32,9 @@ The `vite.config.ts` proxy rules forward the OAuth and metadata paths to the Fun
 
 ## 1. Generate the OAuth key pair
 
-The Cloud Functions need an ES256 key pair to act as a confidential OAuth client.
+The Cloud Functions need an ES256 key pair to act as a confidential OAuth client. From the root of this repository:
 
 ```sh
-cd /Users/gauthamraju/Projects/GreenEarth/frontend
 node scripts/generate-oauth-keys.cjs
 ```
 
@@ -60,14 +62,15 @@ VITE_FIREBASE_AUTH_DOMAIN=...
 VITE_FIREBASE_PROJECT_ID=greenearth-471522
 VITE_FIREBASE_APP_ID=...
 VITE_FIREBASE_MESSAGING_SENDER_ID=...
-VITE_FIRESTORE_DATABASE=greenearth-stage
 
-VITE_USE_MOCK_SERVICES=true
+VITE_USE_MOCK_SERVICES=false
 VITE_USE_FIREBASE_EMULATORS=true
 
 # Add your tunnel domain (see step 3)
 VITE_ALLOWED_HOSTS=localhost,my-app.ngrok-free.app
 ```
+
+`VITE_USE_MOCK_SERVICES` must be `false`: the mock auth service accepts any token, so the real one would never be checked.
 
 **Important**: `VITE_ALLOWED_HOSTS` must include your tunnel hostname (e.g. `my-app.ngrok-free.app` or your Tailscale domain). Vite rejects requests from unknown hosts by default. **Restart Vite** after changing this value.
 
@@ -84,6 +87,13 @@ FIREBASE_PROJECT_ID=greenearth-471522
 GOOGLE_APPLICATION_CREDENTIALS=./serviceAccountKey.json
 APP_ORIGIN=https://your-app.tunnel.ts.net
 BLUESKY_OAUTH_CLIENT_KID=key-1
+OAUTH_STATE_ENCRYPTION_KEY=...
+```
+
+`OAUTH_STATE_ENCRYPTION_KEY` encrypts the OAuth session, which travels in the `state` parameter. Generate one with:
+
+```sh
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
 Keys are read from `functions/keys/private-key.json` and `functions/keys/public-jwks.json` (created by the key generation script).
@@ -148,10 +158,10 @@ Both should return valid JSON with HTTP 200 and `Content-Type: application/json`
 
 ## 7. Trigger the OAuth flow
 
-Open the app through the tunnel. For a Bluesky-hosted account, select **Sign in
-with Bluesky**; no handle is required. For an account on a custom PDS, enter the
-full handle under **or use a custom PDS** and select **Continue with handle**.
-The Functions emulator resolves custom handles to their DID, discovers the PDS
+Open the app through the tunnel, in a browser on the machine that runs the emulators: the app
+connects to the Auth emulator at `127.0.0.1`. Enter the full handle under **Your Bluesky
+handle** and select **Continue with Bluesky**. This is the same for Bluesky-hosted accounts and
+accounts on a custom PDS. The Functions emulator resolves the handle to its DID, discovers the PDS
 and authorization server, and redirects the browser to that server.
 
 For a direct smoke test of the start endpoint, visit:
@@ -178,7 +188,7 @@ Repeat this step with:
 
 ## 8. Verify no prod data was touched
 
-- All Firestore writes during this test go to the emulator only (`pendingOAuthRequests/{state}`).
+- The OAuth functions don't use Firestore: the session is in the encrypted `state` parameter. The app's own Firestore writes, for feedback notes, go to the emulator.
 - All custom tokens are minted against the Auth emulator.
 - No requests are sent to `greenearth-stage` or `greenearth-prod` while `VITE_USE_FIREBASE_EMULATORS=true` and the Functions env points to emulators.
 
@@ -195,7 +205,8 @@ Repeat this step with:
 | `/.well-known/oauth-client-metadata` 404 | `firebase.json` rewrite not active or Functions emulator not running | Restart `npm run emulators` from the frontend repository |
 | `/.well-known/oauth-client-metadata` returns "APP_ORIGIN not configured" | Missing env in functions | Verify `functions/.env` has `APP_ORIGIN` set |
 | `jwks_uri` fetch fails | JWKS endpoint returns error or wrong content type | Verify `BLUESKY_OAUTH_PUBLIC_JWKS` is set and valid JSON |
-| Callback says "Invalid or expired state" | Pending state TTL expired or Firestore emulator cleared | Retry within 10 minutes; check emulator has the doc |
+| Sign-in fails with "OAUTH_STATE_ENCRYPTION_KEY not configured" | Missing env in functions | Add the key to `functions/.env` (step 2) and restart the emulators |
+| Sign-in returns to the form, and the functions log says "Invalid or tampered state parameter" | `OAUTH_STATE_ENCRYPTION_KEY` changed during the sign-in | Start the sign-in again |
 | Custom token minting fails | Missing `GOOGLE_APPLICATION_CREDENTIALS` or wrong project | Verify service account key path and `FIREBASE_PROJECT_ID` |
 | Frontend says "Not signed in" after redirect | `VITE_USE_FIREBASE_EMULATORS=false` or wrong Firebase config | Ensure `.env.local` has emulators enabled |
 | `ERR_CONNECTION_REFUSED` on proxy routes | Functions emulator port mismatch | Confirm emulators are running on port 5001 |
@@ -208,5 +219,5 @@ See `Documentation/CI_CD.md` for the full CI/CD pipeline, one-time setup, and co
 
 - The Firebase custom token is passed in the URL hash fragment (`/#/auth/finish?token=...`). Hash fragments are never sent to the server.
 - After sign-in or callback failure, the callback URL is immediately replaced with `#/feed`.
-- Access tokens and DPoP keys are not persisted — they are used only during the OAuth callback.
+- Access tokens are not persisted: they are used only during the OAuth callback. The DPoP key travels inside the encrypted `state` parameter.
 - Firestore reads are gated by security rules (`request.auth.uid` matches the `did` in the path).
