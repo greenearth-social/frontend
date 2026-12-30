@@ -521,17 +521,14 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
   });
-  const movesText = await expectMoves(
-    settings,
-    "Your top 10 posts: ✕ 1 left, ↑ 2 moved up, ↓ 2 moved down.",
-  );
+  await expectMoves(settings, "Your top 10 posts: ✕ 1 left, ↑ 2 moved up, ↓ 2 moved down.");
 
   await settings.getByRole("button", { name: "Undo last settings change" }).click();
   await expect(freshness).toHaveValue("5");
   await expect(settings.getByRole("button", { name: "Redo last settings change" })).toBeEnabled();
   await expect(settings.getByRole("button", { name: "Undo last settings change" })).toBeDisabled();
-  // Undo updates by itself; until that run lands, the line stays as it was.
-  await expect(settings.locator(".preview-moves")).toHaveText(movesText);
+  // Undo updates by itself; until that run lands, the header says it is building.
+  await expect(settings.locator(".preview-message")).toHaveText("Building your new feed…");
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/fade-out/);
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
@@ -1632,6 +1629,132 @@ for (const width of [320, 390, 1600]) {
         expect(Math.abs(pill.tapHeight - pill.cardHeight)).toBeLessThanOrEqual(1);
       }
     }
+  });
+}
+
+/** Holds the next preview request until `window.__releasePreview()`. */
+async function holdPreview(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const modulePath = "/src/main.ts";
+    const appModule = (await import(modulePath)) as {
+      getRootStore(): {
+        services: {
+          feedApiService: { createFeedPreview: (...args: unknown[]) => Promise<unknown> };
+        };
+      } | null;
+    };
+    const service = appModule.getRootStore()?.services.feedApiService;
+    if (!service) throw new Error("Mock feed service unavailable");
+    const original = service.createFeedPreview.bind(service);
+    service.createFeedPreview = async (...args) => {
+      await new Promise<void>((resolve) => {
+        Reflect.set(window, "__releasePreview", resolve);
+      });
+      return original(...args);
+    };
+  });
+}
+
+/** The preview header's boxes, measured from its top left corner. */
+function headerLayout(settings: Locator) {
+  return settings.evaluate((host) => {
+    const root = host.shadowRoot;
+    const get = (selector: string) => root?.querySelector<HTMLElement>(selector) ?? null;
+    const header = get(".preview-header");
+    const title = get(".preview-title");
+    const message = get(".preview-message");
+    if (!header || !title || !message) throw new Error("Expected the preview header");
+    const box = header.getBoundingClientRect();
+    const titleBox = title.getBoundingClientRect();
+    const messageBox = message.getBoundingClientRect();
+    const buttons = Array.from(
+      header.querySelectorAll<HTMLElement>(".hamburger-btn, .settings-toggle"),
+    ).map((button) => {
+      const rect = button.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      return {
+        centerOffset: rect.top + rect.height / 2 - (titleBox.top + titleBox.height / 2),
+        clearOfTitle: rect.right <= titleBox.left || rect.left >= titleBox.right,
+        inside: rect.top >= box.top && rect.left >= box.left && rect.right <= box.right,
+        // The corners of a 44px square from the top of the header answer a tap.
+        tappable: [-21.5, 21.5].every((x) =>
+          [0.5, 43.5].every((y) => root?.elementFromPoint(centerX + x, box.top + y) === button),
+        ),
+      };
+    });
+    const sheetHeader = get(".controls-column .sticky-header")?.getBoundingClientRect();
+    return {
+      headers: root?.querySelectorAll(".preview-header").length ?? 0,
+      height: box.height,
+      gapToPosts: (get(".preview-viewport")?.getBoundingClientRect().top ?? 0) - box.bottom,
+      titleTop: titleBox.top - box.top,
+      titleInside:
+        titleBox.top >= box.top && titleBox.left >= box.left && titleBox.right <= box.right,
+      // The 1px bottom border is inside the header.
+      messageInside:
+        messageBox.bottom <= box.bottom - 1 &&
+        messageBox.left >= box.left &&
+        messageBox.right <= box.right,
+      messageLines: Math.round(
+        messageBox.height / Number.parseFloat(getComputedStyle(message).lineHeight),
+      ),
+      overflow: header.scrollWidth - header.clientWidth,
+      bottomLines: sheetHeader ? box.bottom - sheetHeader.bottom : Number.NaN,
+      buttons,
+    };
+  });
+}
+
+for (const [width, resultLines] of [
+  [320, 2],
+  [360, 1],
+  [390, 1],
+  [1024, 2],
+  [1440, 1],
+] as const) {
+  test(`one preview header holds the title and each message at ${String(width)}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await stubPostImages(page);
+    await openSettings(page);
+    const settings = page.locator("settings-page");
+    const message = settings.locator(".preview-message");
+    await expect(settings.locator(".preview-moves-hint")).toBeVisible();
+    await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
+    const opening = await headerLayout(settings);
+
+    await holdPreview(page);
+    await releaseFreshness(page, "2");
+    await expect(message).toHaveText("Building your new feed…");
+    const building = await headerLayout(settings);
+
+    await page.waitForFunction(() => Reflect.has(window, "__releasePreview"));
+    await page.evaluate(() => {
+      (Reflect.get(window, "__releasePreview") as () => void)();
+    });
+    await expectMoves(settings, FRESHNESS_2_LINE);
+    const result = await headerLayout(settings);
+
+    for (const layout of [opening, building, result]) {
+      expect(layout.headers).toBe(1);
+      expect(layout.height).toBe(60);
+      expect(Math.abs(layout.gapToPosts)).toBeLessThanOrEqual(0.5);
+      expect(layout.titleTop).toBe(opening.titleTop);
+      expect(layout.titleInside).toBe(true);
+      expect(layout.messageInside).toBe(true);
+      expect(layout.overflow).toBeLessThanOrEqual(0);
+      expect(layout.buttons).toHaveLength(width < 1024 ? 2 : 0);
+      for (const button of layout.buttons) {
+        expect(Math.abs(button.centerOffset)).toBeLessThanOrEqual(1);
+        expect(button.clearOfTitle).toBe(true);
+        expect(button.inside).toBe(true);
+        expect(button.tappable).toBe(true);
+      }
+      if (width >= 1024) expect(Math.abs(layout.bottomLines)).toBeLessThanOrEqual(0.5);
+    }
+    expect(building.messageLines).toBe(1);
+    expect(result.messageLines).toBe(resultLines);
   });
 }
 

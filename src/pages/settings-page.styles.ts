@@ -1553,11 +1553,16 @@ export const settingsPageStyles = css`
       cursor: pointer;
     }
 
-    /* 44px tap area around the 36px button. */
-    .settings-toggle::before {
+    /* A 44px tap area from the top of the header, around either button. */
+    .preview-header .hamburger-btn::before,
+    .preview-header .settings-toggle::before {
       position: absolute;
-      inset: -4px;
+      top: 0;
+      left: 50%;
+      width: 44px;
+      height: 44px;
       content: "";
+      transform: translateX(-50%);
     }
 
     .settings-toggle wa-icon {
@@ -1566,9 +1571,11 @@ export const settingsPageStyles = css`
       font-size: 1.375rem;
     }
 
-    .settings-toggle:focus-visible {
+    /* Inside the button: outside it, the top of the screen would cut the ring. */
+    .preview-header .hamburger-btn:focus-visible,
+    .preview-header .settings-toggle:focus-visible {
       outline: var(--focus-ring);
-      outline-offset: var(--focus-ring-offset);
+      outline-offset: -3px;
     }
 
     .controls-column {
@@ -1662,6 +1669,13 @@ export const settingsPageStyles = css`
       overscroll-behavior: contain;
     }
 
+    /* With its 1px border, as high as the preview header beside it. */
+    .header-row {
+      box-sizing: border-box;
+      min-height: 59px;
+      padding-block: 0;
+    }
+
     .feed-column {
       position: relative;
       display: flex;
@@ -1709,6 +1723,26 @@ export const settingsPageStyles = css`
 
     .hamburger-btn {
       width: 32px;
+    }
+  }
+
+  /* A preview header under 356px (its 340px of content): the longest message
+     takes two lines, so the lines are tighter. Last, to win over the rules
+     above. */
+  @container (max-width: 339.98px) {
+    .preview-header .preview-title {
+      margin-top: 2px;
+      line-height: 26px;
+    }
+
+    .preview-message {
+      margin-top: 0;
+      line-height: 15px;
+    }
+
+    .preview-header .hamburger-btn,
+    .preview-header .settings-toggle {
+      height: 30px;
     }
   }
 `;
