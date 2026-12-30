@@ -11,74 +11,28 @@ import type {
   SourceWeights,
 } from "../services/types";
 import { ALGORITHM_IDS, feedAnalyticsProperties, type AlgorithmId } from "../constants/algorithms";
-import type { FeedControlEventProperties, FeedControlName } from "../services/analytics/types";
+import type { FeedControlName } from "../services/analytics/types";
 import { FRESHNESS_PRESETS } from "../constants/preferences";
 import { FeedApiError } from "../services/types";
 import { describeLlmPromptError, type LlmPromptFailure } from "../utils/llm-prompt-error";
-
-export type SourceWeightChangeOrigin =
-  | "following"
-  | "network_likes"
-  | "authors_topics"
-  | "popular"
-  | "llm"
-  | "source_mix_master"
-  | "reset_defaults"
-  | "undo"
-  | "redo"
-  | "preset"
-  | "preset_link";
-
-export const DEFAULT_SOURCE_WEIGHTS: SourceWeights = {
-  following: 0.3,
-  networkLikes: 0.2,
-  authorsTopics: 0.25,
-  popular: 0.25,
-  llm: 0,
-};
-
-export const DEFAULT_PREFERENCES: Preferences = {
-  sourceWeights: DEFAULT_SOURCE_WEIGHTS,
-  freshness: 5,
-  politics: 0.5,
-  purpose: 0.5,
-  authorPenalty: 0.7,
-  topicPenalty: 0.7,
-};
-
-// The prompt source only exists on Your Feed.
-export const LLM_PROMPT_FEED: AlgorithmId = "your-feed";
-
-const CONTROL_PROPERTIES: Record<FeedControlName, keyof Preferences> = {
-  source_weights: "sourceWeights",
-  freshness: "freshness",
-  politics: "politics",
-  purpose: "purpose",
-  author_penalty: "authorPenalty",
-  topic_penalty: "topicPenalty",
-};
-
-export const PROPERTY_CONTROLS: Partial<Record<keyof Preferences, FeedControlName>> = {
-  sourceWeights: "source_weights",
-  freshness: "freshness",
-  politics: "politics",
-  purpose: "purpose",
-  authorPenalty: "author_penalty",
-  topicPenalty: "topic_penalty",
-};
+import {
+  CONTROL_PROPERTIES,
+  DEFAULT_PREFERENCES,
+  DEFAULT_SOURCE_WEIGHTS,
+  LLM_PROMPT_FEED,
+  PROPERTY_CONTROLS,
+  clonePreferences,
+  controlChanged,
+  resetPresetFor,
+  type SourceWeightChangeOrigin,
+} from "../models/feed-preferences";
+import { controlEventProperties, type PresetChange } from "./preference-events";
 
 const RESETTABLE_CONTROLS_BY_FEED: Record<AlgorithmId, FeedControlName[]> = {
   "your-feed": ["source_weights", "freshness", "purpose"],
   "best-of-friends": ["freshness", "purpose"],
   random: ["freshness"],
 };
-
-function clonePreferences(values: Preferences): Preferences {
-  return {
-    ...values,
-    sourceWeights: { ...values.sourceWeights },
-  };
-}
 
 function defaultValuesByFeed(): Record<AlgorithmId, Preferences> {
   return Object.fromEntries(
@@ -100,11 +54,6 @@ function emptyPresetsByFeed(): Record<AlgorithmId, PresetKey | null> {
     "best-of-friends": null,
     random: null,
   };
-}
-
-// The preset the reset reports: Your Feed's defaults are the Balanced preset.
-export function resetPresetFor(feedName: AlgorithmId): PresetKey | null {
-  return feedName === LLM_PROMPT_FEED ? "balanced" : null;
 }
 
 type PresetPickOrigin = "preset" | "preset_link";
@@ -138,109 +87,6 @@ function emptySaveQueuesByFeed(): Record<AlgorithmId, Promise<void>> {
     "your-feed": Promise.resolve(),
     "best-of-friends": Promise.resolve(),
     random: Promise.resolve(),
-  };
-}
-
-function sourceWeightsEqual(a: SourceWeights, b: SourceWeights): boolean {
-  return (
-    a.following === b.following &&
-    a.networkLikes === b.networkLikes &&
-    a.authorsTopics === b.authorsTopics &&
-    a.popular === b.popular &&
-    a.llm === b.llm
-  );
-}
-
-function controlChanged(
-  control: FeedControlName,
-  previous: Preferences,
-  next: Preferences,
-): boolean {
-  if (control === "source_weights") {
-    return !sourceWeightsEqual(previous.sourceWeights, next.sourceWeights);
-  }
-  return previous[CONTROL_PROPERTIES[control]] !== next[CONTROL_PROPERTIES[control]];
-}
-
-// The preset before and after a save, for the control events it sends.
-export interface PresetChange {
-  previous: PresetKey | null;
-  next: PresetKey | null;
-}
-
-function numericEventProperties(
-  control: Exclude<FeedControlName, "source_weights">,
-  previousValues: Preferences,
-  newValues: Preferences,
-  origin?: SourceWeightChangeOrigin,
-): FeedControlEventProperties {
-  const property = CONTROL_PROPERTIES[control] as
-    "freshness" | "politics" | "purpose" | "authorPenalty" | "topicPenalty";
-  const previousValue = previousValues[property];
-  const newValue = newValues[property];
-  const base: FeedControlEventProperties = {
-    control_name: control,
-    // Only preset, link and reset saves tag numeric controls with an origin.
-    ...(origin ? { change_origin: origin } : {}),
-    previous_value: previousValue,
-    new_value: newValue,
-  };
-
-  if (control === "freshness") {
-    return {
-      ...base,
-      previous_label: FRESHNESS_PRESETS[previousValue]?.label ?? `Preset ${String(previousValue)}`,
-      new_label: FRESHNESS_PRESETS[newValue]?.label ?? `Preset ${String(newValue)}`,
-      previous_hours: FRESHNESS_PRESETS[previousValue]?.hours ?? 0,
-      new_hours: FRESHNESS_PRESETS[newValue]?.hours ?? 0,
-    };
-  }
-  if (control === "purpose") {
-    return {
-      ...base,
-      previous_label: `E:${(1 - previousValue).toFixed(2)} C:${previousValue.toFixed(2)}`,
-      new_label: `E:${(1 - newValue).toFixed(2)} C:${newValue.toFixed(2)}`,
-      previous_engaging_weight: 1 - previousValue,
-      new_engaging_weight: 1 - newValue,
-      previous_constructive_weight: previousValue,
-      new_constructive_weight: newValue,
-    };
-  }
-  return {
-    ...base,
-    previous_label: previousValue.toFixed(2),
-    new_label: newValue.toFixed(2),
-  };
-}
-
-function controlEventProperties(
-  control: FeedControlName,
-  previousValues: Preferences,
-  newValues: Preferences,
-  origin: SourceWeightChangeOrigin | undefined,
-  presets: PresetChange,
-): FeedControlEventProperties {
-  const presetProperties = { previous_preset: presets.previous, preset: presets.next };
-  if (control !== "source_weights") {
-    return {
-      ...numericEventProperties(control, previousValues, newValues, origin),
-      ...presetProperties,
-    };
-  }
-  return {
-    ...presetProperties,
-    control_name: control,
-    ...(origin ? { change_origin: origin } : {}),
-    previous_following_weight: previousValues.sourceWeights.following,
-    new_following_weight: newValues.sourceWeights.following,
-    previous_network_likes_weight: previousValues.sourceWeights.networkLikes,
-    new_network_likes_weight: newValues.sourceWeights.networkLikes,
-    previous_authors_topics_weight: previousValues.sourceWeights.authorsTopics,
-    new_authors_topics_weight: newValues.sourceWeights.authorsTopics,
-    previous_popular_weight: previousValues.sourceWeights.popular,
-    new_popular_weight: newValues.sourceWeights.popular,
-    previous_llm_weight: previousValues.sourceWeights.llm,
-    new_llm_weight: newValues.sourceWeights.llm,
   };
 }
 

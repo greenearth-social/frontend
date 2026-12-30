@@ -14,8 +14,8 @@ import {
   LLM_PROMPT_FEED,
   PROPERTY_CONTROLS,
   resetPresetFor,
-} from "../stores/preferences-store";
-import type { SourceWeightChangeOrigin } from "../stores/preferences-store";
+} from "../models/feed-preferences";
+import type { SourceWeightChangeOrigin } from "../models/feed-preferences";
 import type {
   BaselineRefreshOutcome,
   GeneratedSettingsPreview,
