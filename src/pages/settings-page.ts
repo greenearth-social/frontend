@@ -47,13 +47,11 @@ import {
 } from "./settings-patch";
 import { renderLabelRow, type OpenHelp } from "./settings-page-labels";
 import { renderCandidateSection, renderSourcesView } from "./settings-page-sources";
+import { renderVarietyRow, renderVarietyView } from "./settings-page-variety";
 import { settingsPageStyles } from "./settings-page.styles";
 import {
   MAX_PROMPT_CHARS,
   SETTINGS_NODES,
-  flipPenalty,
-  formatFreshness,
-  formatPenalty,
   formatPolitics,
   formatTone,
 } from "./settings-page-config";
@@ -1401,22 +1399,9 @@ export class SettingsPage extends MobxLitElement {
   }
 
   #renderVarietyRow(): TemplateResult {
-    return html`
-      <div class="tune-row variety-row">
-        <span class="variety-row-label">Variety &amp; time window</span>
-        <button
-          class="variety-edit-btn"
-          type="button"
-          aria-label="Edit Variety & time window"
-          @click=${() => {
-            void this.#openVarietyView();
-          }}
-        >
-          <span>Edit</span>
-          <wa-icon library="app" name="chevron-right" aria-hidden="true"></wa-icon>
-        </button>
-      </div>
-    `;
+    return renderVarietyRow(() => {
+      void this.#openVarietyView();
+    });
   }
 
   #renderVarietyView(
@@ -1425,148 +1410,49 @@ export class SettingsPage extends MobxLitElement {
     topicPenalty: number,
     isAtDefaults: boolean,
   ): TemplateResult {
-    const isRandom = this.selectedAlgorithm === "random";
-    return html`
-      <section
-        class="variety-view"
-        aria-label="Variety & time window"
-        aria-describedby="variety-subtitle"
-      >
-        <button
-          class="variety-back-btn"
-          type="button"
-          aria-label="Back to settings from Variety & time window"
-          @click=${() => {
-            void this.#closeVarietyView();
-          }}
-        >
-          <wa-icon library="app" name="chevron-left" aria-hidden="true"></wa-icon>
-          <span>Variety &amp; time window</span>
-        </button>
-        <p class="variety-subtitle" id="variety-subtitle">
-          ${
-            isRandom
-              ? "For Random, only the time window applies."
-              : "How far back to look, and how much variety."
+    return renderVarietyView({
+      isRandom: this.selectedAlgorithm === "random",
+      freshness: {
+        value: freshness,
+        onPreview: (value) => {
+          this.previewFreshness = value;
+        },
+        onCommit: (value) => {
+          this.#commitFreshness(value);
+        },
+      },
+      authorPenalty: this.#supportsControl("author_penalty")
+        ? {
+            value: authorPenalty,
+            onPreview: (value) => {
+              this.previewAuthorPenalty = value;
+            },
+            onCommit: (value) => {
+              this.#commitAuthorPenalty(value);
+            },
           }
-        </p>
-        ${this.#renderTimeWindowSection(freshness)}
-        ${isRandom ? "" : this.#renderVarietySection(authorPenalty, topicPenalty)}
-        <button
-          class="reset-link"
-          type="button"
-          ?disabled=${this.#settingsBusy() || this.isResetting || isAtDefaults}
-          @click=${() => {
-            void this.#restoreDefaults();
-          }}
-        >
-          Reset everything to defaults
-        </button>
-      </section>
-    `;
-  }
-
-  #renderTimeWindowSection(freshness: number): TemplateResult {
-    const valueText = formatFreshness(freshness);
-    return html`
-      <section class="section section-time-window">
-        <h2 class="section-title">Time window</h2>
-        <div class="control-card">
-          ${renderLabelRow("time_window", "Show posts from", valueText, this.openHelp)}
-          <icon-range-slider
-            min="0"
-            max="5"
-            step="1"
-            .value=${freshness}
-            .valueText=${valueText}
-            ariaLabel="Show posts from"
-            ?disabled=${this.#settingsBusy()}
-            @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-              this.previewFreshness = event.detail.value;
-            }}
-            @slider-change=${(event: CustomEvent<{ value: number }>) => {
-              this.#commitFreshness(event.detail.value);
-            }}
-          ></icon-range-slider>
-        </div>
-      </section>
-    `;
-  }
-
-  #renderVarietySection(authorPenalty: number, topicPenalty: number): TemplateResult {
-    return html`
-      <section class="section section-variety">
-        <h2 class="section-title">Variety</h2>
-        <div class="penalties">
-          ${
-            this.#supportsControl("author_penalty")
-              ? html`<div class="control-card penalty-card">
-                  ${renderLabelRow(
-                    "repeated_author",
-                    "Same person again",
-                    formatPenalty(authorPenalty),
-                    this.openHelp,
-                  )}
-                  <icon-range-slider
-                    min="0"
-                    max="1"
-                    step="0.1"
-                    .value=${flipPenalty(authorPenalty)}
-                    .valueText=${formatPenalty(authorPenalty)}
-                    ariaLabel="Same person again"
-                    ?disabled=${this.#settingsBusy()}
-                    @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-                      this.previewAuthorPenalty = flipPenalty(event.detail.value);
-                    }}
-                    @slider-change=${(event: CustomEvent<{ value: number }>) => {
-                      this.#commitAuthorPenalty(flipPenalty(event.detail.value));
-                    }}
-                  ></icon-range-slider>
-                </div>`
-              : this.#renderStaticPenalty("repeated_author", "Same person again")
+        : null,
+      topicPenalty: this.#supportsControl("topic_penalty")
+        ? {
+            value: topicPenalty,
+            onPreview: (value) => {
+              this.previewTopicPenalty = value;
+            },
+            onCommit: (value) => {
+              this.#commitTopicPenalty(value);
+            },
           }
-          ${
-            this.#supportsControl("topic_penalty")
-              ? html`<div class="control-card penalty-card">
-                  ${renderLabelRow(
-                    "repeated_topic",
-                    "Same topic again",
-                    formatPenalty(topicPenalty),
-                    this.openHelp,
-                  )}
-                  <icon-range-slider
-                    min="0"
-                    max="1"
-                    step="0.1"
-                    .value=${flipPenalty(topicPenalty)}
-                    .valueText=${formatPenalty(topicPenalty)}
-                    ariaLabel="Same topic again"
-                    ?disabled=${this.#settingsBusy()}
-                    @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-                      this.previewTopicPenalty = flipPenalty(event.detail.value);
-                    }}
-                    @slider-change=${(event: CustomEvent<{ value: number }>) => {
-                      this.#commitTopicPenalty(flipPenalty(event.detail.value));
-                    }}
-                  ></icon-range-slider>
-                </div>`
-              : this.#renderStaticPenalty("repeated_topic", "Same topic again")
-          }
-        </div>
-      </section>
-    `;
-  }
-
-  #renderStaticPenalty(nodeId: string, label: string): TemplateResult {
-    return html`<button
-      class="penalty-pill"
-      type="button"
-      @click=${(event: Event) => {
-        this.#openNode(nodeId, event.currentTarget as HTMLElement);
-      }}
-    >
-      <span>${label}</span><span class="info-icon" aria-hidden="true">i</span>
-    </button>`;
+        : null,
+      busy: this.#settingsBusy(),
+      resetDisabled: this.#settingsBusy() || this.isResetting || isAtDefaults,
+      onOpenHelp: this.openHelp,
+      onBack: () => {
+        void this.#closeVarietyView();
+      },
+      onReset: () => {
+        void this.#restoreDefaults();
+      },
+    });
   }
 
   #supportsControl(control: FeedControlName): boolean {
