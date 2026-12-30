@@ -14,6 +14,7 @@ import {
   LLM_PROMPT_FEED,
   PROPERTY_CONTROLS,
   resetPresetFor,
+  sourceWeightsEqual,
 } from "../models/feed-preferences";
 import type { SourceWeightChangeOrigin } from "../models/feed-preferences";
 import type {
@@ -120,16 +121,6 @@ function clonePatch(patch: FeedPreferences): FeedPreferences {
     ...patch,
     ...(patch.sourceWeights ? { sourceWeights: { ...patch.sourceWeights } } : {}),
   };
-}
-
-function sourceWeightsEqual(a: SourceWeights, b: SourceWeights): boolean {
-  return (
-    a.following === b.following &&
-    a.networkLikes === b.networkLikes &&
-    a.authorsTopics === b.authorsTopics &&
-    a.popular === b.popular &&
-    a.llm === b.llm
-  );
 }
 
 // A preview run starts by itself this long after the last
