@@ -24,7 +24,6 @@ import type {
 import type { RootStore } from "../stores/root-store";
 import {
   redistributeSourceWeights,
-  sourceDialPosition,
   sourceWeightRange,
   sourceWeightsForDial,
   type SourceWeightKey,
@@ -46,7 +45,8 @@ import {
   originsFor,
   type SettingsHistoryEntry,
 } from "./settings-patch";
-import { renderLabelRow, renderTitleButton, type OpenHelp } from "./settings-page-labels";
+import { renderLabelRow, type OpenHelp } from "./settings-page-labels";
+import { renderCandidateSection, renderSourcesView } from "./settings-page-sources";
 import { settingsPageStyles } from "./settings-page.styles";
 import {
   MAX_PROMPT_CHARS,
@@ -55,8 +55,6 @@ import {
   formatFreshness,
   formatPenalty,
   formatPolitics,
-  formatSourceDial,
-  formatSourceShare,
   formatTone,
 } from "./settings-page-config";
 
@@ -109,46 +107,6 @@ function renderPreviewProgress(label: string): TemplateResult {
     </span>
   `;
 }
-
-// The four sources on the "Where posts come from" screen, in feed order. The
-// colours are the same data tokens the source badges use.
-const SOURCE_ROWS: readonly {
-  key: SourceWeightKey;
-  origin: "following" | "network_likes" | "authors_topics" | "popular";
-  name: string;
-  description: string;
-  color: string;
-}[] = [
-  {
-    key: "following",
-    origin: "following",
-    name: "People you follow",
-    description: "Posts from accounts you follow",
-    color: "var(--bluesky-brand)",
-  },
-  {
-    key: "networkLikes",
-    origin: "network_likes",
-    name: "Liked by them",
-    description: "Posts the people you follow liked",
-    color: "var(--color-data-liked)",
-  },
-  {
-    key: "authorsTopics",
-    origin: "authors_topics",
-    name: "Your interests",
-    description: "Authors and topics you've liked before",
-    color: "var(--color-data-interests)",
-  },
-  {
-    key: "popular",
-    origin: "popular",
-    name: "Popular",
-    description: "Trending across all of Bluesky",
-    color: "var(--color-data-popular)",
-  },
-];
-const PROMPT_SOURCE_COLOR = "var(--color-data-prompt)";
 
 @customElement("settings-page")
 export class SettingsPage extends MobxLitElement {
@@ -926,142 +884,39 @@ export class SettingsPage extends MobxLitElement {
   }
 
   #renderCandidateSection(weights: SourceWeights): TemplateResult {
-    if (this.selectedAlgorithm === "your-feed") return this.#renderSourceDial(weights);
-    return html`
-      <div class="control-card source-card fixed-source">
-        ${renderTitleButton(
-          this.selectedAlgorithm === "random" ? "random" : "following",
-          this.selectedAlgorithm === "random" ? "Random" : "Following",
-          this.openHelp,
-        )}
-      </div>
-    `;
+    return renderCandidateSection({
+      selectedAlgorithm: this.selectedAlgorithm,
+      weights,
+      dialPosition: this.previewDialPosition,
+      busy: this.#settingsBusy(),
+      onOpenHelp: this.openHelp,
+      onOpenSources: () => {
+        void this.#openSourcesView();
+      },
+      onPreviewDial: (position) => {
+        this.#previewSourceDial(weights, position);
+      },
+      onCommitDial: (position) => {
+        this.#commitSourceDial(weights, position);
+      },
+    });
   }
 
-  #renderSourceDial(weights: SourceWeights): TemplateResult {
-    const position = this.previewDialPosition ?? sourceDialPosition(weights);
-    const label = formatSourceDial(position);
-    return html`
-      <div class="tune-row source-dial-card">
-        <div class="control-label-row">
-          ${renderTitleButton("source", "Source", this.openHelp)}
-          <span class="control-value">
-            <button
-              class="source-value-link"
-              type="button"
-              aria-label=${`Where posts come from, currently ${label}`}
-              @click=${() => {
-                void this.#openSourcesView();
-              }}
-            >
-              <span class="source-value-text">${label}</span>
-              <span class="source-value-chevron" aria-hidden="true">›</span>
-            </button>
-          </span>
-        </div>
-        <icon-range-slider
-          min="0"
-          max="4"
-          step="1"
-          .value=${position}
-          .valueText=${label}
-          ariaLabel="Source"
-          ?disabled=${this.#settingsBusy()}
-          @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-            this.#previewSourceDial(weights, event.detail.value);
-          }}
-          @slider-change=${(event: CustomEvent<{ value: number }>) => {
-            this.#commitSourceDial(weights, event.detail.value);
-          }}
-        ></icon-range-slider>
-      </div>
-    `;
-  }
-
-  // `weights` follows the preview while a slider is being dragged, so the bar
-  // and the words move with the thumb.
   #renderSourcesView(weights: SourceWeights): TemplateResult {
-    const segments = [
-      ...SOURCE_ROWS.map((row) => ({ name: row.name, key: row.key, color: row.color })),
-      ...(weights.llm > 0
-        ? [{ name: "Prompt", key: "llm" as const, color: PROMPT_SOURCE_COLOR }]
-        : []),
-    ];
-    const barLabel = `In your feed now: ${segments
-      .map((segment) => `${segment.name} ${String(Math.round(weights[segment.key] * 100))}%`)
-      .join(", ")}`;
-    return html`
-      <section
-        class="sources-view"
-        aria-label="Where posts come from"
-        aria-describedby="sources-subtitle"
-      >
-        <button
-          class="variety-back-btn"
-          type="button"
-          aria-label="Back to settings from Where posts come from"
-          @click=${() => {
-            void this.#closeSourcesView();
-          }}
-        >
-          <wa-icon library="app" name="chevron-left" aria-hidden="true"></wa-icon>
-          <span>Where posts come from</span>
-        </button>
-        <p class="variety-subtitle" id="sources-subtitle">
-          Move one and the others make room. The bar shows what your feed holds now.
-        </p>
-        <div class="mix-panel">
-          <h2 class="mix-panel-title">In your feed now</h2>
-          <div class="mix-bar" role="img" aria-label=${barLabel}>
-            ${segments.map(
-              (segment) =>
-                html`<span
-                  class="mix-segment"
-                  style=${`flex-grow: ${String(Number((weights[segment.key] * 100).toFixed(4)))}; background: ${segment.color};`}
-                ></span>`,
-            )}
-          </div>
-        </div>
-        <div class="source-rows">
-          ${SOURCE_ROWS.map((row) => this.#renderSourceRow(row, weights))}
-        </div>
-      </section>
-    `;
-  }
-
-  #renderSourceRow(row: (typeof SOURCE_ROWS)[number], weights: SourceWeights): TemplateResult {
-    const share = weights[row.key];
-    const words = formatSourceShare(share);
-    const bounds = sourceWeightRange(weights, row.key, this.#frozenSources());
-    return html`
-      <div class="source-row" style=${`--source-color: ${row.color};`}>
-        <div class="control-label-row">
-          <span class="source-row-name">
-            <span class="source-dot" aria-hidden="true"></span>
-            <span>${row.name}</span>
-          </span>
-          <span class="control-value" aria-hidden="true">${words}</span>
-        </div>
-        <p class="source-row-description">${row.description}</p>
-        <icon-range-slider
-          min="0"
-          .max=${bounds.max}
-          .scaleMin=${0}
-          .scaleMax=${1}
-          step="0.01"
-          .value=${share}
-          .valueText=${`${words}, ${String(Math.round(share * 100))}%`}
-          .ariaLabel=${`${row.name} amount`}
-          ?disabled=${this.#settingsBusy()}
-          @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-            this.#previewSourceWeight(weights, row.key, event.detail.value);
-          }}
-          @slider-change=${(event: CustomEvent<{ value: number }>) => {
-            this.#commitSourceWeight(weights, row.key, row.origin, event.detail.value);
-          }}
-        ></icon-range-slider>
-      </div>
-    `;
+    return renderSourcesView({
+      weights,
+      frozenSources: this.#frozenSources(),
+      busy: this.#settingsBusy(),
+      onBack: () => {
+        void this.#closeSourcesView();
+      },
+      onPreviewSource: (key, value) => {
+        this.#previewSourceWeight(weights, key, value);
+      },
+      onCommitSource: (key, origin, value) => {
+        this.#commitSourceWeight(weights, key, origin, value);
+      },
+    });
   }
 
   // The llm-cg cohort flag gates the whole box, so the people who have the
