@@ -62,17 +62,6 @@ export const appShellStyles = css`
       }
     }
 
-    .sidebar-logo {
-      width: 100%;
-      border-bottom: 1px solid var(--bluesky-border);
-      flex-shrink: 0;
-    }
-    .sidebar-logo img {
-      width: 100%;
-      height: auto;
-      display: block;
-    }
-
     /* ── Menu ── */
     .menu-items {
       display: flex;
@@ -373,35 +362,7 @@ export const appShellStyles = css`
       }
     }
 
-    /* ── Mobile: hamburger + drawer ── */
-    .hamburger-btn {
-      display: none;
-      font-family: inherit;
-    }
-    @media (max-width: 767px) {
-      .hamburger-btn {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 36px;
-        height: 36px;
-        border-radius: 9999px;
-        border: none;
-        background: transparent;
-        color: var(--bluesky-text);
-        cursor: pointer;
-        transition: background 0.15s;
-        flex-shrink: 0;
-      }
-      .hamburger-btn:hover {
-        background: var(--color-background-nav-hover);
-      }
-      .hamburger-btn svg {
-        width: 22px;
-        height: 22px;
-      }
-    }
-
+    /* ── Mobile: drawer ── */
     .drawer-backdrop {
       position: fixed;
       inset: 0;

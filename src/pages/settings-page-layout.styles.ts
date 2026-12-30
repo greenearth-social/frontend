@@ -152,14 +152,6 @@ export const layoutStyles = css`
     font-size: 0.9375rem;
   }
 
-  .preview-eyebrow {
-    color: var(--color-text-muted);
-    font-size: 0.6875rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
   .preview-error button {
     min-height: 36px;
     padding: 0.4rem 0.75rem;

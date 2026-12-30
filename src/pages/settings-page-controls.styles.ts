@@ -393,10 +393,6 @@ export const controlsStyles = css`
     transform: scale(0.98);
   }
 
-  .sources-layout {
-    min-width: 0;
-  }
-
   .source-list {
     display: flex;
     flex-direction: column;
