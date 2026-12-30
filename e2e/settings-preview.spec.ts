@@ -707,10 +707,10 @@ test("preview pagination remains available and the baseline refreshes automatica
   await expect(settings.getByText("Page 2 of 3", { exact: true })).toBeVisible();
 
   // The update leaves the person on their page.
-  const status = settings.locator(".preview-update-status");
+  const status = settings.locator(".preview-message");
   await releaseFreshness(page, "4");
-  await expect(status).toHaveText("Updating preview");
-  await expect(status).not.toHaveText("Updating preview", { timeout: 12_000 });
+  await expect(status).toHaveText("Building your new feed…");
+  await expect(status).not.toHaveText("Building your new feed…", { timeout: 12_000 });
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
   });
@@ -782,11 +782,11 @@ for (const width of [320, 960]) {
 
     // A change updates by itself, and the header keeps its height.
     await releaseFreshness(page, "2");
-    const status = settings.locator(".preview-update-status");
-    await expect(status).toHaveText("Updating preview");
+    const status = settings.locator(".preview-message");
+    await expect(status).toHaveText("Building your new feed…");
     expect((await layout()).headerHeight).toBe(before.headerHeight);
     await expectMoves(settings, FRESHNESS_2_LINE);
-    await expect(status).not.toHaveText("Updating preview");
+    await expect(status).not.toHaveText("Building your new feed…");
     await expect(settings.locator(".feed-scroll")).not.toHaveAttribute("inert", "");
 
     const back = settings.getByRole("link", { name: "Back to Bluesky (opens in a new tab)" });
@@ -932,8 +932,8 @@ test("a phone keeps the update status when the layout widens during a run", asyn
   const settings = page.locator("settings-page");
   await releaseFreshness(page, "2");
 
-  const status = settings.locator(".preview-update-status");
-  await expect(status).toHaveText("Updating preview");
+  const status = settings.locator(".preview-message");
+  await expect(status).toHaveText("Building your new feed…");
   await expect(settings.locator(".preview-generating")).toHaveCount(0);
 
   const mobileGeometry = await status.evaluate((element) => {
@@ -1524,7 +1524,7 @@ test("the movement line matches the chips after a preview at 1280px", async ({ p
   expect(line).toContain("✕ 1 left");
 });
 
-test("only the movement line is announced: empty before a preview, polite, no hint after", async ({
+test("only building and the result are announced, never the opening hint", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -1532,27 +1532,25 @@ test("only the movement line is announced: empty before a preview, polite, no hi
   await openSettings(page);
   const settings = page.locator("settings-page");
   const moves = settings.locator(".preview-moves");
-  await expect(moves).toHaveAttribute("aria-live", "polite");
+  await expect(moves).not.toHaveAttribute("aria-live", /.*/);
   await expect(moves).toBeEmpty();
   await expect(settings.locator(".preview-moves-hint")).toBeVisible();
-  await expect(settings.locator(".preview-moves-hint")).not.toHaveAttribute("aria-live", /.*/);
   await expect(settings.locator("settings-feed-preview .feed")).not.toHaveAttribute(
     "aria-live",
     /.*/,
   );
 
-  // The status line, where the button was, is the other live region.
-  const status = settings.getByRole("status").and(settings.locator(".preview-update-status"));
-  await expect(status).toBeEmpty();
+  // The hidden announcer is the header's one live region.
+  const announcer = settings.getByRole("status").and(settings.locator(".preview-announcer"));
+  await expect(announcer).toBeEmpty();
 
   await releaseFreshness(page, "2");
-  // While the run is in progress nothing is announced yet.
-  await expect(status).toHaveText("Updating preview");
+  await expect(announcer).toHaveText("Building your new feed…");
   await expect(moves).toBeEmpty();
   await expectMoves(settings, FRESHNESS_2_LINE);
-  // The movement line changed, so it is the only thing announced.
-  await expect(status).toBeEmpty();
-  await expect(moves).toHaveAttribute("aria-live", "polite");
+  await expect
+    .poll(async () => normalise(await announcer.textContent()))
+    .toBe(FRESHNESS_2_LINE);
   await expect(settings.locator(".preview-moves-hint")).toHaveCount(0);
   await expect(settings.locator("settings-feed-preview .feed")).not.toHaveAttribute(
     "aria-live",
@@ -1574,9 +1572,6 @@ for (const width of [320, 390, 1600]) {
       const cards = Array.from(feedRoot?.querySelectorAll(".card") ?? []);
       const moves = root?.querySelector(".preview-moves");
       const header = root?.querySelector(".preview-header");
-      const movesRect = moves?.getBoundingClientRect();
-      const headerRect = header?.getBoundingClientRect();
-
       const lines = (element: Element): number => {
         const range = document.createRange();
         range.selectNodeContents(element);
@@ -1612,11 +1607,7 @@ for (const width of [320, 390, 1600]) {
         moves: over(moves),
         cards: cards.map(over).filter((value) => value > 0).length,
         cardCount: cards.length,
-        directlyUnderHeader:
-          moves?.previousElementSibling === header &&
-          !!movesRect &&
-          !!headerRect &&
-          Math.abs(movesRect.top - headerRect.bottom) <= 1,
+        insideHeader: !!header && moves?.closest(".preview-header") === header,
         partLines: Array.from(moves?.querySelectorAll(".move-part") ?? []).map(lines),
         pills,
       };
@@ -1628,7 +1619,7 @@ for (const width of [320, 390, 1600]) {
     expect(geometry.moves).toBeLessThanOrEqual(0);
     expect(geometry.cards).toBe(0);
     expect(geometry.cardCount).toBeGreaterThan(0);
-    expect(geometry.directlyUnderHeader).toBe(true);
+    expect(geometry.insideHeader).toBe(true);
     expect(geometry.partLines).toEqual([1, 1, 1]);
     for (const pill of geometry.pills) {
       expect(pill.inside).toBe(true);
@@ -1716,9 +1707,9 @@ test("an update moves a scrolled feed without scrolling it: each card starts fro
 
   // The new order puts a post above the one at the top of what is shown.
   await releaseFreshness(page, "2");
-  const status = settings.locator(".preview-update-status");
-  await expect(status).toHaveText("Updating preview");
-  await expect(status).not.toHaveText("Updating preview", { timeout: 12_000 });
+  const status = settings.locator(".preview-message");
+  await expect(status).toHaveText("Building your new feed…");
+  await expect(status).not.toHaveText("Building your new feed…", { timeout: 12_000 });
   await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
     timeout: 12_000,
   });

@@ -1960,20 +1960,20 @@ describe("SettingsPage", () => {
     await passPause();
     await element.updateComplete;
 
-    const status = element.shadowRoot?.querySelector<HTMLElement>(".preview-update-status");
+    const status = element.shadowRoot?.querySelector<HTMLElement>(".preview-message");
     const butterfly = status?.querySelector<HTMLImageElement>(".preview-butterfly");
 
     expect(element.shadowRoot?.querySelector(".preview-viewport")?.getAttribute("aria-busy")).toBe(
       "true",
     );
-    expect(status?.textContent.trim()).toBe("Updating preview");
+    expect(status?.textContent.trim()).toBe("Building your new feed…");
     expect(butterfly?.getAttribute("src")).toBe("/assets/slider/butterfly-slider.png");
     expect(butterfly?.getAttribute("aria-hidden")).toBe("true");
     expect(butterfly?.width).toBe(16);
     expect(butterfly?.height).toBe(16);
     expect(settingsPageStyles.cssText).toContain("@keyframes preview-butterfly-breathe");
     expect(settingsPageStyles.cssText).toMatch(
-      /\.preview-update-status\s*\{[^}]*white-space:\s*nowrap/s,
+      /\.preview-progress\s*\{[^}]*white-space:\s*nowrap/s,
     );
     expect(settingsPageStyles.cssText).toMatch(
       /\.preview-butterfly\s*\{[^}]*position:\s*absolute/s,
@@ -2017,8 +2017,9 @@ describe("SettingsPage", () => {
     );
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelector(".preview-update-status")?.textContent.trim()).toBe(
-      "",
+    expect(element.shadowRoot?.querySelector(".preview-announcer")?.textContent.trim()).toBe("");
+    expect(element.shadowRoot?.querySelector(".preview-message")?.textContent.trim()).not.toBe(
+      "Building your new feed…",
     );
     expect(element.shadowRoot?.querySelector(".preview-generation-overlay")).toBeNull();
     expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
@@ -2064,7 +2065,7 @@ describe("SettingsPage", () => {
         }),
     );
     const status = () =>
-      element.shadowRoot?.querySelector(".preview-update-status")?.textContent.trim();
+      element.shadowRoot?.querySelector(".preview-message")?.textContent.trim();
     await vi.waitFor(
       () => {
         expect(
@@ -2076,7 +2077,7 @@ describe("SettingsPage", () => {
     await element.updateComplete;
     await feed.updateComplete;
 
-    expect(status()).toBe("Updating preview");
+    expect(status()).toBe("Building your new feed…");
     expect(
       element.shadowRoot?.querySelector(".preview-generation-overlay wa-spinner"),
     ).not.toBeNull();
@@ -2092,8 +2093,9 @@ describe("SettingsPage", () => {
     });
     expect(feed.animateTo).toHaveBeenCalledWith(generated.items, []);
     await element.updateComplete;
-    // Loading ends as the posts start to move.
+    // Loading ends as the posts start to move; the message holds until they land.
     expect(element.shadowRoot?.querySelector(".preview-generation-overlay")).toBeNull();
+    expect(status()).toBe("Building your new feed…");
 
     finishAnimation?.();
     await vi.waitFor(() => {
@@ -3740,6 +3742,11 @@ describe("SettingsPage", () => {
       element.shadowRoot?.querySelector(".preview-moves-hint")?.textContent;
     const liveText = (element: SettingsElement): string =>
       live(element).textContent.replace(/\s+/g, " ").trim();
+    // What a screen reader is told.
+    const announced = (element: SettingsElement): string =>
+      (element.shadowRoot?.querySelector(".preview-announcer")?.textContent ?? "")
+        .replace(/\s+/g, " ")
+        .trim();
     const settleTwice = async (element: SettingsElement): Promise<void> => {
       await element.updateComplete;
       await Promise.resolve();
@@ -3782,7 +3789,10 @@ describe("SettingsPage", () => {
       const element = await mountSettings();
       await settleTwice(element);
 
-      expect(live(element).getAttribute("aria-live")).toBe("polite");
+      const region = element.shadowRoot?.querySelector(".preview-announcer");
+      expect(region?.getAttribute("role")).toBe("status");
+      expect(announced(element)).toBe("");
+      expect(live(element).hasAttribute("aria-live")).toBe(false);
       expect(live(element).textContent).toBe("");
       expect(hint(element)).toBe(CHANGE);
       expect(element.shadowRoot?.querySelector(".preview-moves-hint")?.hasAttribute("aria-live")).toBe(
@@ -3790,14 +3800,23 @@ describe("SettingsPage", () => {
       );
     });
 
-    it("sits right under the preview header, in the one column both layouts use", async () => {
+    it.each([
+      ["desktop", "H2"],
+      ["phone", "H1"],
+    ])("is in one header under the title on %s", async (layout, heading) => {
+      if (layout === "phone") usePhoneWidth();
       store.baselineItems = posts("a", "b");
       const element = await mountSettings();
       await settleTwice(element);
 
       const header = element.shadowRoot?.querySelector(".feed-column > .preview-header");
-      expect(header?.nextElementSibling?.classList).toContain("preview-moves-hint");
-      expect(header?.nextElementSibling?.nextElementSibling).toBe(live(element));
+      const title = header?.querySelector(".preview-title");
+      expect(title?.tagName).toBe(heading);
+      expect(title?.textContent).toBe("Feed Preview");
+      expect(title?.nextElementSibling?.classList).toContain("preview-message");
+      expect(live(element).closest(".preview-header")).toBe(header);
+      // Nothing between the header and the posts.
+      expect(header?.nextElementSibling?.classList).toContain("preview-viewport");
     });
 
     it("shows the arrival text for about 1.1 s, then the change hint", async () => {
@@ -3817,6 +3836,8 @@ describe("SettingsPage", () => {
         await element.updateComplete;
         expect(hint(element)).toBe(CHANGE);
         expect(live(element).textContent).toBe("");
+        // Neither opening message is announced.
+        expect(announced(element)).toBe("");
       } finally {
         vi.useRealTimers();
       }
@@ -3832,8 +3853,9 @@ describe("SettingsPage", () => {
 
         await changeASetting(element);
 
-        expect(hint(element)).toBe(CHANGE);
+        expect(hint(element)).toBeUndefined();
         expect(live(element).textContent).toBe("");
+        expect(announced(element)).toBe("Building your new feed…");
       } finally {
         vi.useRealTimers();
       }
@@ -3865,7 +3887,7 @@ describe("SettingsPage", () => {
       const element = await mountSettings();
       await changeASetting(element);
       expect(liveText(element)).toBe("");
-      expect(hint(element)).toBe(CHANGE);
+      expect(announced(element)).toBe("Building your new feed…");
 
       await runPreview(element, posts("c", "a", "b"));
       await vi.waitFor(() => {
@@ -3875,10 +3897,12 @@ describe("SettingsPage", () => {
 
       expect(liveText(element)).toBe("Your top 10 posts: ↑ 1 moved up, ↓ 2 moved down.");
       expect(hint(element)).toBeUndefined();
-      expect(live(element).getAttribute("aria-live")).toBe("polite");
+      expect(announced(element)).toBe("Your top 10 posts: ↑ 1 moved up, ↓ 2 moved down.");
+      // The visible copy is not read a second time.
+      expect(live(element).parentElement?.getAttribute("aria-hidden")).toBe("true");
     });
 
-    it("changes nothing while a run is in progress, and replaces the text when it finishes", async () => {
+    it("holds the building message while a run is in progress, then shows the result", async () => {
       vi.useFakeTimers();
       store.baselineItems = posts("a", "b", "c");
       store.displayedItems = posts("a", "b", "c");
@@ -3899,7 +3923,7 @@ describe("SettingsPage", () => {
       });
       await element.updateComplete;
       expect(liveText(element)).toBe("");
-      expect(hint(element)).toBe(CHANGE);
+      expect(announced(element)).toBe("Building your new feed…");
       finishFirst?.();
       await vi.waitFor(() => {
         expect(store.acceptPreview).toHaveBeenCalledTimes(1);
@@ -3907,7 +3931,7 @@ describe("SettingsPage", () => {
       await settleTwice(element);
       expect(liveText(element)).toBe("Your top 10 posts: ↑ 1 moved up, ↓ 2 moved down.");
 
-      // Second run: the text stays while it is held, then follows the new feed.
+      // Second run: the building message while it is held, then the new result.
       await changeASetting(element);
       let finishSecond: (() => void) | undefined;
       await runPreview(
@@ -3921,7 +3945,8 @@ describe("SettingsPage", () => {
         expect(store.acceptGeneratedPreview).toHaveBeenCalledTimes(2);
       });
       await element.updateComplete;
-      expect(liveText(element)).toBe("Your top 10 posts: ↑ 1 moved up, ↓ 2 moved down.");
+      expect(liveText(element)).toBe("");
+      expect(announced(element)).toBe("Building your new feed…");
       finishSecond?.();
       await vi.waitFor(() => {
         expect(store.acceptPreview).toHaveBeenCalledTimes(2);
@@ -4261,9 +4286,6 @@ describe("SettingsPage", () => {
       expect(element.shadowRoot?.querySelector(".preview-header")?.hasAttribute("inert")).toBe(
         false,
       );
-      expect(element.shadowRoot?.querySelector(".preview-moves")?.hasAttribute("inert")).toBe(
-        false,
-      );
       expect(feedOf(element).shadowRoot?.querySelectorAll(".card").length).toBe(3);
     });
 
@@ -4271,12 +4293,12 @@ describe("SettingsPage", () => {
       const element = await mountWithPosts(false);
       await openWhy(element, "a");
 
-      for (const selector of [".feed-scroll", ".preview-header", ".preview-moves"]) {
+      for (const selector of [".feed-scroll", ".preview-header"]) {
         expect(element.shadowRoot?.querySelector(selector)?.hasAttribute("inert")).toBe(true);
       }
-      expect(element.shadowRoot?.querySelector(".preview-moves-hint")?.hasAttribute("inert")).toBe(
-        true,
-      );
+      expect(
+        element.shadowRoot?.querySelector(".preview-moves")?.closest(".preview-header"),
+      ).not.toBeNull();
     });
 
     it("closes on Back and focuses the same post's Why? button", async () => {
@@ -4423,7 +4445,7 @@ describe("SettingsPage", () => {
     const viewportOf = (element: SettingsElement) =>
       element.shadowRoot?.querySelector(".preview-viewport");
     const statusOf = (element: SettingsElement) =>
-      element.shadowRoot?.querySelector(".preview-update-status")?.textContent.trim();
+      element.shadowRoot?.querySelector(".preview-message")?.textContent.trim();
 
     it("stays open through an update, which skips the movement", async () => {
       const next = [post("c", 0.8), post("b", 0.6)];
@@ -4436,7 +4458,7 @@ describe("SettingsPage", () => {
       expect(store.acceptPreview).toHaveBeenCalledOnce();
       expect(animateTo).not.toHaveBeenCalled();
       expect(whyOf(element)?.item).toBe(next[1]);
-      expect(statusOf(element)).not.toBe("Updating preview");
+      expect(statusOf(element)).not.toBe("Building your new feed…");
       expect(viewportOf(element)?.getAttribute("aria-busy")).toBe("false");
     });
 
@@ -4471,7 +4493,7 @@ describe("SettingsPage", () => {
       expect(store.fillInDetails).toHaveBeenCalledOnce();
       expect(store.refreshBaselineIfNew).toHaveBeenCalledOnce();
       expect(viewportOf(element)?.getAttribute("aria-busy")).toBe("false");
-      expect(statusOf(element)).not.toBe("Updating preview");
+      expect(statusOf(element)).not.toBe("Building your new feed…");
     });
 
     it("does not open when the finished movement took the post away", async () => {
@@ -5875,13 +5897,18 @@ describe("SettingsPage", () => {
       const overlay = (element: SettingsElement): boolean =>
         element.shadowRoot?.querySelector(".preview-generation-overlay") !== null;
       const status = (element: SettingsElement): string =>
-        element.shadowRoot?.querySelector(".preview-update-status")?.textContent.trim() ?? "";
+        element.shadowRoot?.querySelector(".preview-message")?.textContent.trim() ?? "";
+      const announced = (element: SettingsElement): string =>
+        (element.shadowRoot?.querySelector(".preview-announcer")?.textContent ?? "")
+          .replace(/\s+/g, " ")
+          .trim();
+      const BUILDING = "Building your new feed…";
       const expectLoading = (element: SettingsElement, loading: boolean): void => {
         expect(overlay(element)).toBe(loading);
         expect(
           find(element, ".preview-viewport").classList.contains("is-generating"),
         ).toBe(loading);
-        expect(status(element) === "Updating preview").toBe(loading);
+        expect(status(element) === BUILDING).toBe(loading);
       };
       const animation = (element: SettingsElement) => {
         const feed = element.shadowRoot?.querySelector("settings-feed-preview");
@@ -5917,13 +5944,13 @@ describe("SettingsPage", () => {
         await after(0);
       });
 
-      it("has an empty status line before any change", async () => {
+      it("announces nothing before any change", async () => {
         const element = await mount();
 
-        const line = element.shadowRoot?.querySelector(".preview-update-status");
-        expect(line?.getAttribute("role")).toBe("status");
-        expect(line?.closest(".preview-header")).not.toBeNull();
-        expect(status(element)).toBe("");
+        const region = element.shadowRoot?.querySelector(".preview-announcer");
+        expect(region?.getAttribute("role")).toBe("status");
+        expect(region?.closest(".preview-header")).not.toBeNull();
+        expect(announced(element)).toBe("");
         expect(overlay(element)).toBe(false);
       });
 
@@ -5942,7 +5969,7 @@ describe("SettingsPage", () => {
         await changeWindow(element, 2);
 
         expect(
-          element.shadowRoot?.querySelector(".preview-update-status .preview-butterfly"),
+          element.shadowRoot?.querySelector(".preview-message .preview-butterfly"),
         ).not.toBeNull();
       });
 
@@ -6025,11 +6052,34 @@ describe("SettingsPage", () => {
         await after(SOURCING_PAUSE_MS);
 
         expect(animation(element)).toHaveBeenCalledOnce();
-        expectLoading(element, false);
-        expect(status(element)).toBe("");
+        expect(overlay(element)).toBe(false);
+        // The message holds until the posts land.
+        expect(status(element)).toBe(BUILDING);
+        expect(announced(element)).toBe(BUILDING);
         finishMoving?.();
         await after(0);
-        expect(status(element)).toBe("Preview updated");
+        expect(status(element)).not.toBe(BUILDING);
+      });
+
+      it("keeps the message when a newer change waits as the posts land", async () => {
+        const element = await mount();
+        let finishMoving: (() => void) | undefined;
+        animation(element).mockReturnValueOnce(
+          new Promise<void>((resolve) => {
+            finishMoving = resolve;
+          }),
+        );
+        await changeWindow(element, 2);
+        await after(SOURCING_PAUSE_MS);
+        await changeTone(element, 0.7);
+
+        finishMoving?.();
+        await after(0);
+        expect(status(element)).toBe(BUILDING);
+
+        await after(RANKING_PAUSE_MS);
+        expect(runs()).toBe(2);
+        expect(status(element)).not.toBe(BUILDING);
       });
 
       it("counts a ranking change made while posts move from that change", async () => {
@@ -6041,7 +6091,8 @@ describe("SettingsPage", () => {
 
         await changeTone(element, 0.7);
         await after(RANKING_LOADING_DELAY_MS - 1);
-        expectLoading(element, false);
+        expect(overlay(element)).toBe(false);
+        expect(status(element)).toBe(BUILDING);
         await after(1);
         expectLoading(element, true);
       });
@@ -6054,7 +6105,7 @@ describe("SettingsPage", () => {
         await after(SOURCING_PAUSE_MS);
 
         expectLoading(element, false);
-        expect(status(element)).toBe("");
+        expect(announced(element)).toBe("");
         expect(previewErrors(element)).toBe(1);
       });
 
@@ -6079,7 +6130,7 @@ describe("SettingsPage", () => {
         await after(SOURCING_PAUSE_MS);
 
         expectLoading(element, false);
-        expect(status(element)).toBe("");
+        expect(announced(element)).toBe("");
       });
 
       it.each([
@@ -6094,7 +6145,7 @@ describe("SettingsPage", () => {
         await saves.finish(0, false);
 
         expectLoading(element, false);
-        expect(status(element)).toBe("");
+        expect(announced(element)).toBe("");
       });
 
       it("does not count a rejected ranking change after all", async () => {
@@ -6144,9 +6195,7 @@ describe("SettingsPage", () => {
 
         await changeWindow(element, 2);
 
-        expect(
-          element.shadowRoot?.querySelector(".preview-update-status")?.textContent.trim(),
-        ).toBe("Updating preview");
+        expect(status(element)).toBe(BUILDING);
         expect(overlay(element)).toBe(true);
       });
 
@@ -6160,9 +6209,9 @@ describe("SettingsPage", () => {
       const posts = (...names: string[]) => names.map((name) => ({ atUri: `at://${name}` }));
 
       it.each([
-        ["unchanged", ["a", "b", "c"], "Preview updated"],
-        ["changed", ["c", "a", "b"], ""],
-      ])("when the movement line is %s, the status line reads right", async (_name, next, text) => {
+        ["unchanged", ["a", "b", "c"], "Your top 10 posts are the same as before."],
+        ["changed", ["c", "a", "b"], "Your top 10 posts: ↑ 1 moved up, ↓ 2 moved down."],
+      ])("announces the result again after a quick run: %s", async (_name, next, text) => {
         store.baselineItems = posts("a", "b", "c");
         store.displayedItems = posts("a", "b", "c");
         store.lastPreviewRequestId = "earlier-preview";
@@ -6182,9 +6231,13 @@ describe("SettingsPage", () => {
 
           await after(SOURCING_PAUSE_MS);
 
-          expect(status(element)).toBe(text);
+          expect(announced(element)).toBe(text);
+          // A change empties the announcer, so the same words are new again.
           await changeTone(element, 0.7);
-          expect(status(element)).toBe("");
+          expect(announced(element)).toBe("");
+          await after(RANKING_PAUSE_MS);
+          expect(announced(element)).toBe(text);
+          expect(status(element)).not.toContain(BUILDING);
         } finally {
           drawn.mockRestore();
         }
