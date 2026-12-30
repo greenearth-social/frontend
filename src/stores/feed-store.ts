@@ -138,6 +138,8 @@ export class FeedStore {
     this._updateVisibleItems();
   }
 
+  // Known bug, frontend#196: this makes a load in progress stale but leaves
+  // isLoading true, so an empty tab picked meanwhile stays on "Loading feed...".
   clearFeedDetail(): void {
     this._loadSeq++;
     this._allItems = [];
