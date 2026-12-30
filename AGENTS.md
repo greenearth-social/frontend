@@ -148,8 +148,9 @@ frontend persist the user-facing values, not the internal coefficients.
 `controlsByFeed` records the sparse controls returned for each feed. Components
 must read with `valuesFor(feedName)` and gate controls with
 `supportsControl(feedName, control)`. Updates use
-`save(feedName, control, value)`, which optimistically changes and, on failure,
-rolls back only that feed/control. Request versioning is also per feed/control so
+`savePatch(feedName, patch, origins, preset)`, which optimistically changes and,
+on failure, rolls the changed controls back to the last value the API confirmed.
+Request versioning is per feed/control so
 a stale response cannot overwrite a newer edit or an edit to a sibling feed.
 
 `settings-page.ts` renders the feed-specific settings pipeline. Adding an existing

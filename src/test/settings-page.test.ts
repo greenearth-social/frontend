@@ -20,7 +20,6 @@ const testState = vi.hoisted(() => {
   };
   return {
     values,
-    save: vi.fn().mockResolvedValue(undefined),
     capture: vi.fn(),
     rootStore: {
       preferencesStore: {
@@ -39,7 +38,6 @@ const testState = vi.hoisted(() => {
         valuesFor: vi.fn((_feedName: string) => values),
         supportsControl: vi.fn((_feedName: string, _control: string) => false),
         load: vi.fn().mockResolvedValue(undefined),
-        save: vi.fn(),
         savePatch: vi.fn(),
         presetsLoaded: false,
         presetsFor: vi.fn((_feedName: string): unknown[] => []),
@@ -49,7 +47,6 @@ const testState = vi.hoisted(() => {
         presetDefinition: vi.fn<(feedName: string, key: string) => unknown>(),
         syncSnapshot: vi.fn().mockResolvedValue(true),
         waitForPendingSaves: vi.fn().mockResolvedValue(true),
-        restoreDefaults: vi.fn().mockResolvedValue(true),
       },
       services: {
         analyticsService: { capture: vi.fn() },
@@ -306,8 +303,6 @@ describe("SettingsPage", () => {
       }
       return control === "freshness";
     });
-    testState.rootStore.preferencesStore.save.mockReset();
-    testState.rootStore.preferencesStore.save.mockResolvedValue(undefined);
     testState.rootStore.preferencesStore.savePatch.mockReset();
     testState.rootStore.preferencesStore.savePatch.mockImplementation(
       (_feedName: string, patch: Partial<typeof testState.values>) => {
@@ -321,8 +316,6 @@ describe("SettingsPage", () => {
     );
     testState.rootStore.preferencesStore.syncSnapshot.mockReset();
     testState.rootStore.preferencesStore.syncSnapshot.mockResolvedValue(true);
-    testState.rootStore.preferencesStore.restoreDefaults.mockReset();
-    testState.rootStore.preferencesStore.restoreDefaults.mockResolvedValue(true);
     testState.rootStore.preferencesStore.load.mockReset();
     testState.rootStore.preferencesStore.load.mockResolvedValue(undefined);
     testState.rootStore.preferencesStore.hasLoaded = true;
@@ -2527,7 +2520,6 @@ describe("SettingsPage", () => {
     await closeVarietyView(element);
 
     expect(testState.rootStore.preferencesStore.savePatch).not.toHaveBeenCalled();
-    expect(testState.rootStore.preferencesStore.save).not.toHaveBeenCalled();
     expect(testState.values).toMatchObject({
       purpose: 0.63,
       politics: 0.7,

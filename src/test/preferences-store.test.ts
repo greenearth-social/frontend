@@ -10,6 +10,7 @@ import type {
   SavedFeedPreferences,
 } from "../services/types";
 import type { RootStore } from "../stores/root-store";
+import { DEFAULT_PREFERENCES } from "../models/feed-preferences";
 import { PreferencesStore } from "../stores/preferences-store";
 import { FeedApiError } from "../services/types";
 import type { AlgorithmId } from "../constants/algorithms";
@@ -84,7 +85,6 @@ describe("PreferencesStore.removeLlmPrompt", () => {
     expect(remove).not.toHaveBeenCalled();
     await expect(store.savePatch("your-feed", { freshness: 4 })).resolves.toBe(false);
     await expect(store.syncSnapshot("your-feed", { freshness: 4 })).resolves.toBe(false);
-    await expect(store.restoreDefaults("your-feed")).resolves.toBe(false);
     await expect(store.fitLlmPrompt("replacement")).resolves.toBeNull();
     finishSave({ freshness: 2 });
     await save;
@@ -95,28 +95,6 @@ describe("PreferencesStore.removeLlmPrompt", () => {
     expect(store.llmPromptResetFresh).toBe(true);
     expect(store.isRemovingLlmPrompt).toBe(false);
     expect(store.valuesFor("your-feed").sourceWeights.llm).toBe(0);
-  });
-
-  it("waits for a standalone queued save before sending removal", async () => {
-    let finishSave!: (saved: FeedPreferences) => void;
-    const { store } = makeStore(
-      vi.fn().mockReturnValue(
-        new Promise<FeedPreferences>((resolve) => {
-          finishSave = resolve;
-        }),
-      ),
-    );
-    await store.load();
-    const remove = vi.fn().mockResolvedValue(loaded["your-feed"]);
-    store.root.services.feedApiService.removeLlmPrompt = remove;
-    const save = store.save("your-feed", "freshness", 2);
-    const removal = store.removeLlmPrompt("active");
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(remove).not.toHaveBeenCalled();
-    finishSave({ freshness: 2 });
-    await save;
-    await expect(removal).resolves.toBe(true);
   });
 
   it("does not send removal after the account changes while it is queued", async () => {
@@ -562,7 +540,7 @@ describe("PreferencesStore.load", () => {
   });
 });
 
-describe("PreferencesStore.save", () => {
+describe("PreferencesStore.savePatch with one control", () => {
   it.each([
     { feedName: "your-feed", otherFeed: "best-of-friends", feedLabel: "GreenEarth" },
     { feedName: "best-of-friends", otherFeed: "your-feed", feedLabel: "Best of Friends" },
@@ -574,7 +552,7 @@ describe("PreferencesStore.save", () => {
       await store.load();
 
       const originalPurpose = store.valuesFor(feedName).purpose;
-      const save = store.save(feedName, "politics", 0);
+      const save = store.savePatch(feedName, { politics: 0 });
       expect(store.valuesFor(feedName).politics).toBe(0);
       await save;
 
@@ -606,8 +584,8 @@ describe("PreferencesStore.save", () => {
     await store.load();
 
     await Promise.all([
-      store.save("best-of-friends", "politics", 2),
-      store.save("your-feed", "politics", 0),
+      store.savePatch("best-of-friends", { politics: 2 }),
+      store.savePatch("your-feed", { politics: 0 }),
     ]);
 
     expect(store.valuesFor("best-of-friends").politics).toBe(1);
@@ -630,7 +608,7 @@ describe("PreferencesStore.save", () => {
     const { store } = makeStore(patch);
     await store.load();
 
-    await store.save("best-of-friends", "freshness", 2);
+    await store.savePatch("best-of-friends", { freshness: 2 });
 
     expect(patch).toHaveBeenCalledWith("best-of-friends", { freshness: 2 }, null);
     expect(store.valuesFor("best-of-friends").freshness).toBe(2);
@@ -643,7 +621,7 @@ describe("PreferencesStore.save", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await store.load();
 
-    await store.save("best-of-friends", "purpose", 0.8);
+    await store.savePatch("best-of-friends", { purpose: 0.8 });
 
     expect(store.valuesFor("best-of-friends").purpose).toBe(0.65);
     expect(store.valuesFor("best-of-friends").freshness).toBe(3);
@@ -664,8 +642,8 @@ describe("PreferencesStore.save", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await store.load();
 
-    const firstSave = store.save("your-feed", "politics", 0);
-    const secondSave = store.save("your-feed", "politics", 2);
+    const firstSave = store.savePatch("your-feed", { politics: 0 });
+    const secondSave = store.savePatch("your-feed", { politics: 2 });
     await vi.waitFor(() => {
       expect(patch).toHaveBeenCalledTimes(1);
     });
@@ -696,8 +674,8 @@ describe("PreferencesStore.save", () => {
       llm: 0,
     };
 
-    const sourceSave = store.save("your-feed", "source_weights", requestedWeights);
-    const purposeSave = store.save("your-feed", "purpose", 0.8);
+    const sourceSave = store.savePatch("your-feed", { sourceWeights: requestedWeights });
+    const purposeSave = store.savePatch("your-feed", { purpose: 0.8 });
     await vi.waitFor(() => {
       expect(patch).toHaveBeenCalledTimes(1);
     });
@@ -717,7 +695,7 @@ describe("PreferencesStore.save", () => {
     const { store, capture } = makeStore(vi.fn().mockReturnValue(request));
     await store.load();
 
-    const save = store.save("your-feed", "purpose", 0.8);
+    const save = store.savePatch("your-feed", { purpose: 0.8 });
     store.reset();
     resolveSave?.({ purpose: 0.8 });
     await save;
@@ -735,8 +713,8 @@ describe("PreferencesStore.save", () => {
     const { store } = makeStore(patch);
     await store.load();
 
-    const firstSave = store.save("your-feed", "freshness", 2);
-    const queuedSave = store.save("your-feed", "freshness", 4);
+    const firstSave = store.savePatch("your-feed", { freshness: 2 });
+    const queuedSave = store.savePatch("your-feed", { freshness: 4 });
     await vi.waitFor(() => {
       expect(patch).toHaveBeenCalledTimes(1);
     });
@@ -753,7 +731,7 @@ describe("PreferencesStore.save", () => {
     const { store, capture } = makeStore(vi.fn().mockResolvedValue({ freshness: 2 }));
     await store.load();
 
-    await store.save("best-of-friends", "freshness", 2);
+    await store.savePatch("best-of-friends", { freshness: 2 });
 
     expect(capture).toHaveBeenCalledWith("feedControlChanged", {
       previous_preset: null,
@@ -774,7 +752,7 @@ describe("PreferencesStore.save", () => {
     const { store, capture } = makeStore(vi.fn().mockResolvedValue({ purpose: 0.8 }));
     await store.load();
 
-    await store.save("your-feed", "purpose", 0.8);
+    await store.savePatch("your-feed", { purpose: 0.8 });
 
     expect(capture).toHaveBeenCalledWith(
       "feedControlChanged",
@@ -800,7 +778,11 @@ describe("PreferencesStore.save", () => {
     const { store, capture } = makeStore(vi.fn().mockResolvedValue({ sourceWeights: next }));
     await store.load();
 
-    await store.save("your-feed", "source_weights", next, "source_mix_master");
+    await store.savePatch(
+      "your-feed",
+      { sourceWeights: next },
+      { source_weights: "source_mix_master" },
+    );
 
     expect(store.root.services.feedApiService.patchPreferences).toHaveBeenCalledWith(
       "your-feed",
@@ -851,22 +833,6 @@ describe("PreferencesStore.savePatch", () => {
       "feedControlChanged",
       expect.objectContaining({ control_name: "politics", new_value: 0, feed_name: "your-feed" }),
     );
-  });
-
-  it("applies an already-accepted patch and emits analytics without another request", async () => {
-    const patch = vi.fn();
-    const { store, capture } = makeStore(patch);
-    await store.load();
-
-    store.applyAcceptedPatch(
-      "your-feed",
-      { freshness: 2, purpose: 0.8, politics: 0 },
-      { freshness: 2, purpose: 0.8, politics: 0 },
-    );
-
-    expect(patch).not.toHaveBeenCalled();
-    expect(store.valuesFor("your-feed")).toMatchObject({ freshness: 2, purpose: 0.8, politics: 0 });
-    expect(capture).toHaveBeenCalledTimes(3);
   });
 
   it("rolls the whole optimistic patch back while leaving the caller's draft intact", async () => {
@@ -933,197 +899,12 @@ describe("PreferencesStore.savePatch", () => {
     expect(store.valuesFor("your-feed").freshness).toBe(4);
   });
 
-  it("re-persists an unchanged snapshot without emitting duplicate analytics", async () => {
-    const patch = vi.fn().mockResolvedValue({ freshness: 5 });
-    const { store, capture } = makeStore(patch);
-    await store.load();
-
-    await expect(store.syncSnapshot("your-feed", { freshness: 5 })).resolves.toBe(true);
-
-    expect(patch).toHaveBeenCalledWith("your-feed", { freshness: 5 }, null);
-    expect(capture).not.toHaveBeenCalled();
-  });
-});
-
-describe("PreferencesStore.restoreDefaults", () => {
-  it("persists all changed GreenEarth controls in one atomic patch", async () => {
-    const defaults = {
-      sourceWeights: {
-        following: 0.3,
-        networkLikes: 0.2,
-        authorsTopics: 0.25,
-        popular: 0.25,
-        llm: 0,
-      },
-      freshness: 5,
-      purpose: 0.5,
-      politics: 0.5,
-      authorPenalty: 0.7,
-      topicPenalty: 0.7,
-    };
-    const patch = vi.fn().mockResolvedValue(defaults);
-    const { store, capture } = makeStore(patch);
-    await store.load();
-    store.valuesByFeed["your-feed"] = {
-      ...store.valuesFor("your-feed"),
-      sourceWeights: {
-        following: 0.6,
-        networkLikes: 0.1,
-        authorsTopics: 0.2,
-        popular: 0.1,
-        llm: 0,
-      },
-      freshness: 2,
-      purpose: 0.65,
-      politics: 0,
-    };
-
-    await expect(store.restoreDefaults("your-feed")).resolves.toBe(true);
-
-    expect(patch).toHaveBeenCalledOnce();
-    expect(patch).toHaveBeenCalledWith("your-feed", defaults, "balanced");
-    expect(store.valuesFor("your-feed")).toMatchObject(defaults);
-    expect(capture).toHaveBeenCalledWith(
-      "feedControlChanged",
-      expect.objectContaining({ feed_name: "your-feed", control_name: "politics", new_value: 0.5 }),
-    );
-    expect(capture).toHaveBeenCalledWith(
-      "feedControlChanged",
-      expect.objectContaining({
-        feed_name: "your-feed",
-        control_name: "source_weights",
-        change_origin: "reset_defaults",
-      }),
-    );
-  });
-
-  it("includes Sources when loaded control metadata is incomplete", async () => {
-    const patch = vi.fn().mockResolvedValue({
-      sourceWeights: {
-        following: 0.3,
-        networkLikes: 0.2,
-        authorsTopics: 0.25,
-        popular: 0.25,
-        llm: 0,
-      },
+  it("rolls back a failed patch without overwriting a newer edit", async () => {
+    let rejectPatch: ((reason: Error) => void) | undefined;
+    const patchRequest = new Promise<FeedPreferences>((_resolve, reject) => {
+      rejectPatch = reject;
     });
-    const { store } = makeStore(patch);
-    await store.load();
-    store.controlsByFeed["your-feed"] = ["freshness", "purpose"];
-    store.valuesByFeed["your-feed"] = {
-      ...store.valuesFor("your-feed"),
-      sourceWeights: {
-        following: 0.6,
-        networkLikes: 0.1,
-        authorsTopics: 0.2,
-        popular: 0.1,
-        llm: 0,
-      },
-    };
-
-    await store.restoreDefaults("your-feed");
-
-    expect(patch).toHaveBeenCalledWith(
-      "your-feed",
-      {
-        sourceWeights: {
-          following: 0.3,
-          networkLikes: 0.2,
-          authorsTopics: 0.25,
-          popular: 0.25,
-          llm: 0,
-        },
-      },
-      "balanced",
-    );
-  });
-
-  it("omits politics from resets when the API has not enabled it", async () => {
-    const patch = vi.fn().mockResolvedValue({ freshness: 5 });
-    const { store } = makeStore(patch, {
-      ...loaded,
-      "your-feed": { freshness: 2, purpose: 0.5 },
-    });
-    await store.load();
-    store.valuesByFeed["your-feed"].politics = 0;
-
-    await expect(store.restoreDefaults("your-feed")).resolves.toBe(true);
-
-    expect(patch).toHaveBeenCalledWith("your-feed", { freshness: 5 }, "balanced");
-    expect(store.valuesFor("your-feed").politics).toBe(0);
-  });
-
-  it("does not rebound to stale response values after a successful reset", async () => {
-    const staleResponse = {
-      sourceWeights: {
-        following: 0.6,
-        networkLikes: 0.1,
-        authorsTopics: 0.2,
-        popular: 0.1,
-        llm: 0,
-      },
-      freshness: 2,
-      purpose: 0.65,
-    };
-    const { store } = makeStore(vi.fn().mockResolvedValue(staleResponse));
-    await store.load();
-    store.valuesByFeed["your-feed"] = {
-      ...store.valuesFor("your-feed"),
-      ...staleResponse,
-    };
-
-    await expect(store.restoreDefaults("your-feed")).resolves.toBe(true);
-
-    expect(store.valuesFor("your-feed")).toMatchObject({
-      sourceWeights: {
-        following: 0.3,
-        networkLikes: 0.2,
-        authorsTopics: 0.25,
-        popular: 0.25,
-        llm: 0,
-      },
-      freshness: 5,
-      purpose: 0.5,
-    });
-  });
-
-  it("resets only controls supported by the selected feed", async () => {
-    const patch = vi.fn().mockResolvedValue({ freshness: 5, purpose: 0.5, politics: 0.5 });
-    const { store } = makeStore(patch);
-    await store.load();
-    store.valuesByFeed["best-of-friends"].politics = 0;
-    store.valuesByFeed["your-feed"].politics = 2;
-
-    await store.restoreDefaults("best-of-friends");
-
-    expect(patch).toHaveBeenCalledWith(
-      "best-of-friends",
-      {
-        freshness: 5,
-        purpose: 0.5,
-        politics: 0.5,
-        authorPenalty: 0.7,
-        topicPenalty: 0.7,
-      },
-      null,
-    );
-    expect(store.valuesFor("best-of-friends")).toMatchObject({
-      freshness: 5,
-      purpose: 0.5,
-      politics: 0.5,
-      authorPenalty: 0.7,
-      topicPenalty: 0.7,
-    });
-    expect(store.valuesFor("your-feed").politics).toBe(2);
-    expect(store.valuesFor("random").freshness).toBe(1);
-  });
-
-  it("rolls back reset controls without overwriting a newer edit", async () => {
-    let rejectReset: ((reason: Error) => void) | undefined;
-    const resetRequest = new Promise<FeedPreferences>((_resolve, reject) => {
-      rejectReset = reject;
-    });
-    const patch = vi.fn().mockReturnValueOnce(resetRequest).mockResolvedValueOnce({ freshness: 2 });
+    const patch = vi.fn().mockReturnValueOnce(patchRequest).mockResolvedValueOnce({ freshness: 2 });
     const { store } = makeStore(patch);
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await store.load();
@@ -1140,13 +921,14 @@ describe("PreferencesStore.restoreDefaults", () => {
       purpose: 0.65,
     };
 
-    const reset = store.restoreDefaults("your-feed");
-    const save = store.save("your-feed", "freshness", 2);
+    const { sourceWeights, freshness, purpose } = DEFAULT_PREFERENCES;
+    const first = store.savePatch("your-feed", { sourceWeights, freshness, purpose });
+    const save = store.savePatch("your-feed", { freshness: 2 });
     await vi.waitFor(() => {
       expect(patch).toHaveBeenCalledTimes(1);
     });
-    rejectReset?.(new Error("offline"));
-    await expect(Promise.all([reset, save])).resolves.toEqual([false, undefined]);
+    rejectPatch?.(new Error("offline"));
+    await expect(Promise.all([first, save])).resolves.toEqual([false, true]);
 
     expect(store.valuesFor("your-feed")).toMatchObject({
       sourceWeights: {
@@ -1160,6 +942,17 @@ describe("PreferencesStore.restoreDefaults", () => {
       purpose: 0.65,
     });
     consoleError.mockRestore();
+  });
+
+  it("re-persists an unchanged snapshot without emitting duplicate analytics", async () => {
+    const patch = vi.fn().mockResolvedValue({ freshness: 5 });
+    const { store, capture } = makeStore(patch);
+    await store.load();
+
+    await expect(store.syncSnapshot("your-feed", { freshness: 5 })).resolves.toBe(true);
+
+    expect(patch).toHaveBeenCalledWith("your-feed", { freshness: 5 }, null);
+    expect(capture).not.toHaveBeenCalled();
   });
 });
 
@@ -1205,26 +998,19 @@ describe("PreferencesStore rollback to confirmed values", () => {
     vi.restoreAllMocks();
   });
 
-  it.each(["savePatch", "save"] as const)(
-    "rolls two failed saves of one control back to the loaded value (%s)",
-    async (method) => {
-      const { patch, request } = heldPatch();
-      const { store } = makeStore(patch);
-      await store.load();
-      const change = (value: number): Promise<unknown> =>
-        method === "save"
-          ? store.save("your-feed", "freshness", value)
-          : store.savePatch("your-feed", { freshness: value });
+  it("rolls two failed saves of one control back to the loaded value", async () => {
+    const { patch, request } = heldPatch();
+    const { store } = makeStore(patch);
+    await store.load();
 
-      const first = change(2);
-      const second = change(4);
-      (await request(0)).fail();
-      (await request(1)).fail();
-      await Promise.all([first, second]);
+    const first = store.savePatch("your-feed", { freshness: 2 });
+    const second = store.savePatch("your-feed", { freshness: 4 });
+    (await request(0)).fail();
+    (await request(1)).fail();
+    await Promise.all([first, second]);
 
-      expect(store.valuesFor("your-feed").freshness).toBe(5);
-    },
-  );
+    expect(store.valuesFor("your-feed").freshness).toBe(5);
+  });
 
   it("rolls a failure after a success back to the successful save", async () => {
     const { patch, request } = heldPatch();
@@ -1246,7 +1032,8 @@ describe("PreferencesStore rollback to confirmed values", () => {
     await store.load();
 
     const save = store.savePatch("your-feed", { freshness: 2 });
-    const reset = store.restoreDefaults("your-feed");
+    const { freshness, politics } = DEFAULT_PREFERENCES;
+    const reset = store.savePatch("your-feed", { freshness, politics }, {}, "balanced");
     (await request(0)).fail();
     (await request(1)).fail();
     await Promise.all([save, reset]);
@@ -1702,74 +1489,5 @@ describe("PreferencesStore presetPicked", () => {
         }),
       ],
     ]);
-  });
-});
-
-describe("PreferencesStore.restoreDefaults presets", () => {
-  it("re-selects Balanced on Your Feed and tags every event with reset_defaults", async () => {
-    const patch = vi.fn().mockResolvedValue({ preset: "balanced" });
-    const { store, capture } = makeStore(patch, {
-      ...loaded,
-      "your-feed": { ...loaded["your-feed"], preset: "calmer" },
-    });
-    await store.load();
-
-    await expect(store.restoreDefaults("your-feed")).resolves.toBe(true);
-
-    expect(patch.mock.calls[0]?.[2]).toBe("balanced");
-    expect(store.presetFor("your-feed")).toBe("balanced");
-    const events = capture.mock.calls.filter(([name]) => name === "feedControlChanged");
-    expect(events.length).toBeGreaterThan(1);
-    for (const [, properties] of events) {
-      expect(properties).toMatchObject({
-        change_origin: "reset_defaults",
-        previous_preset: "calmer",
-        preset: "balanced",
-      });
-    }
-  });
-
-  it("sends null on another feed", async () => {
-    const patch = vi.fn().mockResolvedValue({});
-    const { store } = makeStore(patch);
-    await store.load();
-
-    await store.restoreDefaults("best-of-friends");
-
-    expect(patch.mock.calls[0]?.[2]).toBeNull();
-    expect(store.presetFor("best-of-friends")).toBeNull();
-  });
-
-  it("saves every control when only the preset differs from the defaults", async () => {
-    const patch = vi.fn().mockResolvedValue({ preset: "balanced" });
-    const { store, capture } = makeStore(patch, {
-      ...loaded,
-      "your-feed": {
-        sourceWeights: { following: 0.3, networkLikes: 0.2, authorsTopics: 0.25, popular: 0.25, llm: 0 },
-        freshness: 5,
-        purpose: 0.5,
-        politics: 0.5,
-        authorPenalty: 0.7,
-        topicPenalty: 0.7,
-      },
-    });
-    await store.load();
-
-    await expect(store.restoreDefaults("your-feed")).resolves.toBe(true);
-
-    expect(patch).toHaveBeenCalledWith(
-      "your-feed",
-      {
-        sourceWeights: { following: 0.3, networkLikes: 0.2, authorsTopics: 0.25, popular: 0.25, llm: 0 },
-        freshness: 5,
-        purpose: 0.5,
-        politics: 0.5,
-        authorPenalty: 0.7,
-        topicPenalty: 0.7,
-      },
-      "balanced",
-    );
-    expect(store.presetFor("your-feed")).toBe("balanced");
-    expect(capture).not.toHaveBeenCalled();
   });
 });
