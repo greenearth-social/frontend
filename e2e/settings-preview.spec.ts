@@ -951,9 +951,11 @@ test("a phone keeps the update status when the layout widens during a run", asyn
   expect(mobileGeometry.butterflyLeft).toBeGreaterThan(mobileGeometry.menuRight);
   expect(mobileGeometry.headerOverflow).toBeLessThanOrEqual(0);
 
-  // At desktop width the run still shows as generating, over the post list.
+  // At desktop width the run is still under way, with the posts fully visible.
   await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(settings.locator(".preview-generation-overlay wa-spinner")).toBeVisible();
+  await expect(status).toHaveText("Building your new feed…");
+  await expect(settings.locator(".preview-generation-overlay")).toHaveCount(0);
+  await expect(settings.locator(".preview-surface")).toHaveCSS("opacity", "1");
   await expect(settings.locator(".preview-viewport")).toHaveAttribute("aria-busy", "true");
 });
 
@@ -1757,6 +1759,114 @@ for (const [width, resultLines] of [
     expect(result.messageLines).toBe(resultLines);
   });
 }
+
+/** Makes every preview come back in reverse order: the mock keeps the order for Politics. */
+async function reversePreviews(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const modulePath = "/src/main.ts";
+    const appModule = (await import(modulePath)) as {
+      getRootStore(): {
+        services: {
+          feedApiService: {
+            getFeedPreview: (requestId: string) => Promise<{ items?: unknown[] }>;
+          };
+        };
+      } | null;
+    };
+    const service = appModule.getRootStore()?.services.feedApiService;
+    if (!service) throw new Error("Mock feed service unavailable");
+    const original = service.getFeedPreview.bind(service);
+    service.getFeedPreview = async (requestId) => {
+      const detail = await original(requestId);
+      return { ...detail, items: [...(detail.items ?? [])].reverse() };
+    };
+  });
+}
+
+/** One change from a fresh Settings page, through the steps every change shows. */
+async function expectUpdateSteps(page: Page, slider: string, value: string): Promise<string> {
+  await openSettings(page);
+  const settings = page.locator("settings-page");
+  const message = settings.locator(".preview-message");
+  const surface = settings.locator(".preview-surface");
+  await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
+  await reversePreviews(page);
+  await holdPreview(page);
+  // Notes what the header says as each card starts to move.
+  await settings.evaluate((host) => {
+    const said: string[] = [];
+    Object.assign(window, { saidWhileMoving: said });
+    const animate = Element.prototype.animate;
+    HTMLElement.prototype.animate = function (this: HTMLElement, frames, options) {
+      if (this.matches(".card")) {
+        said.push(host.shadowRoot?.querySelector(".preview-message")?.textContent.trim() ?? "");
+      }
+      return animate.call(this, frames, options);
+    };
+  });
+
+  await page.getByRole("slider", { name: slider, exact: true }).evaluate((input, next) => {
+    if (!(input instanceof HTMLInputElement)) throw new Error("Expected a range input");
+    input.value = next;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, value);
+
+  await expect(message).toHaveText("Building your new feed…");
+  await expect(settings.locator(".preview-announcer")).toHaveText("Building your new feed…");
+  await expect(settings.locator(".preview-generation-overlay")).toHaveCount(0);
+  await expect(surface).toHaveCSS("opacity", "1");
+
+  await page.waitForFunction(() => Reflect.has(window, "__releasePreview"));
+  await page.evaluate(() => {
+    (Reflect.get(window, "__releasePreview") as () => void)();
+  });
+  await expect(message).not.toHaveText("Building your new feed…", { timeout: 12_000 });
+  const said = await page.evaluate(() => Reflect.get(window, "saidWhileMoving") as string[]);
+  expect(said.length).toBeGreaterThan(0);
+  expect(new Set(said)).toEqual(new Set(["Building your new feed…"]));
+  await expect(surface).toHaveCSS("opacity", "1");
+  const result = normalise(await settings.locator(".preview-moves").textContent());
+  expect(result).toContain("Your top 10 posts");
+  return result;
+}
+
+for (const width of [1280, 390]) {
+  test(`a source change and a Politics change show the same steps at ${String(width)}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await stubPostImages(page);
+    const source = await expectUpdateSteps(page, "Source", "1");
+
+    const second = await page.context().newPage();
+    await second.setViewportSize({ width, height: 800 });
+    await stubPostImages(second);
+    const politics = await expectUpdateSteps(second, "Politics multiplier", "1.5");
+
+    expect(politics).toBe(source);
+  });
+}
+
+test("a post opens Why? while a run is under way at 1280px", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await stubPostImages(page);
+  await openSettings(page);
+  const settings = page.locator("settings-page");
+  await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
+  await holdPreview(page);
+  await releaseFreshness(page, "2");
+  await page.waitForFunction(() => Reflect.has(window, "__releasePreview"));
+
+  await openPreviewWhy(settings, "post4");
+  await expect(settings.locator(".preview-message")).toHaveText("Building your new feed…");
+  await settings.getByRole("button", { name: BACK_FROM_WHY }).click();
+
+  await page.evaluate(() => {
+    (Reflect.get(window, "__releasePreview") as () => void)();
+  });
+  await expectMoves(settings, FRESHNESS_2_LINE);
+});
 
 const BACK_FROM_WHY = "Back from Why am I seeing this post?";
 

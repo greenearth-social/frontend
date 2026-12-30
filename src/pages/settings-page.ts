@@ -136,8 +136,6 @@ function sourceWeightsEqual(a: SourceWeights, b: SourceWeights): boolean {
 // change. The longer pause is for changes that move which posts are picked.
 export const RANKING_PAUSE_MS = 250;
 export const SOURCING_PAUSE_MS = 600;
-// A ranking-only change shows loading only if the posts haven't moved by then.
-export const RANKING_LOADING_DELAY_MS = 1000;
 
 // Whether two patches differ in the sources or the time window.
 function changesSourcing(before: FeedPreferences, after: FeedPreferences): boolean {
@@ -254,13 +252,10 @@ export class SettingsPage extends MobxLitElement {
   @state() private settingsError = "";
   /** A preview run that failed outside the store; the store keeps the rest. */
   @state() private previewRunError = "";
-  /** The loading state: the dimmed feed and the spinner. */
-  @state() private updateLoading = false;
-  /** The header says a feed is being built: from loading until the posts land. */
+  /** The header says a feed is being built: from a change or Retry until the posts land. */
   @state() private buildingShown = false;
   /** An update has landed since the last change: its result is announced. */
   @state() private announceResult = false;
-  private loadingTimer: ReturnType<typeof setTimeout> | null = null;
   /** The run under way was asked for by Retry, so a replacement follows. */
   private forcedRun = false;
   @state() private promptDraft = "";
@@ -282,8 +277,6 @@ export class SettingsPage extends MobxLitElement {
   private switchSequence = 0;
   /** The changes no accepted preview covers yet. A failed save drops its own. */
   private readonly unshownChanges = new Set<number>();
-  /** The unshown changes to sources, time window, prompt, preset or reset. */
-  private readonly unshownSourcing = new Set<number>();
   private pauseTimer: ReturnType<typeof setTimeout> | null = null;
   /** A change that takes the longer pause is waiting for a run. */
   private sourcingChangeWaiting = false;
@@ -511,11 +504,10 @@ export class SettingsPage extends MobxLitElement {
       this.sheet = "open";
       this.#dropPreviewRun();
       this.#forgetPendingRun();
-      this.#endUpdate();
+      this.buildingShown = false;
       this.announceResult = false;
       this.switchSequence = this.changeSequence;
       this.unshownChanges.clear();
-      this.unshownSourcing.clear();
       this.movement = null;
       this.previewAnimationOperation++;
       this.settledPhase = "idle";
@@ -756,10 +748,7 @@ export class SettingsPage extends MobxLitElement {
                     </button>`
             }
           </div>
-          <div
-            class="preview-viewport ${this.updateLoading ? "is-generating" : ""}"
-            aria-busy=${previewBusy ? "true" : "false"}
-          >
+          <div class="preview-viewport" aria-busy=${previewBusy ? "true" : "false"}>
             <div class="feed-scroll" ?inert=${whyItem !== null}>
               <div class="preview-surface">
                 <settings-feed-preview
@@ -806,13 +795,6 @@ export class SettingsPage extends MobxLitElement {
                         void this.#showTuneControl(e.detail.control);
                       }}
                     ></why-this-post>
-                  </div>`
-                : ""
-            }
-            ${
-              this.updateLoading
-                ? html`<div class="preview-generation-overlay" aria-hidden="true">
-                    <wa-spinner></wa-spinner>
                   </div>`
                 : ""
             }
@@ -1351,60 +1333,19 @@ export class SettingsPage extends MobxLitElement {
     if (this.activeRun !== null) getSettingsPreviewStore()?.abandonRun();
     this.sourcingChangeWaiting ||= sourcing;
     this.#schedulePreview();
-    if (sourcing) this.unshownSourcing.add(change);
-    // An earlier sourcing change still unshown keeps loading at once.
-    this.#awaitUpdate(this.unshownSourcing.size > 0);
+    this.#startBuilding();
     return change;
   }
 
-  // Loading counts from the latest change: at once for a sourcing one, else
-  // only if the posts haven't started moving in time. Once shown it stays.
-  #awaitUpdate(atOnce: boolean): void {
+  // A feed is on its way: the message shows, and the next result is new.
+  #startBuilding(): void {
     this.announceResult = false;
-    this.#clearLoadingTimer();
-    if (atOnce || this.updateLoading) {
-      this.#showLoading();
-      return;
-    }
-    this.loadingTimer = setTimeout(() => {
-      this.loadingTimer = null;
-      this.#showLoading();
-    }, RANKING_LOADING_DELAY_MS);
-  }
-
-  #showLoading(): void {
-    this.updateLoading = true;
     this.buildingShown = true;
   }
 
-  // For a run that starts for changes whose loading already ended.
-  #awaitUpdateIfIdle(): void {
-    if (!this.updateLoading && this.loadingTimer === null) {
-      this.#awaitUpdate(this.unshownSourcing.size > 0);
-    }
-  }
-
-  #clearLoadingTimer(): void {
-    if (this.loadingTimer) clearTimeout(this.loadingTimer);
-    this.loadingTimer = null;
-  }
-
-  // The dim and the spinner only: the message holds while posts move.
-  #endLoading(): void {
-    this.#clearLoadingTimer();
-    this.updateLoading = false;
-  }
-
-  // Nothing is left to land.
-  #endUpdate(): void {
-    this.#endLoading();
-    this.buildingShown = false;
-  }
-
   // Nothing is left to run. Posts still moving keep the message until they land.
-  #endLoadingUnlessMoving(): void {
-    if (this.movement) this.#endLoading();
-    else this.#endUpdate();
+  #endBuildingUnlessMoving(): void {
+    if (!this.movement) this.buildingShown = false;
   }
 
   // A run is fetching or one is still to come.
@@ -1457,12 +1398,12 @@ export class SettingsPage extends MobxLitElement {
   // run starts, once saves finish, if one is still needed.
   #dropFailedChange(change: number): void {
     this.unshownChanges.delete(change);
-    this.unshownSourcing.delete(change);
     this.previewNeeded = this.unshownChanges.size > 0;
-    // A rejected change no longer counts towards loading.
+    // A forced run made stale still gets its replacement.
     const replacing = this.runOwed || (this.activeRun !== null && this.forcedRun);
-    if (this.unshownChanges.size === 0 && !replacing) this.#endLoadingUnlessMoving();
-    if (this.unshownChanges.size > 0) this.#awaitUpdateIfIdle();
+    if (this.unshownChanges.size === 0 && !replacing) this.#endBuildingUnlessMoving();
+    // A failed run may have ended the message for changes that now run again.
+    if (this.unshownChanges.size > 0) this.#startBuilding();
     // The values went back, so a run under way no longer matches them.
     this.settingsRevision++;
     if (this.activeRun !== null) getSettingsPreviewStore()?.abandonRun();
@@ -1484,7 +1425,7 @@ export class SettingsPage extends MobxLitElement {
     const store = getSettingsPreviewStore();
     this.#dropPreviewRun();
     this.#forgetPendingRun();
-    this.#endUpdate();
+    this.buildingShown = false;
     if (store && this.movement && isOnMySky(this.movement)) store.acceptPreview(this.movement);
     this.movement = null;
     this.previewAnimationOperation++;
@@ -2315,8 +2256,7 @@ export class SettingsPage extends MobxLitElement {
     if (!store || !root || !(force || this.#isPreviewDue()) || this.activeRun !== null) {
       return;
     }
-    // Retry shows loading at once, whatever it replaces.
-    if (force) this.#awaitUpdate(true);
+    if (force) this.#startBuilding();
     if (this.#settingsBusy()) {
       // The run waits: `updated` starts it.
       this.runDue = true;
@@ -2353,7 +2293,6 @@ export class SettingsPage extends MobxLitElement {
     const stale = revision !== this.settingsRevision;
     if (!stale && accepted) {
       this.unshownChanges.clear();
-      this.unshownSourcing.clear();
       this.previewNeeded = false;
       this.#commitMovement(store);
       await this.#moveTo(store, accepted);
@@ -2363,13 +2302,13 @@ export class SettingsPage extends MobxLitElement {
       // The list on screen is one MySky accepted, whatever happened after it.
       this.#commitMovement(store, { keepError: true });
       void store.fillInDetails();
-      this.#endUpdate();
+      this.buildingShown = false;
     }
     this.previewPhase = this.movement ? "reordering" : this.settledPhase;
     this.#drainBaselineSyncQueue();
     if (!stale) return;
     this.runOwed ||= forced;
-    if (!this.#isPreviewDue()) this.#endLoadingUnlessMoving();
+    if (!this.#isPreviewDue()) this.#endBuildingUnlessMoving();
     // With a pause pending, its timer starts the next run instead.
     if (this.pauseTimer === null) void this.#previewChanges();
   }
@@ -2442,8 +2381,6 @@ export class SettingsPage extends MobxLitElement {
       // The list may just have taken a committed movement: let it render first.
       await feed?.updateComplete;
       if (isSuperseded()) return;
-      // The posts start moving now, unless a newer change still waits.
-      if (!this.#isUpdateWaiting()) this.#endLoading();
       // Behind an open Why screen nobody would see the posts move.
       if (feed && this.whyUri === null) {
         await feed.animateTo(next.items, [...store.displayedItems]);
@@ -2453,7 +2390,7 @@ export class SettingsPage extends MobxLitElement {
     } catch {
       if (isSuperseded()) return;
       this.movement = null;
-      if (!this.#isUpdateWaiting()) this.#endUpdate();
+      if (!this.#isUpdateWaiting()) this.buildingShown = false;
       if (this.activeRun === null) this.previewRunError = REORDER_FAILED;
       this.previewPhase = this.activeRun === null ? this.settledPhase : "generating";
     } finally {
@@ -2481,7 +2418,6 @@ export class SettingsPage extends MobxLitElement {
     const next = this.movement;
     if (!next) return;
     this.previewAnimationOperation++;
-    if (!this.#isUpdateWaiting()) this.#endLoading();
     this.#landMovement(store, next);
     this.#drainBaselineSyncQueue();
   }
