@@ -12,7 +12,6 @@ import type { FeedControlName } from "../services/analytics/types";
 import {
   DEFAULT_PREFERENCES,
   LLM_PROMPT_FEED,
-  PROPERTY_CONTROLS,
   resetPresetFor,
   sourceWeightsEqual,
 } from "../models/feed-preferences";
@@ -40,6 +39,13 @@ import { renderSettingsDetailDialog } from "./settings-detail-dialog";
 import { BLOCK_CHECK_WARNING } from "../models/feed-empty-state";
 import { previewMovement } from "../models/preview-movement";
 import { topRecordedRankScore } from "../models/feed-debug-snapshot";
+import { inTurn, isOnMySky } from "./preview-run-queue";
+import {
+  changesSourcing,
+  clonePatch,
+  originsFor,
+  type SettingsHistoryEntry,
+} from "./settings-patch";
 import { settingsPageStyles } from "./settings-page.styles";
 import {
   MAX_PROMPT_CHARS,
@@ -62,15 +68,6 @@ function getSettingsPreviewStore(): SettingsPreviewStore | undefined {
   return root?.settingsPreviewStore;
 }
 
-interface SettingsHistoryEntry {
-  id: number;
-  before: FeedPreferences;
-  after: FeedPreferences;
-  presetBefore: PresetKey | null;
-  presetAfter: PresetKey | null;
-  mode: "undo" | "redo";
-}
-
 // Tile copy and icons live here; the values come from the api.
 const PRESET_TILES: Record<PresetKey, { name: string; line: string; icon: string }> = {
   calmer: { name: "Calmer", line: "Less heat, fewer repeats", icon: "preset-calmer" },
@@ -81,47 +78,7 @@ const PRESET_TILES: Record<PresetKey, { name: string; line: string; icon: string
 
 const REORDER_FAILED = "Preview could not be reordered. Please try again.";
 
-// Preview requests go out one run at a time. Kept per store, not per page, so
-// a run waits for one that an earlier visit to Settings left behind.
-const runQueues = new WeakMap<SettingsPreviewStore, Promise<unknown>>();
-
-function inTurn<T>(store: SettingsPreviewStore, task: () => Promise<T>): Promise<T> {
-  const turn = (runQueues.get(store) ?? Promise.resolve()).then(task);
-  runQueues.set(
-    store,
-    turn.catch(() => undefined),
-  );
-  return turn;
-}
-
-// False for a preview whose block check was unavailable: it is shown, but
-// MySky was never asked to accept it.
-function isOnMySky(preview: GeneratedSettingsPreview): boolean {
-  const { filteringCounts } = preview as Partial<GeneratedSettingsPreview>;
-  return !filteringCounts?.blockCheckUnavailableCount;
-}
-
 const PROMPT_DROPPED_STATUS = "Your prompt's share is now 0%. Undo brings it back.";
-
-// The same origin on every control a save carries.
-function originsFor(
-  patch: FeedPreferences,
-  origin: SourceWeightChangeOrigin,
-): Partial<Record<FeedControlName, SourceWeightChangeOrigin>> {
-  return Object.fromEntries(
-    Object.keys(patch).flatMap((property) => {
-      const control = PROPERTY_CONTROLS[property as keyof Preferences];
-      return control ? [[control, origin]] : [];
-    }),
-  );
-}
-
-function clonePatch(patch: FeedPreferences): FeedPreferences {
-  return {
-    ...patch,
-    ...(patch.sourceWeights ? { sourceWeights: { ...patch.sourceWeights } } : {}),
-  };
-}
 
 // A preview run starts by itself this long after the last
 // change. The longer pause is for changes that move which posts are picked.
@@ -129,14 +86,6 @@ export const RANKING_PAUSE_MS = 250;
 export const SOURCING_PAUSE_MS = 600;
 // A ranking-only change shows loading only if the posts haven't moved by then.
 export const RANKING_LOADING_DELAY_MS = 1000;
-
-// Whether two patches differ in the sources or the time window.
-function changesSourcing(before: FeedPreferences, after: FeedPreferences): boolean {
-  return (
-    before.freshness !== after.freshness ||
-    JSON.stringify(before.sourceWeights) !== JSON.stringify(after.sourceWeights)
-  );
-}
 
 /** How long "Your feed as you last saw it in Bluesky…" stays after the feed is shown. */
 export const ARRIVAL_HINT_MS = 1100;
