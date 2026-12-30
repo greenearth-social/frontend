@@ -188,30 +188,6 @@ export const settingsPageStyles = css`
 
   .preview-surface {
     min-height: 100%;
-    opacity: 1;
-    transition: opacity 180ms ease;
-  }
-
-  .preview-viewport.is-generating .preview-surface {
-    opacity: 0.24;
-  }
-
-  .preview-generation-overlay {
-    position: absolute;
-    z-index: 2;
-    inset: 0;
-    display: grid;
-    background: color-mix(in srgb, var(--color-background-page) 24%, transparent);
-    pointer-events: auto;
-    place-items: center;
-    touch-action: none;
-  }
-
-  .preview-generation-overlay wa-spinner {
-    width: 2.5rem;
-    height: 2.5rem;
-    color: var(--color-icon-action);
-    font-size: 2.5rem;
   }
 
   .preview-message {
@@ -1632,12 +1608,6 @@ export const settingsPageStyles = css`
     .page-content {
       min-height: 0;
       padding-bottom: 0.75rem;
-    }
-
-    /* The loading spinner dims the feed but leaves it scrollable. */
-    .preview-generation-overlay {
-      pointer-events: none;
-      touch-action: auto;
     }
 
     .why-layer {

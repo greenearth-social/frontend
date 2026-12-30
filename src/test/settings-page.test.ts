@@ -91,11 +91,7 @@ vi.mock("../main", () => ({
 
 import "../pages/settings-page";
 import type { IconRangeSlider } from "../components/icon-range-slider";
-import {
-  RANKING_LOADING_DELAY_MS,
-  RANKING_PAUSE_MS,
-  SOURCING_PAUSE_MS,
-} from "../pages/settings-page";
+import { RANKING_PAUSE_MS, SOURCING_PAUSE_MS } from "../pages/settings-page";
 import { settingsPageStyles } from "../pages/settings-page.styles";
 
 const POLITICS_FEEDS = ["your-feed", "best-of-friends"] as const;
@@ -1981,9 +1977,6 @@ describe("SettingsPage", () => {
     expect(settingsPageStyles.cssText).toMatch(
       /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.preview-butterfly\s*\{[^}]*animation:\s*none/s,
     );
-    expect(
-      element.shadowRoot?.querySelector(".preview-generation-overlay wa-spinner"),
-    ).not.toBeNull();
     expect(element.shadowRoot?.querySelector(".feed-scroll")?.hasAttribute("inert")).toBe(false);
     expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
       false,
@@ -2021,7 +2014,6 @@ describe("SettingsPage", () => {
     expect(element.shadowRoot?.querySelector(".preview-message")?.textContent.trim()).not.toBe(
       "Building your new feed…",
     );
-    expect(element.shadowRoot?.querySelector(".preview-generation-overlay")).toBeNull();
     expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
       false,
     );
@@ -2078,9 +2070,6 @@ describe("SettingsPage", () => {
     await feed.updateComplete;
 
     expect(status()).toBe("Building your new feed…");
-    expect(
-      element.shadowRoot?.querySelector(".preview-generation-overlay wa-spinner"),
-    ).not.toBeNull();
     expect(element.shadowRoot?.querySelector(".preview-surface")?.hasAttribute("inert")).toBe(
       false,
     );
@@ -2093,8 +2082,7 @@ describe("SettingsPage", () => {
     });
     expect(feed.animateTo).toHaveBeenCalledWith(generated.items, []);
     await element.updateComplete;
-    // Loading ends as the posts start to move; the message holds until they land.
-    expect(element.shadowRoot?.querySelector(".preview-generation-overlay")).toBeNull();
+    // The message holds until the posts land.
     expect(status()).toBe("Building your new feed…");
 
     finishAnimation?.();
@@ -5893,9 +5881,7 @@ describe("SettingsPage", () => {
       }
     });
 
-    describe("loading and the status line", () => {
-      const overlay = (element: SettingsElement): boolean =>
-        element.shadowRoot?.querySelector(".preview-generation-overlay") !== null;
+    describe("building and the status line", () => {
       const status = (element: SettingsElement): string =>
         element.shadowRoot?.querySelector(".preview-message")?.textContent.trim() ?? "";
       const announced = (element: SettingsElement): string =>
@@ -5903,12 +5889,10 @@ describe("SettingsPage", () => {
           .replace(/\s+/g, " ")
           .trim();
       const BUILDING = "Building your new feed…";
-      const expectLoading = (element: SettingsElement, loading: boolean): void => {
-        expect(overlay(element)).toBe(loading);
-        expect(
-          find(element, ".preview-viewport").classList.contains("is-generating"),
-        ).toBe(loading);
-        expect(status(element) === BUILDING).toBe(loading);
+      // The message, on screen and announced.
+      const expectBuilding = (element: SettingsElement, building: boolean): void => {
+        expect(status(element) === BUILDING).toBe(building);
+        expect(announced(element) === BUILDING).toBe(building);
       };
       const animation = (element: SettingsElement) => {
         const feed = element.shadowRoot?.querySelector("settings-feed-preview");
@@ -5951,16 +5935,141 @@ describe("SettingsPage", () => {
         expect(region?.getAttribute("role")).toBe("status");
         expect(region?.closest(".preview-header")).not.toBeNull();
         expect(announced(element)).toBe("");
-        expect(overlay(element)).toBe(false);
       });
 
-      // Every one of these changes a source, the time window, a preset or a prompt.
-      it.each(ENTRY_POINTS)("loads at once, pause included, after %s", async (_name, change) => {
+      // The sliders that only re-rank the posts.
+      const RANKING_CHANGES: typeof ENTRY_POINTS = [
+        ["tone", (element) => changeTone(element, 0.6)],
+        [
+          "Politics",
+          async (element) => {
+            await closeVarietyView(element);
+            changeSlider(politicsSlider(element), 1);
+            await after(0);
+          },
+        ],
+        [
+          "the author setting",
+          async (element) => {
+            changeSlider(penaltySlider(element, "Same person again"), 0.2);
+            await after(0);
+          },
+        ],
+        [
+          "the topic setting",
+          async (element) => {
+            changeSlider(penaltySlider(element, "Same topic again"), 0.2);
+            await after(0);
+          },
+        ],
+      ];
+
+      it.each([...ENTRY_POINTS, ...RANKING_CHANGES])(
+        "says it is building at once after %s",
+        async (_name, change) => {
+          const element = await mount();
+
+          await change(element);
+
+          expectBuilding(element, true);
+        },
+      );
+
+      it.each(
+        [
+          ["desktop", false],
+          ["phone", true],
+        ].flatMap(([width, phone]) =>
+          [
+            [
+              "a source change",
+              SOURCING_PAUSE_MS,
+              async (element: SettingsElement) => {
+                await closeVarietyView(element);
+                changeSlider(slider(element, "Source"), 1);
+                await after(0);
+              },
+            ] as const,
+            [
+              "a Politics change",
+              RANKING_PAUSE_MS,
+              async (element: SettingsElement) => {
+                await closeVarietyView(element);
+                changeSlider(politicsSlider(element), 1);
+                await after(0);
+              },
+            ] as const,
+          ].map(([name, pause, change]) => ({ name, width, phone, pause, change })),
+        ),
+      )("shows the same steps for $name on $width", async ({ phone, pause, change }) => {
+        if (phone) usePhoneWidth();
         const element = await mount();
+        let finishMoving: (() => void) | undefined;
+        animation(element).mockReturnValue(
+          new Promise<void>((resolve) => {
+            finishMoving = resolve;
+          }),
+        );
 
         await change(element);
+        expectBuilding(element, true);
+        await after(pause - 1);
+        expect(runs()).toBe(0);
+        await after(1);
+        expect(runs()).toBe(1);
+        expect(animation(element)).toHaveBeenCalledOnce();
+        expectBuilding(element, true);
 
-        expectLoading(element, true);
+        finishMoving?.();
+        await after(0);
+        expectBuilding(element, false);
+      });
+
+      it("leaves the posts usable while a run is under way", async () => {
+        const post = { atUri: "at://a", rankScore: 0.5, modelScores: [] };
+        store.displayedItems = [post];
+        // The list and the Why screen's content are not under test, and this post
+        // is too bare to draw.
+        const drawn = ["settings-feed-preview", "why-this-post"].map((tag) =>
+          vi
+            .spyOn(customElements.get(tag)?.prototype as { render: () => unknown }, "render")
+            .mockReturnValue(""),
+        );
+        const focused = vi
+          .spyOn(
+            customElements.get("why-this-post")?.prototype as { focusBack: () => Promise<void> },
+            "focusBack",
+          )
+          .mockResolvedValue(undefined);
+        try {
+          holdRun();
+          const element = await mount();
+          await changeWindow(element, 2);
+          await after(SOURCING_PAUSE_MS);
+          expect(find(element, ".feed-scroll").hasAttribute("inert")).toBe(false);
+
+          element.shadowRoot
+            ?.querySelector("settings-feed-preview")
+            ?.dispatchEvent(
+              new CustomEvent("open-why", {
+                detail: { uri: "at://a" },
+                bubbles: true,
+                composed: true,
+              }),
+            );
+          await after(0);
+
+          expect(element.shadowRoot?.querySelector("why-this-post")).not.toBeNull();
+          expectBuilding(element, true);
+        } finally {
+          // Let the list's last render happen while it is still stubbed.
+          document.body.replaceChildren();
+          await after(0);
+          focused.mockRestore();
+          drawn.forEach((spy) => {
+            spy.mockRestore();
+          });
+        }
       });
 
       it("shows the butterfly with the status text", async () => {
@@ -5973,32 +6082,18 @@ describe("SettingsPage", () => {
         ).not.toBeNull();
       });
 
-      it("loads for a ranking change only a second after the last one", async () => {
-        holdRun();
+      it("a quick ranking change says it is building, then gives the result", async () => {
         const element = await mount();
         await changeTone(element, 0.6);
-        await after(500);
-        await changeTone(element, 0.7);
-
-        await after(RANKING_LOADING_DELAY_MS - 1);
-        expectLoading(element, false);
-
-        await after(1);
-        expectLoading(element, true);
-      });
-
-      it("never loads for a ranking change whose posts move in time", async () => {
-        const element = await mount();
-        await changeTone(element, 0.6);
+        expectBuilding(element, true);
 
         await after(RANKING_PAUSE_MS);
-        expect(animation(element)).toHaveBeenCalledOnce();
-        await after(5000);
 
-        expectLoading(element, false);
+        expect(animation(element)).toHaveBeenCalledOnce();
+        expectBuilding(element, false);
       });
 
-      it("goes by the settings Undo and Redo change", async () => {
+      it("says it is building at once for Undo and Redo of a ranking change", async () => {
         const element = await mount();
         await changeTone(element, 0.6);
         await after(RANKING_PAUSE_MS);
@@ -6006,25 +6101,14 @@ describe("SettingsPage", () => {
 
         undo(element);
         await after(0);
-        expectLoading(element, false);
+        expectBuilding(element, true);
 
         redo(element);
         await after(0);
-        expectLoading(element, false);
+        expectBuilding(element, true);
       });
 
-      it("loads at once when both kinds are waiting", async () => {
-        const element = await mount();
-        await changeTone(element, 0.6);
-        expectLoading(element, false);
-
-        await openVarietyView(element);
-        await changeWindow(element, 2);
-
-        expectLoading(element, true);
-      });
-
-      it("stays on for a newer ranking change", async () => {
+      it("keeps the message for a newer change made during a run", async () => {
         const finish = holdRun();
         holdRun();
         const element = await mount();
@@ -6032,14 +6116,14 @@ describe("SettingsPage", () => {
         await after(SOURCING_PAUSE_MS);
 
         await changeTone(element, 0.7);
-        expectLoading(element, true);
+        expectBuilding(element, true);
         await finish();
         await after(RANKING_PAUSE_MS);
 
-        expectLoading(element, true);
+        expectBuilding(element, true);
       });
 
-      it("ends when the posts start moving, not when they stop", async () => {
+      it("holds the message until the posts land", async () => {
         const element = await mount();
         let finishMoving: (() => void) | undefined;
         animation(element).mockReturnValue(
@@ -6052,13 +6136,10 @@ describe("SettingsPage", () => {
         await after(SOURCING_PAUSE_MS);
 
         expect(animation(element)).toHaveBeenCalledOnce();
-        expect(overlay(element)).toBe(false);
-        // The message holds until the posts land.
-        expect(status(element)).toBe(BUILDING);
-        expect(announced(element)).toBe(BUILDING);
+        expectBuilding(element, true);
         finishMoving?.();
         await after(0);
-        expect(status(element)).not.toBe(BUILDING);
+        expectBuilding(element, false);
       });
 
       it("keeps the message when a newer change waits as the posts land", async () => {
@@ -6082,61 +6163,63 @@ describe("SettingsPage", () => {
         expect(status(element)).not.toBe(BUILDING);
       });
 
-      it("counts a ranking change made while posts move from that change", async () => {
-        const element = await mount();
-        animation(element).mockReturnValueOnce(new Promise<void>(() => undefined));
-        await changeWindow(element, 2);
-        await after(SOURCING_PAUSE_MS);
-        holdRun();
-
-        await changeTone(element, 0.7);
-        await after(RANKING_LOADING_DELAY_MS - 1);
-        expect(overlay(element)).toBe(false);
-        expect(status(element)).toBe(BUILDING);
-        await after(1);
-        expectLoading(element, true);
-      });
-
-      it("ends when the run fails", async () => {
+      it("goes back to the feed's message when the run fails", async () => {
         store.preview.mockRejectedValue(new Error("network failed"));
         const element = await mount();
         await changeWindow(element, 2);
 
         await after(SOURCING_PAUSE_MS);
 
-        expectLoading(element, false);
+        expectBuilding(element, false);
         expect(announced(element)).toBe("");
         expect(previewErrors(element)).toBe(1);
       });
 
-      it("loads at once for a ranking change while a failed window change waits", async () => {
+      it("says it is building again for a change after a failed run", async () => {
         store.preview.mockRejectedValueOnce(new Error("network failed"));
         const element = await mount();
         await changeWindow(element, 2);
         await after(SOURCING_PAUSE_MS);
-        expectLoading(element, false);
+        expectBuilding(element, false);
         holdRun();
 
         await changeTone(element, 0.7);
 
-        expectLoading(element, true);
+        expectBuilding(element, true);
       });
 
-      it("ends when the posts cannot be moved", async () => {
+      it("says it is building when a rejected change leaves an earlier one to preview", async () => {
+        const saves = controlSaves();
+        store.preview.mockRejectedValueOnce(new Error("network failed"));
+        const element = await mount();
+        await changeWindow(element, 2);
+        await saves.finish(0, true);
+        await after(SOURCING_PAUSE_MS);
+        expectBuilding(element, false);
+        holdRun();
+
+        await changeTone(element, 0.7);
+        await saves.finish(1, false);
+
+        expect(runs()).toBe(2);
+        expectBuilding(element, true);
+      });
+
+      it("goes back when the posts cannot be moved", async () => {
         const element = await mount();
         animation(element).mockRejectedValue(new Error("no animation"));
         await changeWindow(element, 2);
 
         await after(SOURCING_PAUSE_MS);
 
-        expectLoading(element, false);
+        expectBuilding(element, false);
         expect(announced(element)).toBe("");
       });
 
       it.each([
         ["during the pause", 100],
         ["while its run waits for it", SOURCING_PAUSE_MS],
-      ])("ends when the save fails %s", async (_name, wait) => {
+      ])("goes back when the save fails %s", async (_name, wait) => {
         const saves = controlSaves();
         const element = await mount();
         await changeWindow(element, 2);
@@ -6144,22 +6227,22 @@ describe("SettingsPage", () => {
 
         await saves.finish(0, false);
 
-        expectLoading(element, false);
+        expectBuilding(element, false);
         expect(announced(element)).toBe("");
       });
 
-      it("does not count a rejected ranking change after all", async () => {
+      it("goes back at once when a ranking change cannot be saved", async () => {
         const saves = controlSaves();
         const element = await mount();
         await changeTone(element, 0.6);
+        expectBuilding(element, true);
 
         await saves.finish(0, false);
-        await after(RANKING_LOADING_DELAY_MS);
 
-        expectLoading(element, false);
+        expectBuilding(element, false);
       });
 
-      it("stays on while an earlier change still waits for a preview", async () => {
+      it("keeps the message while an earlier change still waits for a preview", async () => {
         const saves = controlSaves();
         holdRun();
         const element = await mount();
@@ -6171,10 +6254,10 @@ describe("SettingsPage", () => {
         await saves.finish(0, true);
 
         expect(runs()).toBe(1);
-        expectLoading(element, true);
+        expectBuilding(element, true);
       });
 
-      it("loads at once for a run started by Retry", async () => {
+      it("says it is building at once on Retry", async () => {
         store.preview.mockRejectedValueOnce(new Error("network failed"));
         const element = await mount();
         await changeTone(element, 0.6);
@@ -6183,26 +6266,19 @@ describe("SettingsPage", () => {
 
         find(element, ".preview-error button").click();
         await after(0);
-        expectLoading(element, true);
+        expectBuilding(element, true);
 
         await finish();
-        expectLoading(element, false);
+        expectBuilding(element, false);
       });
 
-      it("shows the status line and loading below 1024 px too", async () => {
+      it("shows the message below 1024 px too", async () => {
         usePhoneWidth();
         const element = await mount();
 
         await changeWindow(element, 2);
 
-        expect(status(element)).toBe(BUILDING);
-        expect(overlay(element)).toBe(true);
-      });
-
-      it("keeps the status line under no overlay, and the Why screen above it", () => {
-        const css = settingsPageStyles.cssText;
-        expect(css).toMatch(/\.preview-generation-overlay\s*\{[^}]*z-index:\s*2/s);
-        expect(css).toMatch(/\.why-layer\s*\{[^}]*z-index:\s*3/s);
+        expectBuilding(element, true);
       });
 
       // Only what the movement line counts: which posts, in what order.
@@ -6232,9 +6308,9 @@ describe("SettingsPage", () => {
           await after(SOURCING_PAUSE_MS);
 
           expect(announced(element)).toBe(text);
-          // A change empties the announcer, so the same words are new again.
+          // A change takes the result away, so the same words are new again.
           await changeTone(element, 0.7);
-          expect(announced(element)).toBe("");
+          expect(announced(element)).toBe(BUILDING);
           await after(RANKING_PAUSE_MS);
           expect(announced(element)).toBe(text);
           expect(status(element)).not.toContain(BUILDING);
