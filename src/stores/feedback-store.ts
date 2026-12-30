@@ -1,5 +1,6 @@
 import type { FeedbackSurface } from "../config/runtime-config";
 import { ALGORITHMS, type AlgorithmId } from "../constants/algorithms";
+import { latestFeedSummary } from "../models/feed-debug-snapshot";
 import { buildFeedbackRecord } from "../services/feedback/feedback-record";
 import {
   FeedbackRecordError,
@@ -197,12 +198,7 @@ export class FeedbackStore {
     const filtering = requestId
       ? this.root.feedStore.filteringCountsByRequest[requestId]
       : undefined;
-    const latestSummaryForFeed = this.root.feedStore.feedList
-      .filter((feed) => feed.feedName === feedName)
-      .reduce<(typeof this.root.feedStore.feedList)[number] | undefined>(
-        (latest, feed) => (!latest || feed.generatedAt > latest.generatedAt ? feed : latest),
-        undefined,
-      );
+    const latestSummaryForFeed = latestFeedSummary(this.root.feedStore.feedList, feedName);
     const apiReleaseSha =
       (requestId ? summary?.apiReleaseSha : latestSummaryForFeed?.apiReleaseSha) ?? null;
     const snapshot: FeedbackSnapshotContext | null =

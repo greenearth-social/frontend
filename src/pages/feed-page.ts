@@ -13,7 +13,7 @@ import "../components/source-mix-card";
 import "../components/pagination-control";
 import "../components/why-this-post";
 import type { FeedTabs } from "../components/feed-tabs";
-import type { FeedItemView } from "../models/feed-debug-snapshot";
+import { latestFeedSummary, type FeedItemView } from "../models/feed-debug-snapshot";
 import { BLOCK_CHECK_WARNING } from "../models/feed-empty-state";
 import type { ExplainContext } from "../models/post-explanation";
 import { sourceMix } from "../models/source-mix";
@@ -611,12 +611,7 @@ export class FeedPage extends MobxLitElement {
 
     const feedName = store.uiStore.selectedAlgorithm ?? "your-feed";
     const feedList = Array.isArray(store.feedStore.feedList) ? store.feedStore.feedList : [];
-    const latestKnown = feedList
-      .filter((feed) => feed.feedName === feedName)
-      .reduce<(typeof feedList)[number] | undefined>(
-        (best, feed) => (!best || feed.generatedAt > best.generatedAt ? feed : best),
-        undefined,
-      );
+    const latestKnown = latestFeedSummary(feedList, feedName);
     this._lifecycleSyncPending = false;
     const sync = store.feedStore
       .refreshFeedIfNew(feedName, latestKnown?.requestId ?? null)

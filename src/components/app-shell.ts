@@ -7,6 +7,7 @@ import { html } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { getRootStore } from "../main";
 import { ALGORITHMS, feedAnalyticsProperties, type AlgorithmId } from "../constants/algorithms";
+import { latestFeedSummary } from "../models/feed-debug-snapshot";
 import type { RootStore } from "../stores/root-store";
 import {
   feedScopedPath,
@@ -504,11 +505,7 @@ export class AppShell extends MobxLitElement {
     if (!store) return;
     if (store.uiStore.selectedAlgorithm === id) return;
     store.uiStore.setSelectedAlgorithm(id);
-    const matches = store.feedStore.feedList.filter((f) => f.feedName === id);
-    const match = matches.reduce<(typeof matches)[0] | undefined>(
-      (best, f) => (!best || f.generatedAt > best.generatedAt ? f : best),
-      undefined,
-    );
+    const match = latestFeedSummary(store.feedStore.feedList, id);
     if (match) {
       void store.feedStore.loadFeedDetail(match.requestId);
     } else {

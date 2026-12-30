@@ -5,7 +5,7 @@ import type {
   FilteringCounts,
   GeneratorDiagnostic,
 } from "../models/feed-debug-snapshot";
-import { topRecordedRankScore, transformFeedItems } from "../models/feed-debug-snapshot";
+import { latestFeedSummary, topRecordedRankScore, transformFeedItems } from "../models/feed-debug-snapshot";
 import type { AlgorithmId } from "../constants/algorithms";
 import type { RootStore } from "./root-store";
 
@@ -199,12 +199,7 @@ export class FeedStore {
       if (options?.feedName !== undefined && this.root.uiStore.selectedAlgorithm !== currentAlgo)
         return;
 
-      const latestForAlgo = this.feedList
-        .filter((f) => f.feedName === currentAlgo)
-        .reduce<FeedSummary | undefined>(
-          (best, f) => (!best || f.generatedAt > best.generatedAt ? f : best),
-          undefined,
-        );
+      const latestForAlgo = latestFeedSummary(this.feedList, currentAlgo);
       if (latestForAlgo) {
         await this.loadFeedDetail(latestForAlgo.requestId);
       } else {
@@ -242,12 +237,7 @@ export class FeedStore {
       );
       this.feedList = response.feeds ?? [];
       this.feedListLoadState = "loaded";
-      const latest = this.feedList
-        .filter((feed) => feed.feedName === feedName)
-        .reduce<FeedSummary | undefined>(
-          (best, feed) => (!best || feed.generatedAt > best.generatedAt ? feed : best),
-          undefined,
-        );
+      const latest = latestFeedSummary(this.feedList, feedName);
 
       if (!latest && currentRequestBelongsToFeed && this.root.uiStore.selectedAlgorithm === feedName) {
         // A successful list response is authoritative. This notably removes a
