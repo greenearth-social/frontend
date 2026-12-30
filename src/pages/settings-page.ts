@@ -46,6 +46,7 @@ import {
   originsFor,
   type SettingsHistoryEntry,
 } from "./settings-patch";
+import { renderLabelRow, renderTitleButton, type OpenHelp } from "./settings-page-labels";
 import { settingsPageStyles } from "./settings-page.styles";
 import {
   MAX_PROMPT_CHARS,
@@ -239,6 +240,9 @@ export class SettingsPage extends MobxLitElement {
   private settledPhase: "idle" | "complete" = "idle";
   private arrivalStarted = false;
   private arrivalTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly openHelp: OpenHelp = (nodeId, trigger) => {
+    this.#openNode(nodeId, trigger);
+  };
   private readonly handleFrontendLeft = (): void => {
     this.#cancelScheduledBaselineSync();
   };
@@ -925,9 +929,10 @@ export class SettingsPage extends MobxLitElement {
     if (this.selectedAlgorithm === "your-feed") return this.#renderSourceDial(weights);
     return html`
       <div class="control-card source-card fixed-source">
-        ${this.#titleButton(
+        ${renderTitleButton(
           this.selectedAlgorithm === "random" ? "random" : "following",
           this.selectedAlgorithm === "random" ? "Random" : "Following",
+          this.openHelp,
         )}
       </div>
     `;
@@ -939,7 +944,7 @@ export class SettingsPage extends MobxLitElement {
     return html`
       <div class="tune-row source-dial-card">
         <div class="control-label-row">
-          ${this.#titleButton("source", "Source")}
+          ${renderTitleButton("source", "Source", this.openHelp)}
           <span class="control-value">
             <button
               class="source-value-link"
@@ -1483,7 +1488,12 @@ export class SettingsPage extends MobxLitElement {
         class="control-card source-card source-slider-card ${key === "llm" ? "prompt-card" : ""} ${inactive ? "inactive" : ""} ${thinking ? "thinking" : ""}"
         aria-busy=${thinking ? "true" : "false"}
       >
-        ${this.#labelRow(nodeId, label, `${String(Math.round(weights[key] * 100))}%`)}
+        ${renderLabelRow(
+          nodeId,
+          label,
+          `${String(Math.round(weights[key] * 100))}%`,
+          this.openHelp,
+        )}
         ${key === "llm" ? this.#renderPromptEditor() : ""}
         <div class="source-slider-main">
           <icon-range-slider
@@ -1514,7 +1524,7 @@ export class SettingsPage extends MobxLitElement {
   #renderRankingRows(purpose: number, politics: number): TemplateResult {
     return html`
       <div class="tune-row tone-card">
-        ${this.#labelRow("tone", "Tone", formatTone(purpose))}
+        ${renderLabelRow("tone", "Tone", formatTone(purpose), this.openHelp)}
         <icon-range-slider
           min="0"
           max="1"
@@ -1607,7 +1617,7 @@ export class SettingsPage extends MobxLitElement {
       <section class="section section-time-window">
         <h2 class="section-title">Time window</h2>
         <div class="control-card">
-          ${this.#labelRow("time_window", "Show posts from", valueText)}
+          ${renderLabelRow("time_window", "Show posts from", valueText, this.openHelp)}
           <icon-range-slider
             min="0"
             max="5"
@@ -1636,10 +1646,11 @@ export class SettingsPage extends MobxLitElement {
           ${
             this.#supportsControl("author_penalty")
               ? html`<div class="control-card penalty-card">
-                  ${this.#labelRow(
+                  ${renderLabelRow(
                     "repeated_author",
                     "Same person again",
                     formatPenalty(authorPenalty),
+                    this.openHelp,
                   )}
                   <icon-range-slider
                     min="0"
@@ -1662,10 +1673,11 @@ export class SettingsPage extends MobxLitElement {
           ${
             this.#supportsControl("topic_penalty")
               ? html`<div class="control-card penalty-card">
-                  ${this.#labelRow(
+                  ${renderLabelRow(
                     "repeated_topic",
                     "Same topic again",
                     formatPenalty(topicPenalty),
+                    this.openHelp,
                   )}
                   <icon-range-slider
                     min="0"
@@ -1711,7 +1723,7 @@ export class SettingsPage extends MobxLitElement {
   #renderPolitics(politics: number): TemplateResult {
     return html`
       <div class="tune-row politics-card">
-        ${this.#labelRow("politics", "Politics", formatPolitics(politics))}
+        ${renderLabelRow("politics", "Politics", formatPolitics(politics), this.openHelp)}
         <div class="politics-control">
           <icon-range-slider
             min="0"
@@ -1730,33 +1742,6 @@ export class SettingsPage extends MobxLitElement {
           ></icon-range-slider>
         </div>
       </div>
-    `;
-  }
-
-  // The slider announces its value itself, so the visible copy is hidden from
-  // screen readers.
-  #labelRow(nodeId: string, label: string, valueText: string): TemplateResult {
-    return html`
-      <div class="control-label-row">
-        ${this.#titleButton(nodeId, label)}
-        <span class="control-value" aria-hidden="true">${valueText}</span>
-      </div>
-    `;
-  }
-
-  #titleButton(nodeId: string, label: string): TemplateResult {
-    return html`
-      <button
-        class="component-title"
-        type="button"
-        aria-label=${`Learn more about ${label}`}
-        @click=${(event: Event) => {
-          this.#openNode(nodeId, event.currentTarget as HTMLElement);
-        }}
-      >
-        <span class="component-title-text">${label}</span>
-        <span class="info-icon" aria-hidden="true">i</span>
-      </button>
     `;
   }
 
