@@ -46,15 +46,11 @@ import {
   type SettingsHistoryEntry,
 } from "./settings-patch";
 import { renderLabelRow, type OpenHelp } from "./settings-page-labels";
+import { renderRankingRows } from "./settings-page-ranking";
 import { renderCandidateSection, renderSourcesView } from "./settings-page-sources";
 import { renderVarietyRow, renderVarietyView } from "./settings-page-variety";
 import { settingsPageStyles } from "./settings-page.styles";
-import {
-  MAX_PROMPT_CHARS,
-  SETTINGS_NODES,
-  formatPolitics,
-  formatTone,
-} from "./settings-page-config";
+import { MAX_PROMPT_CHARS, SETTINGS_NODES } from "./settings-page-config";
 
 function getSettingsPreviewStore(): SettingsPreviewStore | undefined {
   const root = getRootStore() as
@@ -1373,29 +1369,31 @@ export class SettingsPage extends MobxLitElement {
     `;
   }
 
-  // Tone and Politics sit in the flat list as two plain rows, no box or heading.
   #renderRankingRows(purpose: number, politics: number): TemplateResult {
-    return html`
-      <div class="tune-row tone-card">
-        ${renderLabelRow("tone", "Tone", formatTone(purpose), this.openHelp)}
-        <icon-range-slider
-          min="0"
-          max="1"
-          step="0.01"
-          .value=${purpose}
-          .valueText=${formatTone(purpose)}
-          ariaLabel="Tone"
-          ?disabled=${this.#settingsBusy()}
-          @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-            this.previewPurpose = event.detail.value;
-          }}
-          @slider-change=${(event: CustomEvent<{ value: number }>) => {
-            this.#commitPurpose(event.detail.value);
-          }}
-        ></icon-range-slider>
-      </div>
-      ${this.#supportsControl("politics") ? this.#renderPolitics(politics) : ""}
-    `;
+    return renderRankingRows({
+      purpose: {
+        value: purpose,
+        onPreview: (value) => {
+          this.previewPurpose = value;
+        },
+        onCommit: (value) => {
+          this.#commitPurpose(value);
+        },
+      },
+      politics: this.#supportsControl("politics")
+        ? {
+            value: politics,
+            onPreview: (value) => {
+              this.previewPolitics = value;
+            },
+            onCommit: (value) => {
+              this.#commitPolitics(value);
+            },
+          }
+        : null,
+      busy: this.#settingsBusy(),
+      onOpenHelp: this.openHelp,
+    });
   }
 
   #renderVarietyRow(): TemplateResult {
@@ -1459,31 +1457,6 @@ export class SettingsPage extends MobxLitElement {
     return (
       getRootStore()?.preferencesStore.supportsControl(this.selectedAlgorithm, control) ?? false
     );
-  }
-
-  #renderPolitics(politics: number): TemplateResult {
-    return html`
-      <div class="tune-row politics-card">
-        ${renderLabelRow("politics", "Politics", formatPolitics(politics), this.openHelp)}
-        <div class="politics-control">
-          <icon-range-slider
-            min="0"
-            max="2"
-            step="0.5"
-            .value=${politics}
-            .valueText=${formatPolitics(politics)}
-            ariaLabel="Politics multiplier"
-            ?disabled=${this.#settingsBusy()}
-            @slider-preview=${(event: CustomEvent<{ value: number }>) => {
-              this.previewPolitics = event.detail.value;
-            }}
-            @slider-change=${(event: CustomEvent<{ value: number }>) => {
-              this.#commitPolitics(event.detail.value);
-            }}
-          ></icon-range-slider>
-        </div>
-      </div>
-    `;
   }
 
   // Drops one query param from the hash without adding a history entry, so a
