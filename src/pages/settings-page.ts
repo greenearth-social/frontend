@@ -46,6 +46,7 @@ import {
   type SettingsHistoryEntry,
 } from "./settings-patch";
 import { renderLabelRow, type OpenHelp } from "./settings-page-labels";
+import { renderPresetTiles } from "./settings-page-presets";
 import { renderRankingRows } from "./settings-page-ranking";
 import { renderCandidateSection, renderSourcesView } from "./settings-page-sources";
 import { renderVarietyRow, renderVarietyView } from "./settings-page-variety";
@@ -60,14 +61,6 @@ function getSettingsPreviewStore(): SettingsPreviewStore | undefined {
     | null;
   return root?.settingsPreviewStore;
 }
-
-// Tile copy and icons live here; the values come from the api.
-const PRESET_TILES: Record<PresetKey, { name: string; line: string; icon: string }> = {
-  calmer: { name: "Calmer", line: "Less heat, fewer repeats", icon: "preset-calmer" },
-  people: { name: "My people", line: "Mostly who you follow", icon: "preset-people" },
-  ideas: { name: "New ideas", line: "Fresh voices, thoughtful", icon: "preset-ideas" },
-  balanced: { name: "Balanced", line: "MySky's default", icon: "preset-balanced" },
-};
 
 const REORDER_FAILED = "Preview could not be reordered. Please try again.";
 
@@ -773,33 +766,15 @@ export class SettingsPage extends MobxLitElement {
     const presets = store?.presetsFor(this.selectedAlgorithm) ?? [];
     if (!store || presets.length === 0) return "";
     const selected = store.presetFor(this.selectedAlgorithm);
-    return html`
-      <div class="preset-section">
-        <h2 class="preset-heading" id="preset-heading">What do you want more of?</h2>
-        <div class="preset-grid" role="group" aria-labelledby="preset-heading">
-          ${presets.map(({ key }) => {
-            const tile = PRESET_TILES[key];
-            return html`
-              <button
-                class="preset-tile"
-                type="button"
-                data-preset=${key}
-                aria-pressed=${selected === key ? "true" : "false"}
-                ?disabled=${this.#settingsBusy()}
-                @click=${() => {
-                  void this.#applyPreset(key, "preset");
-                }}
-              >
-                <wa-icon library="app" name=${tile.icon} aria-hidden="true"></wa-icon>
-                <span>${tile.name}</span>
-                <span class="preset-tile-line">${tile.line}</span>
-              </button>
-            `;
-          })}
-        </div>
-        <p class="preset-status" role="status">${this.presetStatus}</p>
-      </div>
-    `;
+    return renderPresetTiles({
+      presets,
+      selected,
+      busy: this.#settingsBusy(),
+      status: this.presetStatus,
+      onPick: (key) => {
+        void this.#applyPreset(key, "preset");
+      },
+    });
   }
 
   // Sends the api's definition unchanged, so a Prompt share goes to 0.
