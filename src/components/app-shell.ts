@@ -417,11 +417,7 @@ export class AppShell extends MobxLitElement {
       this.requestUpdate();
       if (path !== route.path) {
         // A valid preset stays in the hash, so the sign-in return route has it.
-        window.history.replaceState(
-          window.history.state,
-          "",
-          `${window.location.pathname}${window.location.search}#${route.path}${keptRouteQuery(route.page, this._routeQuery)}`,
-        );
+        this.#replaceHash(`${route.path}${keptRouteQuery(route.page, this._routeQuery)}`);
       }
       return;
     }
@@ -433,11 +429,7 @@ export class AppShell extends MobxLitElement {
       path: feedScopedPath("feed", store.uiStore.selectedAlgorithm ?? "your-feed"),
     };
     if (path !== route.path) {
-      window.history.replaceState(
-        window.history.state,
-        "",
-        `${window.location.pathname}${window.location.search}#${route.path}${keptRouteQuery(route.page, this._routeQuery)}`,
-      );
+      this.#replaceHash(`${route.path}${keptRouteQuery(route.page, this._routeQuery)}`);
     }
 
     this._currentRoute = route.path;
@@ -500,6 +492,15 @@ export class AppShell extends MobxLitElement {
     this.#updateRoute();
   }
 
+  // Changes the address without a new history entry or a hashchange event.
+  #replaceHash(path: string): void {
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${window.location.search}#${path}`,
+    );
+  }
+
   #syncSelectedAlgorithm(id: AlgorithmId): void {
     const store = getRootStore();
     if (!store) return;
@@ -526,11 +527,7 @@ export class AppShell extends MobxLitElement {
     if (store) {
       await store.authStore.signOut();
     }
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${window.location.pathname}${window.location.search}#/feed`,
-    );
+    this.#replaceHash("/feed");
     this._currentRoute = "/feed";
     this._currentPage = "feed";
     this._currentFeed = "your-feed";
@@ -584,11 +581,7 @@ export class AppShell extends MobxLitElement {
         auth_method: "bluesky_oauth",
         return_route: sanitizedReturnRoute,
       });
-      window.history.replaceState(
-        window.history.state,
-        "",
-        `${window.location.pathname}${window.location.search}#${sanitizedReturnRoute}${keptQuery}`,
-      );
+      this.#replaceHash(`${sanitizedReturnRoute}${keptQuery}`);
       this.#updateRoute();
     } catch {
       this.#recoverFromAuthFailure("token_exchange_failed");
@@ -606,11 +599,7 @@ export class AppShell extends MobxLitElement {
       : category === "access_denied"
         ? AUTH_CANCELED_MESSAGE
         : AUTH_FAILED_MESSAGE;
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${window.location.pathname}${window.location.search}#/feed`,
-    );
+    this.#replaceHash("/feed");
     this._currentRoute = "/feed";
     this._currentPage = "feed";
     this._currentFeed = "your-feed";
