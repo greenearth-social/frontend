@@ -168,6 +168,18 @@ function renderPreviewProgress(label: string): TemplateResult {
   `;
 }
 
+// The butterfly over the posts while a feed is built. It fades out once the
+// posts start moving. The header message already says it to a screen reader.
+function renderBuildingBadge(leaving: boolean): TemplateResult {
+  return html`
+    <div class="preview-badge ${leaving ? "leaving" : ""}" aria-hidden="true">
+      <span class="preview-badge-circle">
+        <img src="/assets/slider/butterfly-slider.png" alt="" width="42" height="42" />
+      </span>
+    </div>
+  `;
+}
+
 // The four sources on the "Where posts come from" screen, in feed order. The
 // colours are the same data tokens the source badges use.
 const SOURCE_ROWS: readonly {
@@ -290,7 +302,7 @@ export class SettingsPage extends MobxLitElement {
   /** The run that is fetching or waiting its turn on this page. */
   private activeRun: number | null = null;
   /** The accepted list the posts are moving to, until the store takes it. */
-  private movement: GeneratedSettingsPreview | null = null;
+  @state() private movement: GeneratedSettingsPreview | null = null;
   /** The phase to go back to when nothing is running or moving. */
   private settledPhase: "idle" | "complete" = "idle";
   private arrivalStarted = false;
@@ -767,6 +779,11 @@ export class SettingsPage extends MobxLitElement {
                 ></settings-feed-preview>
               </div>
             </div>
+            ${
+              this.buildingShown && whyItem === null
+                ? renderBuildingBadge(this.movement !== null)
+                : ""
+            }
             ${
               whyItem && previewStore && root
                 ? html`<div

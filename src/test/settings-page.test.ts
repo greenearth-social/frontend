@@ -6047,6 +6047,7 @@ describe("SettingsPage", () => {
           await changeWindow(element, 2);
           await after(SOURCING_PAUSE_MS);
           expect(find(element, ".feed-scroll").hasAttribute("inert")).toBe(false);
+          expect(element.shadowRoot?.querySelector(".preview-badge")).not.toBeNull();
 
           element.shadowRoot
             ?.querySelector("settings-feed-preview")
@@ -6060,6 +6061,7 @@ describe("SettingsPage", () => {
           await after(0);
 
           expect(element.shadowRoot?.querySelector("why-this-post")).not.toBeNull();
+          expect(element.shadowRoot?.querySelector(".preview-badge")).toBeNull();
           expectBuilding(element, true);
         } finally {
           // Let the list's last render happen while it is still stubbed.
@@ -6161,6 +6163,101 @@ describe("SettingsPage", () => {
         await after(RANKING_PAUSE_MS);
         expect(runs()).toBe(2);
         expect(status(element)).not.toBe(BUILDING);
+      });
+
+      const badge = (element: SettingsElement) =>
+        element.shadowRoot?.querySelector(".preview-badge") ?? null;
+      const holdMove = (element: SettingsElement): (() => Promise<void>) => {
+        let finish: (() => void) | undefined;
+        animation(element).mockReturnValueOnce(
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+        );
+        return async () => {
+          finish?.();
+          await after(0);
+        };
+      };
+
+      it("shows the badge at once after a change, and not before", async () => {
+        const element = await mount();
+        expect(badge(element)).toBeNull();
+
+        await changeTone(element, 0.6);
+
+        expect(badge(element)?.parentElement?.classList).toContain("preview-viewport");
+        expect(badge(element)?.getAttribute("aria-hidden")).toBe("true");
+        expect(badge(element)?.classList).not.toContain("leaving");
+        expect(badge(element)?.querySelector("img")?.getAttribute("alt")).toBe("");
+      });
+
+      it("fades the badge out while the posts move, then removes it", async () => {
+        const element = await mount();
+        const land = holdMove(element);
+        await changeWindow(element, 2);
+        await after(SOURCING_PAUSE_MS);
+
+        expect(badge(element)?.classList).toContain("leaving");
+
+        await land();
+        expect(badge(element)).toBeNull();
+      });
+
+      it("brings the badge back for a run that waited for the posts to land", async () => {
+        const element = await mount();
+        const land = holdMove(element);
+        await changeWindow(element, 2);
+        await after(SOURCING_PAUSE_MS);
+        holdRun();
+        await changeTone(element, 0.7);
+        await after(RANKING_PAUSE_MS);
+        expect(runs()).toBe(2);
+        expect(badge(element)?.classList).toContain("leaving");
+
+        await land();
+
+        expect(badge(element)).not.toBeNull();
+        expect(badge(element)?.classList).not.toContain("leaving");
+      });
+
+      it("removes the badge when a run fails, and shows it again on Retry", async () => {
+        store.preview.mockRejectedValueOnce(new Error("network failed"));
+        const element = await mount();
+        await changeWindow(element, 2);
+        await after(SOURCING_PAUSE_MS);
+        expect(badge(element)).toBeNull();
+        holdRun();
+
+        find(element, ".preview-error button").click();
+        await after(0);
+
+        expect(badge(element)).not.toBeNull();
+      });
+
+      it("removes the badge when the save fails", async () => {
+        const saves = controlSaves();
+        const element = await mount();
+        await changeWindow(element, 2);
+        expect(badge(element)).not.toBeNull();
+
+        await saves.finish(0, false);
+
+        expect(badge(element)).toBeNull();
+      });
+
+      it("keeps the badge out of the way of clicks, and still with reduced motion", () => {
+        const css = settingsPageStyles.cssText;
+        expect(css).toMatch(/\.preview-badge\s*\{[^}]*pointer-events:\s*none/);
+        // The fade is on the way out only, so the badge appears and returns at once.
+        expect(css).toMatch(
+          /\.preview-badge\.leaving\s*\{\s*opacity:\s*0;\s*transition:\s*opacity 260ms/,
+        );
+        expect(/\.preview-badge\s*\{([^}]*)\}/.exec(css)?.[1]).not.toContain("transition");
+        expect(css).toMatch(/\.preview-badge img\s*\{[^}]*preview-badge-breathe 900ms/);
+        expect(css).toMatch(
+          /prefers-reduced-motion: reduce[\s\S]*\.preview-badge img\s*\{\s*animation:\s*none/,
+        );
       });
 
       it("goes back to the feed's message when the run fails", async () => {
