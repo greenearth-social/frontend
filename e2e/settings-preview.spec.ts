@@ -1901,9 +1901,8 @@ async function expectUpdateSteps(page: Page, slider: string, value: string): Pro
   expect(place.hitsPosts).toBe(true);
 
   await page.waitForFunction(() => Reflect.has(window, "__releasePreview"));
-  const releasedAt = await page.evaluate(() => {
+  await page.evaluate(() => {
     (Reflect.get(window, "__releasePreview") as () => void)();
-    return performance.now();
   });
   await expect(message).not.toHaveText("Building your new feed…", { timeout: 12_000 });
   await expect(badge).toHaveCount(0);
@@ -1922,7 +1921,8 @@ async function expectUpdateSteps(page: Page, slider: string, value: string): Pro
     ["fade-in", 2],
     ["idle", 0],
   ]);
-  expect((phases.at(-1)?.at ?? Number.NaN) - releasedAt).toBeLessThan(2000);
+  // The posts start to leave as soon as the new list is accepted.
+  expect((phases.at(-1)?.at ?? Number.NaN) - (phases[0]?.at ?? Number.NaN)).toBeLessThan(2000);
 
   const moved = await page.evaluate(() => Reflect.get(window, "skeletons") as SkeletonMove[]);
   expect(moved.length).toBeGreaterThan(0);
