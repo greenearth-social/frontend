@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FeedItemView } from "../models/feed-debug-snapshot";
 import {
-  deletionCascadeDelay,
   previewPageTransition,
   movementChip,
   PREVIEW_ANIMATION_TIMINGS,
@@ -535,40 +534,32 @@ describe("settings feed post card", () => {
 });
 
 describe("settings feed movement presentation", () => {
-  it("uses the 1.5x animation timings and has no reduced-motion timing", () => {
+  it("settles in under 2 seconds and has no reduced-motion timing", () => {
     expect(PREVIEW_ANIMATION_TIMINGS).toEqual({
-      fadeOut: 450,
-      fadeOutStagger: 225,
-      move: 1550,
-      fadeIn: 450,
-      fadeInStagger: 225,
+      fadeOut: 260,
+      move: 700,
+      fadeIn: 260,
+      fadeInStagger: 120,
     });
     expect(SettingsFeedPreview.styles.cssText).not.toContain("80ms");
     expect(SettingsFeedPreview.styles.cssText).toMatch(
       /prefers-reduced-motion: reduce\)\s*\{\s*\.card\s*\{\s*transition:\s*none/,
     );
-    expect(SettingsFeedPreview.styles.cssText).toContain("opacity 450ms ease");
+    expect(SettingsFeedPreview.styles.cssText).toContain("opacity 260ms ease");
+    expect(SettingsFeedPreview.styles.cssText).toContain("animation: bones-in 260ms ease both");
+    expect(SettingsFeedPreview.styles.cssText).toContain("animation: bones-out 260ms ease both");
     expect(SettingsFeedPreview.styles.cssText).toContain(
-      "transition-delay: var(--removal-delay, 0ms)",
+      "animation: bone-shimmer 1300ms linear infinite",
     );
-    expect(SettingsFeedPreview.styles.cssText).toContain("animation: reveal-card 450ms ease both");
     expect(SettingsFeedPreview.styles.cssText).toContain(
       "animation-delay: var(--reveal-delay, 0ms)",
     );
   });
 
-  it("starts each top-to-bottom deletion fade when the previous fade is halfway done", () => {
-    expect(deletionCascadeDelay(0, 4)).toBe(0);
-    expect(deletionCascadeDelay(1, 4)).toBe(225);
-    expect(deletionCascadeDelay(2, 4)).toBe(450);
-    expect(deletionCascadeDelay(3, 4)).toBe(675);
-  });
-
-  it("starts each top-to-bottom reveal when the previous reveal is halfway done", () => {
-    expect(revealCascadeDelay(0, 4)).toBe(0);
-    expect(revealCascadeDelay(1, 4)).toBe(225);
-    expect(revealCascadeDelay(2, 4)).toBe(450);
-    expect(revealCascadeDelay(3, 4)).toBe(675);
+  it("starts the new posts top to bottom, the last one 120ms after the first", () => {
+    expect([0, 1, 2, 3].map((index) => revealCascadeDelay(index, 4))).toEqual([0, 40, 80, 120]);
+    expect(revealCascadeDelay(19, 20)).toBe(120);
+    expect(revealCascadeDelay(0, 1)).toBe(0);
   });
 
   it("fades departures, moves survivors once to their final slots, then reveals additions", async () => {
@@ -689,7 +680,7 @@ describe("settings feed movement presentation", () => {
     element.items = ["a", "b", "c", "d"].map(item);
     document.body.appendChild(element);
     await element.updateComplete;
-    const fullFade = PREVIEW_ANIMATION_TIMINGS.fadeOut + deletionCascadeDelay(1, 2);
+    const fullFade = PREVIEW_ANIMATION_TIMINGS.fadeOut;
     const rects = stackCards();
 
     try {
@@ -701,7 +692,8 @@ describe("settings feed movement presentation", () => {
       expect(animate).not.toHaveBeenCalled();
 
       await vi.advanceTimersByTimeAsync(1);
-      expect(animate).toHaveBeenCalledTimes(2);
+      // The two posts that stay, and the two skeletons going to the end.
+      expect(animate).toHaveBeenCalledTimes(4);
 
       await vi.runAllTimersAsync();
       await finished;
@@ -987,7 +979,7 @@ describe("settings feed movement presentation", () => {
           (card) => card.dataset.uri,
         ),
       ).toEqual(["c", "a", "b", "new"]);
-      expect(element.shadowRoot?.querySelector(".card.removed, .card.new")).toBeNull();
+      expect(element.shadowRoot?.querySelector(".card.removed, .card.new, .bones")).toBeNull();
     } finally {
       observer.disconnect();
       Object.defineProperty(HTMLElement.prototype, "animate", {
@@ -1169,25 +1161,41 @@ describe("settings feed movement presentation", () => {
 
     // Runs `test` with full motion, recording which cards slide and from where.
     async function withMotion(
-      test: (slides: () => [string | undefined, string][]) => Promise<void>,
+      test: (
+        slides: () => [string | undefined, string][],
+        heights: () => [string | undefined, string[]][],
+        cancels: () => Animation["cancel"][],
+      ) => Promise<void>,
+      finished: () => Promise<void> = () => Promise.resolve(),
     ) {
       vi.useFakeTimers();
       const media = mockReducedMotion(false);
       const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
       const animate = vi.fn(function (this: HTMLElement, frames: Keyframe[]) {
         void frames;
-        return { finished: Promise.resolve(), cancel: vi.fn() } as unknown as Animation;
+        return { finished: finished(), cancel: vi.fn() } as unknown as Animation;
       });
       Object.defineProperty(HTMLElement.prototype, "animate", {
         configurable: true,
         value: animate,
       });
       try {
-        await test(() =>
-          animate.mock.calls.map((call, index) => [
-            (animate.mock.contexts[index] as HTMLElement).dataset.uri,
-            String(call[0][0]?.transform),
-          ]),
+        await test(
+          () =>
+            animate.mock.calls.flatMap((call, index): [string | undefined, string][] => {
+              const transform = call[0][0]?.transform;
+              if (transform === undefined) return [];
+              const element = animate.mock.contexts[index] as HTMLElement;
+              return [[element.dataset.uri, String(transform)]];
+            }),
+          () =>
+            animate.mock.calls.flatMap((call, index): [string | undefined, string[]][] => {
+              if (call[0][0]?.height === undefined) return [];
+              const bones = animate.mock.contexts[index] as HTMLElement;
+              const uri = bones.closest<HTMLElement>("[data-uri]")?.dataset.uri;
+              return [[uri, call[0].map((frame) => String(frame.height))]];
+            }),
+          () => animate.mock.results.map((result) => (result.value as Animation).cancel),
         );
       } finally {
         if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
@@ -1203,6 +1211,171 @@ describe("settings feed movement presentation", () => {
       await pending;
       await element.updateComplete;
     }
+
+    // The rule of the component's CSS that starts with `selector`.
+    const rule = (selector: string) => {
+      const css = SettingsFeedPreview.styles.cssText;
+      const at = css.indexOf(selector);
+      return at === -1 ? "" : css.slice(at, css.indexOf("}", at));
+    };
+    // Moves to `next` and stops once the posts have started to slide.
+    async function startMove(element: SettingsFeedPreview, next: FeedItemView[]) {
+      const pending = element.animateTo(next);
+      await vi.advanceTimersByTimeAsync(PREVIEW_ANIMATION_TIMINGS.fadeOut);
+      await element.updateComplete;
+      // Wrapped: an async function would wait for the movement itself.
+      return { pending };
+    }
+    const card = (element: SettingsFeedPreview, uri: string) => {
+      const found = element.shadowRoot?.querySelector<HTMLElement>(`.card[data-uri="${uri}"]`);
+      if (!found) throw new Error(`No card for ${uri}`);
+      return found;
+    };
+
+    it("turns every leaving post into a skeleton at once, where it is", async () => {
+      await withMotion(async () => {
+        const element = await mountList(["a", "b", "c"].map(item));
+        const pending = element.animateTo(["x", "b", "y"].map(item));
+        await element.updateComplete;
+
+        expect(element.shadowRoot?.querySelector(".feed")?.classList).toContain("fade-out");
+        expect(uris(element)).toEqual(["a", "b", "c"]);
+        expect(uris(element, ".card:has(> .bones)")).toEqual(["a", "c"]);
+        expect(card(element, "a").querySelector(".bones")?.getAttribute("aria-hidden")).toBe(
+          "true",
+        );
+
+        await vi.runAllTimersAsync();
+        await pending;
+        await element.updateComplete;
+        expect(element.shadowRoot?.querySelector(".bones")).toBeNull();
+        element.remove();
+      });
+    });
+
+    it.each([
+      ["tall to short", 300, 100],
+      ["short to tall", 100, 300],
+    ])(
+      "changes only the skeleton's height, showing nothing else of the new post, %s",
+      async (_name, from, to) => {
+        // The slide is held open, to look at the list while it runs.
+        const slides: Array<() => void> = [];
+        const held = () => new Promise<void>((resolve) => slides.push(resolve));
+        await withMotion(async (_slides, heights) => {
+          layout((uri) => (uri === "old" ? from : uri === "new" ? to : 100));
+          const element = await mountList(["old", "b"].map(item));
+
+          const { pending } = await startMove(element, ["new", "b"].map(item));
+
+          expect(heights()).toEqual([["new", [`${String(from)}px`, `${String(to)}px`]]]);
+          const arrived = card(element, "new");
+          expect(arrived.classList).toContain("new");
+          expect(arrived.parentElement?.classList).toContain("move");
+          expect(arrived.lastElementChild?.classList).toContain("bones");
+          // Not clipped when taller than the card, and no border or background of
+          // the card around it when shorter.
+          expect(rule(".move .card.new.linked")).toContain("overflow: visible");
+          expect(rule(".move .card.new.linked")).toContain("border-color: transparent");
+          expect(rule(".move .card.new.linked")).toContain("background: transparent");
+          expect(rule(".move .card.new > :not(.bones)")).toContain("opacity: 0");
+
+          slides.forEach((resolve) => {
+            resolve();
+          });
+          await vi.runAllTimersAsync();
+          await pending;
+          element.remove();
+        }, held);
+      },
+    );
+
+    it("pairs leaving and arriving posts top to bottom", async () => {
+      await withMotion(async (slides) => {
+        layout(() => 100);
+        const element = await mountList(["a", "b", "c", "d"].map(item));
+
+        const { pending } = await startMove(element, ["b", "x", "d", "y"].map(item));
+
+        // "x" starts where "a" was, "y" where "c" was.
+        expect(slides()).toEqual([
+          ["b", "translateY(100px)"],
+          ["x", "translateY(-100px)"],
+          ["d", "translateY(100px)"],
+          ["y", "translateY(-100px)"],
+        ]);
+        await vi.runAllTimersAsync();
+        await pending;
+        element.remove();
+      });
+    });
+
+    it("gives the extra new posts a skeleton at their final place", async () => {
+      await withMotion(async (slides) => {
+        layout(() => 100);
+        const element = await mountList(["a", "b"].map(item));
+
+        const { pending } = await startMove(element, ["x", "b", "y"].map(item));
+
+        expect(uris(element, ".card.new:has(> .bones)")).toEqual(["x", "y"]);
+        expect(slides().map(([uri]) => uri)).toEqual([]);
+        await vi.runAllTimersAsync();
+        await pending;
+        element.remove();
+      });
+    });
+
+    it("sends the extra skeletons to the end, then takes them away", async () => {
+      await withMotion(async (slides) => {
+        layout(() => 100);
+        const element = await mountList(["a", "b", "c", "d"].map(item));
+
+        const { pending } = await startMove(element, ["x", "b"].map(item));
+
+        expect(uris(element)).toEqual(["x", "b", "c", "d"]);
+        expect(uris(element, ".card.removed:has(> .bones)")).toEqual(["c", "d"]);
+        // "c" was third and is still third; "d" likewise.
+        expect(slides()).toEqual([]);
+
+        await vi.runAllTimersAsync();
+        await pending;
+        await element.updateComplete;
+        expect(uris(element)).toEqual(["x", "b"]);
+        expect(element.shadowRoot?.querySelector(".bones")).toBeNull();
+        element.remove();
+      });
+    });
+
+    it("cancels the slide and drops the skeletons when a newer list arrives", async () => {
+      const running: Array<() => void> = [];
+      const held = () => new Promise<void>((resolve) => running.push(resolve));
+      await withMotion(async (slides, heights, cancels) => {
+        layout((uri) => (uri === "a" ? 300 : 100));
+        const element = await mountList(["a", "b", "c"].map(item));
+        const { pending } = await startMove(element, ["x", "b"].map(item));
+
+        const feed = element.shadowRoot?.querySelector(".feed");
+        expect(feed?.classList).toContain("move");
+        expect(slides().map(([uri]) => uri)).toEqual(["b", "c"]);
+        expect(heights().map(([uri]) => uri)).toEqual(["x"]);
+
+        element.items = ["n", "m"].map(item);
+        await element.updateComplete;
+
+        expect(cancels()).toHaveLength(3);
+        for (const cancel of cancels()) expect(cancel).toHaveBeenCalledTimes(1);
+        running.forEach((resolve) => {
+          resolve();
+        });
+        await vi.runAllTimersAsync();
+        await pending;
+
+        expect(uris(element)).toEqual(["n", "m"]);
+        expect(element.shadowRoot?.querySelector(".bones")).toBeNull();
+        expect(element.shadowRoot?.querySelector(".feed")?.className.trim()).toBe("feed idle");
+        element.remove();
+      }, held);
+    });
 
     it("stays on the page and animates that page's posts", async () => {
       await withMotion(async () => {

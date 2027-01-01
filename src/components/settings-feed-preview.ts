@@ -37,24 +37,42 @@ function delay(milliseconds: number): Promise<void> {
 
 export const PREVIEW_PAGE_SIZE = 20;
 
+/** Leaving posts turn into skeletons, then all slide, then the new posts appear. */
 export const PREVIEW_ANIMATION_TIMINGS = {
-  fadeOut: 450,
-  fadeOutStagger: 225,
-  move: 1550,
-  fadeIn: 450,
-  fadeInStagger: 225,
+  fadeOut: 260,
+  move: 700,
+  fadeIn: 260,
+  /** From the first new post appearing to the last one starting. */
+  fadeInStagger: 120,
 } as const;
-
-export function deletionCascadeDelay(index: number, count: number): number {
-  if (count <= 1 || index <= 0) return 0;
-  const boundedIndex = Math.min(index, count - 1);
-  return boundedIndex * PREVIEW_ANIMATION_TIMINGS.fadeOutStagger;
-}
 
 export function revealCascadeDelay(index: number, count: number): number {
   if (count <= 1 || index <= 0) return 0;
   const boundedIndex = Math.min(index, count - 1);
-  return boundedIndex * PREVIEW_ANIMATION_TIMINGS.fadeInStagger;
+  return Math.round((boundedIndex * PREVIEW_ANIMATION_TIMINGS.fadeInStagger) / (count - 1));
+}
+
+/** A post card's shape, laid over a card while its post leaves or arrives. */
+function renderBones() {
+  return html`<div class="bones" aria-hidden="true">
+    <div class="bone-head">
+      <span class="bone bone-avatar"></span>
+      <span class="bone-names">
+        <span class="bone bone-name"></span>
+        <span class="bone bone-handle"></span>
+      </span>
+    </div>
+    <div class="bone-body">
+      <span class="bone bone-text"></span>
+      <span class="bone bone-text short"></span>
+      <span class="bone bone-media"></span>
+    </div>
+    <div class="bone-foot">
+      <span class="bone bone-count"></span>
+      <span class="bone bone-count"></span>
+      <span class="bone bone-pill"></span>
+    </div>
+  </div>`;
 }
 
 export interface PreviewPageTransition {
@@ -221,12 +239,13 @@ export class SettingsFeedPreview extends LitElement {
       padding: 0.75rem;
       border: 1px solid var(--color-bluesky-line);
       border-radius: 0.875rem;
-      background: transparent;
+      /* Solid: posts slide over each other. */
+      background: var(--color-bluesky-bg);
       color: var(--color-bluesky-text);
       font-family: var(--font-bluesky);
       opacity: 1;
       text-decoration: none;
-      transition: opacity 450ms ease;
+      transition: opacity 260ms ease;
       will-change: transform, opacity;
     }
 
@@ -236,7 +255,10 @@ export class SettingsFeedPreview extends LitElement {
 
     .card.linked:hover,
     .card.linked:has(.card-link:focus-visible) {
-      background: var(--color-background-post-hover);
+      background-image: linear-gradient(
+        var(--color-background-post-hover),
+        var(--color-background-post-hover)
+      );
     }
 
     /* The link covers the whole card, so a click anywhere opens the post. The
@@ -501,26 +523,185 @@ export class SettingsFeedPreview extends LitElement {
       font-size: 0.75rem;
     }
 
-    .fade-out .card.removed {
-      opacity: 0;
-      transition-delay: var(--removal-delay, 0ms);
+    /* The skeleton: opaque, over the whole card and its border. It is above the
+       pill and the link, so a tap on it does nothing. */
+    .bones {
+      position: absolute;
+      z-index: 2;
+      top: -1px;
+      right: -1px;
+      left: -1px;
+      display: flex;
+      overflow: hidden;
+      height: calc(100% + 2px);
+      box-sizing: border-box;
+      flex-direction: column;
+      gap: 0.625rem;
+      padding: 0.75rem;
+      border: 1px solid var(--color-bluesky-line);
+      border-radius: 0.875rem;
+      background: var(--color-bluesky-bg);
     }
 
-    .move .card.new {
+    .bones::after {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        100deg,
+        transparent 25%,
+        color-mix(in srgb, var(--color-white) 9%, transparent) 50%,
+        transparent 75%
+      );
+      content: "";
+      transform: translateX(-100%);
+      animation: bone-shimmer 1300ms linear infinite;
+    }
+
+    .bone {
+      display: block;
+      flex: none;
+      border-radius: 0.375rem;
+      background: var(--color-bluesky-line);
+    }
+
+    .bone-head,
+    .bone-foot {
+      display: flex;
+      flex: none;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .bone-avatar {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+    }
+
+    .bone-names {
+      display: grid;
+      gap: 0.5rem;
+    }
+
+    .bone-name {
+      width: 118px;
+      height: 12px;
+    }
+
+    .bone-handle {
+      width: 164px;
+      height: 10px;
+    }
+
+    /* Takes the height left: a short card clips the lines, not the pill. */
+    .bone-body {
+      display: flex;
+      overflow: hidden;
+      min-height: 0;
+      flex: 1 1 0;
+      flex-direction: column;
+      gap: 0.5625rem;
+      container-type: size;
+    }
+
+    .bone-text {
+      height: 11px;
+    }
+
+    .bone-text.short {
+      width: 68%;
+    }
+
+    .bone-media {
+      min-height: 0;
+      flex: 1 1 0;
+      border-radius: 0.5rem;
+    }
+
+    /* Only a tall card has room for media. */
+    @container (max-height: 79px) {
+      .bone-media {
+        display: none;
+      }
+    }
+
+    .bone-foot {
+      gap: 1.25rem;
+    }
+
+    .bone-count {
+      width: 52px;
+      height: 10px;
+    }
+
+    .bone-pill {
+      width: 66px;
+      height: 22px;
+      margin-left: auto;
+      border-radius: 999px;
+    }
+
+    /* Leaving: the skeleton fades in over the old post. */
+    .fade-out .card.removed .bones {
+      animation: bones-in 260ms ease both;
+    }
+
+    /* Staying posts slide over the skeletons. */
+    .move .card,
+    .fade-in .card {
+      z-index: 1;
+    }
+
+    .move .card.new,
+    .move .card.removed,
+    .fade-in .card.removed {
+      z-index: 0;
+    }
+
+    /* A new post shows nothing but its skeleton until it lands. The skeleton
+       starts at the old post's height, which can be more than the card's. */
+    .move .card.new,
+    .move .card.new.linked {
+      overflow: visible;
+      border-color: transparent;
+      background: transparent;
+    }
+
+    .move .card.new > :not(.bones) {
       opacity: 0;
     }
 
-    .fade-in .card.new {
-      animation: reveal-card 450ms ease both;
+    .fade-in .card.new .bones {
+      animation: bones-out 260ms ease both;
       animation-delay: var(--reveal-delay, 0ms);
     }
 
-    @keyframes reveal-card {
+    /* Skeletons left over, with no new post to take their place. */
+    .fade-in .card.removed {
+      opacity: 0;
+    }
+
+    @keyframes bones-in {
       from {
         opacity: 0;
       }
       to {
         opacity: 1;
+      }
+    }
+
+    @keyframes bones-out {
+      from {
+        opacity: 1;
+      }
+      to {
+        opacity: 0;
+      }
+    }
+
+    @keyframes bone-shimmer {
+      to {
+        transform: translateX(100%);
       }
     }
 
@@ -701,69 +882,69 @@ export class SettingsFeedPreview extends LitElement {
       // Only the visible page participates in the animation. The complete
       // `next` slate is still adopted below so pagination exposes every
       // off-page change as soon as the transition finishes.
-      this.removedUris = new Set(
-        currentVisible.filter((item) => !nextVisibleUris.has(item.atUri)).map((item) => item.atUri),
-      );
+      const leaving = currentVisible.filter((item) => !nextVisibleUris.has(item.atUri));
+      const arriving = nextVisible.filter((item) => !currentVisibleUris.has(item.atUri));
+      this.removedUris = new Set(leaving.map((item) => item.atUri));
       // With nothing leaving, a fade-out would only hold back the move.
       if (this.removedUris.size > 0) {
         this.phase = "fade-out";
         await this.updateComplete;
         if (!this.isCurrentAnimation(animationOperation)) return;
-        await delay(
-          PREVIEW_ANIMATION_TIMINGS.fadeOut +
-            deletionCascadeDelay(this.removedUris.size - 1, this.removedUris.size),
-        );
+        await delay(PREVIEW_ANIMATION_TIMINGS.fadeOut);
         if (!this.isCurrentAnimation(animationOperation)) return;
       }
 
-      const oldElements = [...this.renderRoot.querySelectorAll<HTMLElement>(".feed > [data-uri]")];
       const oldRects = new Map(
-        oldElements
-          .filter((element) => nextVisibleUris.has(element.dataset.uri ?? ""))
-          .map((element) => [element.dataset.uri ?? "", element.getBoundingClientRect()]),
+        [...this.renderRoot.querySelectorAll<HTMLElement>(".feed > [data-uri]")].map((element) => [
+          element.dataset.uri ?? "",
+          element.getBoundingClientRect(),
+        ]),
       );
-      // A card that stays visible moves if its position changed: with the same
-      // rank it can still sit elsewhere, below cards of another height.
-      const movingUris = new Set(
-        nextVisible
-          .filter((item) => currentVisibleUris.has(item.atUri))
-          .map((item) => item.atUri),
-      );
+      // Top to bottom, each arriving post takes over a leaving post's skeleton.
+      const replaced = new Map(arriving.map((item, index) => [item.atUri, leaving[index]?.atUri]));
+      // Skeletons with no new post go to the end of the list, then fade out.
+      const leftOver = leaving.slice(arriving.length);
 
       this.currentSlate = next;
       this.currentPage = nextPage;
-      this.removedUris = new Set();
-      this.newUris = new Set(
-        nextVisible.filter((item) => !currentVisibleUris.has(item.atUri)).map((item) => item.atUri),
-      );
-      this.renderedItems = nextVisible;
+      this.removedUris = new Set(leftOver.map((item) => item.atUri));
+      this.newUris = new Set(arriving.map((item) => item.atUri));
+      this.renderedItems = [...nextVisible, ...leftOver];
       this.phase = "move";
       await this.updateComplete;
       if (!this.isCurrentAnimation(animationOperation)) return;
 
-      if (movingUris.size > 0) {
-        const animations = [...this.renderRoot.querySelectorAll<HTMLElement>(".feed > [data-uri]")]
-          .filter((element) => movingUris.has(element.dataset.uri ?? ""))
-          .map((element) => {
-            const oldRect = oldRects.get(element.dataset.uri ?? "");
-            const newRect = element.getBoundingClientRect();
-            return { element, offset: oldRect ? oldRect.top - newRect.top : 0 };
-          })
-          .filter(({ offset }) => offset !== 0)
-          .map(({ element, offset }) => {
-            return this.waitForAnimation(
-              element.animate(
-                [{ transform: `translateY(${String(offset)}px)` }, { transform: "none" }],
-                {
-                  duration: PREVIEW_ANIMATION_TIMINGS.move,
-                  easing: "cubic-bezier(0.4, 0, 0.2, 1)",
-                },
-              ),
-            );
-          });
-        await Promise.all(animations);
-        if (!this.isCurrentAnimation(animationOperation)) return;
+      // A card moves if its position changed: with the same rank it can still
+      // sit elsewhere, below cards of another height.
+      const timing = {
+        duration: PREVIEW_ANIMATION_TIMINGS.move,
+        easing: "cubic-bezier(0.4, 0, 0.2, 1)",
+      };
+      const animations: Promise<void>[] = [];
+      for (const element of this.renderRoot.querySelectorAll<HTMLElement>(".feed > [data-uri]")) {
+        const uri = element.dataset.uri ?? "";
+        const replacedUri = replaced.get(uri);
+        const from = oldRects.get(replacedUri ?? uri);
+        if (!from) continue;
+        const to = element.getBoundingClientRect();
+        const offset = from.top - to.top;
+        if (offset !== 0) {
+          const frames = [{ transform: `translateY(${String(offset)}px)` }, { transform: "none" }];
+          animations.push(this.waitForAnimation(element.animate(frames, timing)));
+        }
+        // Only the skeleton changes height, so no other card is laid out again.
+        const bones =
+          replacedUri === undefined ? null : element.querySelector<HTMLElement>(".bones");
+        if (bones && from.height !== to.height) {
+          const frames = [
+            { height: `${String(from.height)}px` },
+            { height: `${String(to.height)}px` },
+          ];
+          animations.push(this.waitForAnimation(bones.animate(frames, timing)));
+        }
       }
+      await Promise.all(animations);
+      if (!this.isCurrentAnimation(animationOperation)) return;
 
       this.phase = "fade-in";
       await this.updateComplete;
@@ -1034,11 +1215,7 @@ export class SettingsFeedPreview extends LitElement {
     const postAge = compactRelativeTime(item.createdAt);
     const postUrl = blueskyPostUrl(item);
     const chip = movementChip(movements?.get(item.atUri));
-    const removedItems = this.renderedItems.filter((candidate) =>
-      this.removedUris.has(candidate.atUri),
-    );
-    const removalIndex = removedItems.findIndex((candidate) => candidate.atUri === item.atUri);
-    const removalDelay = deletionCascadeDelay(removalIndex, removedItems.length);
+    const skeleton = this.removedUris.has(item.atUri) || this.newUris.has(item.atUri);
     const newItems = this.renderedItems.filter((candidate) => this.newUris.has(candidate.atUri));
     const revealIndex = newItems.findIndex((candidate) => candidate.atUri === item.atUri);
     const revealDelay = revealCascadeDelay(revealIndex, newItems.length);
@@ -1099,7 +1276,7 @@ export class SettingsFeedPreview extends LitElement {
       </div>
     `;
     const className = `card ${postUrl ? "linked" : ""} ${item.isPartial ? "partial" : ""} ${this.removedUris.has(item.atUri) ? "removed" : ""} ${this.newUris.has(item.atUri) ? "new" : ""}`;
-    const style = `--removal-delay:${String(removalDelay)}ms;--reveal-delay:${String(revealDelay)}ms`;
+    const style = `--reveal-delay:${String(revealDelay)}ms`;
     // The link is a sibling of the content (not its parent) so the "Why? ›"
     // button is not nested inside a link. It comes last so it paints over any
     // positioned media; the pill has a z-index and stays above it.
@@ -1116,6 +1293,7 @@ export class SettingsFeedPreview extends LitElement {
             ></a>`
           : nothing
       }
+      ${skeleton ? renderBones() : nothing}
     </article>`;
   }
 }
