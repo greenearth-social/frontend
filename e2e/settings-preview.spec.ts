@@ -50,6 +50,33 @@ async function setSourcePercentage(page: Page, label: string, value: string): Pr
     }, value);
 }
 
+type FeedPhase = { name: string; skeletons: number; at: number };
+
+/**
+ * Notes each step the preview list takes from now on. Some are too short to
+ * poll for.
+ */
+async function recordFeedPhases(settings: Locator): Promise<void> {
+  await settings.locator("settings-feed-preview").evaluate((host) => {
+    const feed = host.shadowRoot?.querySelector(".feed");
+    if (!feed) throw new Error("Expected the preview list");
+    const phases: FeedPhase[] = [];
+    Object.assign(window, { feedPhases: phases });
+    new MutationObserver(() => {
+      const name = ["fade-out", "move", "fade-in", "idle"].find((phase) =>
+        feed.classList.contains(phase),
+      );
+      if (!name || phases.at(-1)?.name === name) return;
+      const skeletons = feed.querySelectorAll(".bones").length;
+      phases.push({ name, skeletons, at: performance.now() });
+    }).observe(feed, { attributes: true, attributeFilter: ["class"] });
+  });
+}
+
+function feedPhases(page: Page): Promise<FeedPhase[]> {
+  return page.evaluate(() => Reflect.get(window, "feedPhases") as FeedPhase[]);
+}
+
 /** Serves the mock posts' remote images locally. Call before opening a page. */
 async function stubPostImages(page: Page): Promise<void> {
   await page.route("https://picsum.photos/**", async (route) => {
@@ -523,16 +550,16 @@ test("changes persist immediately and each displayed Preview is accepted exactly
   });
   await expectMoves(settings, "Your top 10 posts: ✕ 1 left, ↑ 2 moved up, ↓ 2 moved down.");
 
+  await recordFeedPhases(settings);
   await settings.getByRole("button", { name: "Undo last settings change" }).click();
   await expect(freshness).toHaveValue("5");
   await expect(settings.getByRole("button", { name: "Redo last settings change" })).toBeEnabled();
   await expect(settings.getByRole("button", { name: "Undo last settings change" })).toBeDisabled();
   // Undo updates by itself; until that run lands, the header says it is building.
   await expect(settings.locator(".preview-message")).toHaveText("Building your new feed…");
-  await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/fade-out/);
-  await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/, {
-    timeout: 12_000,
-  });
+  await expect
+    .poll(async () => (await feedPhases(page)).map((phase) => phase.name), { timeout: 12_000 })
+    .toEqual(["fade-out", "move", "fade-in", "idle"]);
   // Freshness 5 gives the opening order back.
   await expectMoves(settings, "Your top 10 posts are the same as before.");
   await expect(settings.locator("settings-feed-preview .movement")).toHaveCount(0);
@@ -1760,8 +1787,11 @@ for (const [width, resultLines] of [
   });
 }
 
-/** Makes every preview come back in reverse order: the mock keeps the order for Politics. */
-async function reversePreviews(page: Page): Promise<void> {
+/**
+ * Makes every preview come back in reverse order, with two new posts at the top:
+ * the mock keeps the same list for Politics.
+ */
+async function reshufflePreviews(page: Page): Promise<void> {
   await page.evaluate(async () => {
     const modulePath = "/src/main.ts";
     const appModule = (await import(modulePath)) as {
@@ -1778,10 +1808,22 @@ async function reversePreviews(page: Page): Promise<void> {
     const original = service.getFeedPreview.bind(service);
     service.getFeedPreview = async (requestId) => {
       const detail = await original(requestId);
-      return { ...detail, items: [...(detail.items ?? [])].reverse() };
+      const items = ([...(detail.items ?? [])].reverse() as { atUri: string }[]).map(
+        (item, index) => (index < 2 ? { ...item, atUri: `${item.atUri}-new` } : item),
+      );
+      return { ...detail, items };
     };
   });
 }
+
+type SkeletonMove = {
+  to: number;
+  cardHeight: number;
+  overflow: string;
+  background: string;
+  border: string;
+  shownContent: number;
+};
 
 /** One change from a fresh Settings page, through the steps every change shows. */
 async function expectUpdateSteps(page: Page, slider: string, value: string): Promise<string> {
@@ -1790,16 +1832,37 @@ async function expectUpdateSteps(page: Page, slider: string, value: string): Pro
   const message = settings.locator(".preview-message");
   const surface = settings.locator(".preview-surface");
   await expect(settings.locator("settings-feed-preview .card")).toHaveCount(6);
-  await reversePreviews(page);
+  await reshufflePreviews(page);
   await holdPreview(page);
-  // Notes what the header says as each card starts to move.
+  await recordFeedPhases(settings);
+  // Notes what the header and the badge show as each card starts to move, and
+  // how a new card looks while its skeleton is on the way.
   await settings.evaluate((host) => {
     const said: string[] = [];
-    Object.assign(window, { saidWhileMoving: said });
+    const badgeLeaving: boolean[] = [];
+    const skeletons: SkeletonMove[] = [];
+    Object.assign(window, { saidWhileMoving: said, badgeLeaving, skeletons });
     const animate = Element.prototype.animate;
     HTMLElement.prototype.animate = function (this: HTMLElement, frames, options) {
       if (this.matches(".card")) {
         said.push(host.shadowRoot?.querySelector(".preview-message")?.textContent.trim() ?? "");
+        const badge = host.shadowRoot?.querySelector(".preview-badge");
+        badgeLeaving.push(badge?.classList.contains("leaving") ?? false);
+      }
+      const card = this.parentElement;
+      if (this.matches(".bones") && card && Array.isArray(frames)) {
+        const style = getComputedStyle(card);
+        skeletons.push({
+          to: Number.parseFloat(String(frames.at(-1)?.["height"])),
+          // The skeleton reaches 1px past the card on each side.
+          cardHeight: card.getBoundingClientRect().height,
+          overflow: style.overflow,
+          background: style.backgroundColor,
+          border: style.borderTopColor,
+          shownContent: [...card.children].filter(
+            (child) => child !== this && getComputedStyle(child).opacity !== "0",
+          ).length,
+        });
       }
       return animate.call(this, frames, options);
     };
@@ -1817,14 +1880,59 @@ async function expectUpdateSteps(page: Page, slider: string, value: string): Pro
   await expect(settings.locator(".preview-generation-overlay")).toHaveCount(0);
   await expect(surface).toHaveCSS("opacity", "1");
 
+  // The badge sits in the middle of the posts and lets a click through.
+  const badge = settings.locator(".preview-badge");
+  await expect(badge).toBeVisible();
+  const place = await settings.evaluate((host) => {
+    const root = host.shadowRoot;
+    const circle = root?.querySelector(".preview-badge-circle")?.getBoundingClientRect();
+    const viewport = root?.querySelector(".preview-viewport")?.getBoundingClientRect();
+    if (!root || !circle || !viewport) throw new Error("Expected the badge");
+    const x = circle.left + circle.width / 2;
+    const y = circle.top + circle.height / 2;
+    return {
+      offCentreX: x - (viewport.left + viewport.width / 2),
+      offCentreY: y - (viewport.top + viewport.height / 2),
+      hitsPosts: Boolean(root.elementFromPoint(x, y)?.closest(".feed-scroll")),
+    };
+  });
+  expect(Math.abs(place.offCentreX)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(place.offCentreY)).toBeLessThanOrEqual(0.5);
+  expect(place.hitsPosts).toBe(true);
+
   await page.waitForFunction(() => Reflect.has(window, "__releasePreview"));
-  await page.evaluate(() => {
+  const releasedAt = await page.evaluate(() => {
     (Reflect.get(window, "__releasePreview") as () => void)();
+    return performance.now();
   });
   await expect(message).not.toHaveText("Building your new feed…", { timeout: 12_000 });
+  await expect(badge).toHaveCount(0);
   const said = await page.evaluate(() => Reflect.get(window, "saidWhileMoving") as string[]);
   expect(said.length).toBeGreaterThan(0);
   expect(new Set(said)).toEqual(new Set(["Building your new feed…"]));
+  expect(
+    new Set(await page.evaluate(() => Reflect.get(window, "badgeLeaving") as boolean[])),
+  ).toEqual(new Set([true]));
+
+  // The two leaving posts turn into skeletons, which last until the new posts show.
+  const phases = await feedPhases(page);
+  expect(phases.map(({ name, skeletons }) => [name, skeletons])).toEqual([
+    ["fade-out", 2],
+    ["move", 2],
+    ["fade-in", 2],
+    ["idle", 0],
+  ]);
+  expect((phases.at(-1)?.at ?? Number.NaN) - releasedAt).toBeLessThan(2000);
+
+  const moved = await page.evaluate(() => Reflect.get(window, "skeletons") as SkeletonMove[]);
+  expect(moved.length).toBeGreaterThan(0);
+  for (const skeleton of moved) {
+    expect(Math.abs(skeleton.to - skeleton.cardHeight)).toBeLessThanOrEqual(1);
+    expect(skeleton.overflow).toBe("visible");
+    expect(skeleton.background).toBe("rgba(0, 0, 0, 0)");
+    expect(skeleton.border).toBe("rgba(0, 0, 0, 0)");
+    expect(skeleton.shownContent).toBe(0);
+  }
   await expect(surface).toHaveCSS("opacity", "1");
   const result = normalise(await settings.locator(".preview-moves").textContent());
   expect(result).toContain("Your top 10 posts");
@@ -1963,8 +2071,18 @@ test("an update moves a scrolled feed without scrolling it: each card starts fro
   expect(scrolls).toBe(0);
   expect(await focusedWhyKey(settings)).toBe("post4");
   expect(Object.keys(starts).length).toBeGreaterThan(0);
+  const listed = await settings
+    .locator("settings-feed-preview .feed > [data-uri]")
+    .evaluateAll((cards) => cards.map((card) => card.getAttribute("data-uri")));
+  const leftFrom = Object.entries(before)
+    .filter(([uri]) => !listed.includes(uri))
+    .map(([, top]) => top);
   for (const [uri, start] of Object.entries(starts)) {
-    expect(Math.abs(start - (before[uri] ?? Number.NaN)), uri).toBeLessThanOrEqual(1);
+    // A new post starts, under its skeleton, where a leaving one was.
+    const own = before[uri];
+    const from = own === undefined ? leftFrom : [own];
+    const off = Math.min(...from.map((top) => Math.abs(start - top)));
+    expect(off, uri).toBeLessThanOrEqual(1);
   }
 });
 
