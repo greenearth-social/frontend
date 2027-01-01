@@ -165,6 +165,53 @@ export const settingsPageStyles = css`
     flex: 1;
   }
 
+  /* The butterfly in the middle of what the preview shows. It blocks no click
+     or scroll. */
+  .preview-badge {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+  }
+
+  /* Only the way out fades: it appears, and comes back, at once. */
+  .preview-badge.leaving {
+    opacity: 0;
+    transition: opacity 260ms ease;
+  }
+
+  .preview-badge-circle {
+    display: grid;
+    width: 72px;
+    height: 72px;
+    box-sizing: border-box;
+    place-items: center;
+    border: 1px solid var(--color-border-media);
+    border-radius: 50%;
+    background: var(--color-bluesky-pill);
+    box-shadow: var(--shadow-menu);
+  }
+
+  .preview-badge img {
+    width: 42px;
+    height: 42px;
+    object-fit: contain;
+    animation: preview-badge-breathe 900ms cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+
+  @keyframes preview-badge-breathe {
+    0%,
+    100% {
+      transform: scale(1.12);
+    }
+
+    50% {
+      transform: scale(0.65);
+    }
+  }
+
   /* "Why? ›" screen. On desktop it covers the post list only; the header and
      the line stay usable. It scrolls by itself. */
   .why-layer {
@@ -1463,6 +1510,14 @@ export const settingsPageStyles = css`
 
     .preview-surface {
       transition: none;
+    }
+
+    .preview-badge.leaving {
+      transition: none;
+    }
+
+    .preview-badge img {
+      animation: none;
     }
 
     .controls-column {
