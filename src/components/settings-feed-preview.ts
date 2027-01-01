@@ -75,6 +75,20 @@ function renderBones() {
   </div>`;
 }
 
+/** Where a card of the new list lands, measured from the list's corner. */
+interface Place {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
+/** A skeleton that stays in one place while the posts slide over it. */
+function renderPlace({ top, left, width, height }: Place) {
+  const style = `top:${String(top)}px;left:${String(left)}px;width:${String(width)}px;height:${String(height)}px`;
+  return html`<div class="place" aria-hidden="true" style=${style}>${renderBones()}</div>`;
+}
+
 export interface PreviewPageTransition {
   removed: string[];
   leavingPage: string[];
@@ -154,6 +168,8 @@ export class SettingsFeedPreview extends LitElement {
   @state() private phase: "idle" | "fade-out" | "move" | "fade-in" = "idle";
   @state() private removedUris = new Set<string>();
   @state() private newUris = new Set<string>();
+  /** Set only while the posts slide. */
+  @state() private places: Place[] = [];
   @state() private failedImageUrls = new Set<string>();
   private isAnimating = false;
   private animationOperation = 0;
@@ -178,10 +194,23 @@ export class SettingsFeedPreview extends LitElement {
       text-align: center;
     }
 
+    /* Its own stacking order, so the places are under every card but above the
+       background. */
     .feed {
+      position: relative;
       display: grid;
       gap: 0.5rem;
       padding: 0.75rem;
+      isolation: isolate;
+    }
+
+    /* The border gives the skeleton the same box it has over a card. */
+    .place {
+      position: absolute;
+      z-index: -1;
+      box-sizing: border-box;
+      border: 1px solid transparent;
+      pointer-events: none;
     }
 
     .pagination {
@@ -914,6 +943,17 @@ export class SettingsFeedPreview extends LitElement {
       await this.updateComplete;
       if (!this.isCurrentAnimation(animationOperation)) return;
 
+      // Measured before any card slides. A skeleton waits in each place of the
+      // new list, so the slide never opens a blank.
+      const cards = [...this.renderRoot.querySelectorAll<HTMLElement>(".feed > [data-uri]")];
+      const origin = this.renderRoot.querySelector<HTMLElement>(".feed")?.getBoundingClientRect();
+      if (origin) {
+        this.places = cards.slice(0, nextVisible.length).map((element) => {
+          const { top, left, width, height } = element.getBoundingClientRect();
+          return { top: top - origin.top, left: left - origin.left, width, height };
+        });
+      }
+
       // A card moves if its position changed: with the same rank it can still
       // sit elsewhere, below cards of another height.
       const timing = {
@@ -921,7 +961,7 @@ export class SettingsFeedPreview extends LitElement {
         easing: "cubic-bezier(0.4, 0, 0.2, 1)",
       };
       const animations: Promise<void>[] = [];
-      for (const element of this.renderRoot.querySelectorAll<HTMLElement>(".feed > [data-uri]")) {
+      for (const element of cards) {
         const uri = element.dataset.uri ?? "";
         const replacedUri = replaced.get(uri);
         const from = oldRects.get(replacedUri ?? uri);
@@ -946,6 +986,7 @@ export class SettingsFeedPreview extends LitElement {
       await Promise.all(animations);
       if (!this.isCurrentAnimation(animationOperation)) return;
 
+      this.places = [];
       this.phase = "fade-in";
       await this.updateComplete;
       if (!this.isCurrentAnimation(animationOperation)) return;
@@ -963,6 +1004,7 @@ export class SettingsFeedPreview extends LitElement {
         this.renderedItems = nextVisible;
         this.removedUris = new Set();
         this.newUris = new Set();
+        this.places = [];
         this.phase = "idle";
         this.isAnimating = false;
       }
@@ -977,6 +1019,7 @@ export class SettingsFeedPreview extends LitElement {
     this.renderedItems = settled.slice(0, PREVIEW_PAGE_SIZE);
     this.removedUris = new Set();
     this.newUris = new Set();
+    this.places = [];
     this.phase = "idle";
   }
 
@@ -993,6 +1036,7 @@ export class SettingsFeedPreview extends LitElement {
     this.isAnimating = false;
     this.removedUris = new Set();
     this.newUris = new Set();
+    this.places = [];
     this.phase = "idle";
   }
 
@@ -1035,6 +1079,7 @@ export class SettingsFeedPreview extends LitElement {
           (item) => item.atUri,
           (item) => this.renderCard(item, movements),
         )}
+        ${this.places.map(renderPlace)}
       </div>
       ${
         totalPages > 1

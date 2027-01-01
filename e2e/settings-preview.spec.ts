@@ -67,7 +67,7 @@ async function recordFeedPhases(settings: Locator): Promise<void> {
         feed.classList.contains(phase),
       );
       if (!name || phases.at(-1)?.name === name) return;
-      const skeletons = feed.querySelectorAll(".bones").length;
+      const skeletons = feed.querySelectorAll(".card .bones").length;
       phases.push({ name, skeletons, at: performance.now() });
     }).observe(feed, { attributes: true, attributeFilter: ["class"] });
   });
@@ -1953,6 +1953,92 @@ for (const width of [1280, 390]) {
     const politics = await expectUpdateSteps(second, "Politics multiplier", "1.5");
 
     expect(politics).toBe(source);
+  });
+}
+
+/**
+ * The tallest stretch of the visible list, up to where the new list ends, that
+ * neither a post nor a skeleton covers, and the usual gap between two cards.
+ */
+function tallestBlank(settings: Locator): Promise<{ blank: number; gap: number }> {
+  return settings.evaluate((host) => {
+    const view = host.shadowRoot?.querySelector(".preview-viewport")?.getBoundingClientRect();
+    const feed = host.shadowRoot
+      ?.querySelector("settings-feed-preview")
+      ?.shadowRoot?.querySelector(".feed");
+    const last = [...(feed?.querySelectorAll(".card:not(.removed)") ?? [])].at(-1);
+    if (!view || !feed || !last) throw new Error("Expected the preview list");
+    const style = getComputedStyle(feed);
+    // A new card shows nothing of its own while it moves: only skeletons cover.
+    const boxes = [...feed.querySelectorAll(".card:not(.new), .bones")]
+      .map((element) => element.getBoundingClientRect())
+      .sort((a, b) => a.top - b.top);
+    // Where the last card lands, without the slide it is still in.
+    const end =
+      last.getBoundingClientRect().bottom - new DOMMatrix(getComputedStyle(last).transform).m42;
+    const bottom = Math.min(view.bottom, window.innerHeight, end);
+    let covered = Math.max(
+      view.top,
+      feed.getBoundingClientRect().top + Number.parseFloat(style.paddingTop),
+    );
+    let blank = 0;
+    for (const box of boxes) {
+      if (box.top >= bottom) break;
+      blank = Math.max(blank, box.top - covered);
+      covered = Math.max(covered, box.bottom);
+    }
+    return { blank: Math.max(blank, bottom - covered), gap: Number.parseFloat(style.rowGap) };
+  });
+}
+
+for (const width of [1280, 390]) {
+  test(`no blank opens in the list while posts slide at ${String(width)}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await stubPostImages(page);
+    await openSettings(page);
+    const settings = page.locator("settings-page");
+    const cards = settings.locator("settings-feed-preview .card");
+    await expect(cards).toHaveCount(6);
+    await reshufflePreviews(page);
+    // Holds each slide where it starts, to step through it.
+    await page.evaluate(() => {
+      const slides: Animation[] = [];
+      Object.assign(window, { slides });
+      const animate = Element.prototype.animate;
+      HTMLElement.prototype.animate = function (this: HTMLElement, frames, options) {
+        const animation = animate.call(this, frames, options);
+        animation.pause();
+        slides.push(animation);
+        return animation;
+      };
+    });
+
+    await page
+      .getByRole("slider", { name: "Politics multiplier", exact: true })
+      .evaluate((input) => {
+        if (!(input instanceof HTMLInputElement)) throw new Error("Expected a range input");
+        input.value = "1.5";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    await page.waitForFunction(() => (Reflect.get(window, "slides") as unknown[]).length > 0);
+
+    // One skeleton waits in each place of the new list.
+    await expect(settings.locator("settings-feed-preview .place")).toHaveCount(6);
+
+    for (const at of [100, 200, 350, 500]) {
+      await page.evaluate((time) => {
+        for (const slide of Reflect.get(window, "slides") as Animation[]) slide.currentTime = time;
+      }, at);
+      const { blank, gap } = await tallestBlank(settings);
+      expect(blank, `blank at ${String(at)} ms`).toBeLessThanOrEqual(gap + 1);
+    }
+
+    await page.evaluate(() => {
+      for (const slide of Reflect.get(window, "slides") as Animation[]) slide.finish();
+    });
+    await expect(settings.locator("settings-feed-preview .feed")).toHaveClass(/idle/);
+    await expect(settings.locator("settings-feed-preview .bones")).toHaveCount(0);
   });
 }
 

@@ -979,7 +979,9 @@ describe("settings feed movement presentation", () => {
           (card) => card.dataset.uri,
         ),
       ).toEqual(["c", "a", "b", "new"]);
-      expect(element.shadowRoot?.querySelector(".card.removed, .card.new, .bones")).toBeNull();
+      expect(
+        element.shadowRoot?.querySelector(".card.removed, .card.new, .bones, .place"),
+      ).toBeNull();
     } finally {
       observer.disconnect();
       Object.defineProperty(HTMLElement.prototype, "animate", {
@@ -1155,7 +1157,9 @@ describe("settings feed movement presentation", () => {
             top += height((at as HTMLElement).dataset.uri ?? "");
           }
           const size = height(card?.dataset.uri ?? "");
-          return { top, bottom: top + size, height: size } as DOMRect;
+          // The list starts at the left edge; its cards sit 12px inside it.
+          const [left, width] = card ? [12, 300] : [0, 324];
+          return { top, bottom: top + size, height: size, left, width } as DOMRect;
         });
     }
 
@@ -1373,6 +1377,85 @@ describe("settings feed movement presentation", () => {
         expect(uris(element)).toEqual(["n", "m"]);
         expect(element.shadowRoot?.querySelector(".bones")).toBeNull();
         expect(element.shadowRoot?.querySelector(".feed")?.className.trim()).toBe("feed idle");
+        element.remove();
+      }, held);
+    });
+
+    const places = (element: SettingsFeedPreview) => [
+      ...(element.shadowRoot?.querySelectorAll<HTMLElement>(".place") ?? []),
+    ];
+    const box = ({ style }: HTMLElement) => [style.top, style.left, style.width, style.height];
+
+    it("keeps a still skeleton in each place of the new list until the posts land", async () => {
+      const running: Array<() => void> = [];
+      const held = () => new Promise<void>((resolve) => running.push(resolve));
+      await withMotion(async () => {
+        layout((uri) => (uri === "x" ? 300 : 100), 40);
+        const element = await mountList(["a", "b", "c", "d"].map(item));
+
+        // Two posts leave for one: the list ends up a card shorter.
+        const { pending } = await startMove(element, ["b", "x", "a"].map(item));
+
+        // Not for "d", which is on its way out at the end.
+        expect(places(element).map(box)).toEqual([
+          ["0px", "12px", "300px", "100px"],
+          ["100px", "12px", "300px", "300px"],
+          ["400px", "12px", "300px", "100px"],
+        ]);
+        for (const place of places(element)) {
+          expect(place.getAttribute("aria-hidden")).toBe("true");
+          expect(place.querySelector(".bones")).not.toBeNull();
+          expect(place.dataset["uri"]).toBeUndefined();
+        }
+        expect(rule(".place {")).toContain("position: absolute");
+        expect(rule(".place {")).toContain("z-index: -1");
+        expect(rule(".place {")).toContain("pointer-events: none");
+
+        running.forEach((resolve) => {
+          resolve();
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        await element.updateComplete;
+        expect(element.shadowRoot?.querySelector(".feed")?.classList).toContain("fade-in");
+        expect(places(element)).toEqual([]);
+
+        await vi.runAllTimersAsync();
+        await pending;
+        element.remove();
+      }, held);
+    });
+
+    it.each([
+      [
+        "a newer list arrives",
+        (element: SettingsFeedPreview) => {
+          element.items = ["n"].map(item);
+        },
+      ],
+      [
+        "the movement is cut short",
+        (element: SettingsFeedPreview) => {
+          element.settleAsOrigin(["n"].map(item));
+        },
+      ],
+    ])("takes the still skeletons away at once when %s", async (_name, stop) => {
+      const running: Array<() => void> = [];
+      const held = () => new Promise<void>((resolve) => running.push(resolve));
+      await withMotion(async () => {
+        layout(() => 100);
+        const element = await mountList(["a", "b"].map(item));
+        const { pending } = await startMove(element, ["b", "x"].map(item));
+        expect(places(element)).toHaveLength(2);
+
+        stop(element);
+        await element.updateComplete;
+
+        expect(places(element)).toEqual([]);
+        running.forEach((resolve) => {
+          resolve();
+        });
+        await vi.runAllTimersAsync();
+        await pending;
         element.remove();
       }, held);
     });
